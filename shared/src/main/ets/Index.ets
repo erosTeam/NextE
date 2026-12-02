@@ -617,6 +617,7 @@ export {
 export {
   DownloadExportFile,
   DownloadExportFormat,
+  DownloadBatchExportResult,
   DownloadExportService,
 } from './services/DownloadExportService'
 export { ImagePageRouteService, ImagePageRouteTarget } from './services/ImagePageRouteService'

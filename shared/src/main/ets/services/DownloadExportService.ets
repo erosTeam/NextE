@@ -17,12 +17,18 @@ export class DownloadExportFormat {
   static readonly EPUB: string = 'epub'
   static readonly PDF: string = 'pdf'
   static readonly HTMLZ: string = 'htmlz'
+  static readonly ORIGINAL_ARCHIVE: string = 'original_archive'
 }
 
 export class DownloadExportFile {
   fileName: string = ''
   filePath: string = ''
   description: string = ''
+}
+
+export class DownloadBatchExportResult {
+  files: DownloadExportFile[] = []
+  failed: number = 0
 }
 
 class DownloadExportEntry {
@@ -291,6 +297,7 @@ export class DownloadExportService {
     context: common.UIAbilityContext,
     task: DownloadGalleryTask,
     format: string,
+    targetDir?: string,
   ): Promise<DownloadExportFile> {
     const entries: DownloadExportEntry[] = DownloadExportService.galleryEntries(task)
     if (entries.length === 0) {
@@ -299,7 +306,7 @@ export class DownloadExportService {
     const ext: string = DownloadExportService.exportExt(format)
     const title: string = task.displayTitle()
     const fileName: string = `${DownloadExportService.safeBaseName(title, task.gid)}.${ext}`
-    const filePath: string = `${await DownloadExportService.exportDir(context)}/${fileName}`
+    const filePath: string = `${targetDir ?? await DownloadExportService.exportDir(context)}/${fileName}`
     if (format !== DownloadExportFormat.PDF) {
       const reusable: DownloadExportFile | null =
         DownloadExportService.reusableExportFile(fileName, filePath, title, DownloadExportService.newestEntryMtime(entries))
@@ -329,6 +336,7 @@ export class DownloadExportService {
     context: common.UIAbilityContext,
     task: DownloadArchiverTask,
     format: string,
+    targetDir?: string,
   ): Promise<DownloadExportFile> {
     const entries: DownloadExportEntry[] = DownloadExportService.pathEntries(
       await ArchiveImageService.imagePathsForTask(context, task),
@@ -339,7 +347,7 @@ export class DownloadExportService {
     const ext: string = DownloadExportService.exportExt(format)
     const title: string = task.displayTitle()
     const fileName: string = `${DownloadExportService.safeBaseName(title, task.gid)}.${ext}`
-    const filePath: string = `${await DownloadExportService.exportDir(context)}/${fileName}`
+    const filePath: string = `${targetDir ?? await DownloadExportService.exportDir(context)}/${fileName}`
     if (format !== DownloadExportFormat.PDF) {
       const reusable: DownloadExportFile | null =
         DownloadExportService.reusableExportFile(fileName, filePath, title, DownloadExportService.newestEntryMtime(entries))
@@ -381,9 +389,10 @@ export class DownloadExportService {
   static async exportArchiverOriginal(
     context: common.UIAbilityContext,
     task: DownloadArchiverTask,
+    targetDir?: string,
   ): Promise<DownloadExportFile> {
     const source: DownloadExportFile = DownloadExportService.originalArchiverFile(task)
-    const filePath: string = `${await DownloadExportService.exportDir(context)}/${source.fileName}`
+    const filePath: string = `${targetDir ?? await DownloadExportService.exportDir(context)}/${source.fileName}`
     const reusable: DownloadExportFile | null =
       DownloadExportService.reusableExportFile(source.fileName, filePath, source.description,
         DownloadExportService.fileMtime(source.filePath))
@@ -398,6 +407,51 @@ export class DownloadExportService {
       throw new Error((error as Error).message)
     }
     return DownloadExportService.exportFile(source.fileName, filePath, source.description)
+  }
+
+  static async exportBatch(
+    context: common.UIAbilityContext,
+    galleries: DownloadGalleryTask[],
+    archives: DownloadArchiverTask[],
+    format: string,
+    onProgress?: (current: number, total: number) => void,
+  ): Promise<DownloadBatchExportResult> {
+    if (format === DownloadExportFormat.ORIGINAL_ARCHIVE && galleries.length > 0) {
+      throw new Error('original archive export requires archive tasks')
+    }
+    const result = new DownloadBatchExportResult()
+    const root: string = await DownloadExportService.exportDir(context)
+    const batchDir: string = `${root}/batch-${Date.now()}-${util.generateRandomUUID(true).substring(0, 8)}`
+    await fileIo.mkdir(batchDir)
+    const total: number = galleries.length + archives.length
+
+    // Keep each task in its own directory: gallery variants and different archives
+    // can produce the same filename. Write serially to bound PDF and archive work.
+    const exportOne = async (writeFile: (folder: string) => Promise<DownloadExportFile>): Promise<void> => {
+      const current: number = result.files.length + result.failed + 1
+      const folder: string = `${batchDir}/${current}`
+      onProgress?.(current, total)
+      let created: boolean = false
+      try {
+        await fileIo.mkdir(folder)
+        created = true
+        result.files.push(await writeFile(folder))
+      } catch (error) {
+        result.failed += 1
+        DiagnosticLogger.warn('download', 'batch_export_item_failed', (error as Error).message)
+        if (created) await fileIo.rmdir(folder).catch(() => {})
+      }
+    }
+    for (const task of galleries) {
+      await exportOne((folder: string) => DownloadExportService.exportGallery(context, task, format, folder))
+    }
+    for (const task of archives) {
+      await exportOne((folder: string) => format === DownloadExportFormat.ORIGINAL_ARCHIVE
+        ? DownloadExportService.exportArchiverOriginal(context, task, folder)
+        : DownloadExportService.exportArchiver(context, task, format, folder))
+    }
+    if (result.files.length === 0) await fileIo.rmdir(batchDir).catch(() => {})
+    return result
   }
 
   private static pathEntries(paths: string[]): DownloadExportEntry[] {

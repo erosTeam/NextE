@@ -5,11 +5,11 @@ import vm from 'node:vm'
 import { stripTypeScriptTypes } from 'node:module'
 const source = fs.readFileSync(new URL('../shared/src/main/ets/settings/DownloadQueueSettings.ets', import.meta.url), 'utf8')
 const queueSource = fs.readFileSync(new URL('../shared/src/main/ets/settings/DownloadResumeQueue.ets', import.meta.url), 'utf8').replaceAll('export class', 'class')
-function method(name) {
-  const match = source.match(new RegExp(`^  (?:private )?static (?:async )?${name}\\(`, 'm'))
+function method(name, text = source) {
+  const match = text.match(new RegExp(`^  (?:private )?static (?:async )?${name}\\(`, 'm'))
   assert(match, name)
   const start = match.index
-  return source.slice(start, source.indexOf('\n  }', start) + 4)
+  return text.slice(start, text.indexOf('\n  }', start) + 4)
 }
 const names = ['resumeGalleryTasks', 'resumeArchiverTasks', 'canResumeGalleryTask', 'canResumeArchiverTask', 'canPauseGalleryTask', 'canPauseArchiverTask', 'pauseGalleryDownload', 'pauseArchiverDownload', 'cancelGalleryTaskStart', 'cancelArchiverTaskStart', 'galleryCanContinue', 'runPrepareGallerySeeds', 'resolveArchiverBotUrl']
 const state = { galleryTasks: [], archiverTasks: [] }
@@ -21,7 +21,7 @@ const runtime = vm.createContext({
   DiagnosticLogger: { info() {}, warn() {}, ownerHash: x => x },
   EhApiService: { getInstance: () => ({ getPreviewImages: async () => [] }) },
 })
-vm.runInContext(stripTypeScriptTypes(`${queueSource}\nclass DownloadQueueSettings {${names.map(method).join('\n')}}\nthis.service=DownloadQueueSettings;this.Queue=DownloadResumeQueue`), runtime)
+vm.runInContext(stripTypeScriptTypes(`${queueSource}\nclass DownloadQueueSettings {${names.map(name => method(name)).join('\n')}}\nthis.service=DownloadQueueSettings;this.Queue=DownloadResumeQueue`), runtime)
 const service = runtime.service
 const flush = async () => { for (let i=0;i<12;i++) await Promise.resolve() }
 const deferred = () => { let resolve; const promise = new Promise(r => {resolve=r}); return {promise,resolve} }
@@ -127,7 +127,7 @@ await test('archive resolver failure after pause does not replace the paused sta
   assert.equal(task.status,status.PAUSED)
 })
 const pageSource=fs.readFileSync(new URL('../feature/download/src/main/ets/pages/DownloadQueuePage.ets',import.meta.url),'utf8')
-const pageNames=['deleteSelected','publishSelection','selectedGalleryTasks','selectedArchiverTasks','visibleSelectionKeys','galleryActionKey','archiverActionKey','taskKey','exitSelection','batchSummary','canPauseTask','canResumeTask','canPauseArchiverTask','canResumeArchiverTask']
+const pageNames=['deleteSelected','publishSelection','selectedGalleryTasks','selectedArchiverTasks','visibleSelectionKeys','galleryActionKey','archiverActionKey','taskKey','exitSelection','batchSummary','canPauseTask','canResumeTask','canPauseArchiverTask','canResumeArchiverTask','canReadTask','canReadArchiverTask']
 const pageMethods=pageNames.map(name=>{
   const match=pageSource.match(new RegExp(`^  private (?:async )?${name}\\(`,'m'));assert(match,name)
   return pageSource.slice(match.index,pageSource.indexOf('\n  }',match.index)+4)
@@ -161,5 +161,45 @@ await test('selection uses the filtered projection and survives status regroupin
   assert.equal(page.downloadView.selectedCount,2);assert(!page.selectedKeys.has(page.galleryActionKey(hidden)))
   a.status=status.COMPLETE;page.galleryTaskGroups=[[original],[],[a]];page.publishSelection()
   assert.equal(page.downloadView.selectedCount,2);assert.equal(page.downloadView.selectedResumable,1)
+  assert.equal(page.downloadView.selectedExportable, 1)
+})
+await test('batch export keeps same-name results and continues after an item fails', async () => {
+  const exportSource = fs.readFileSync(new URL('../shared/src/main/ets/services/DownloadExportService.ets', import.meta.url), 'utf8')
+  const directories = new Set()
+  const writes = []
+  const progress = []
+  const exportRuntime = vm.createContext({
+    DownloadExportFormat: { ORIGINAL_ARCHIVE: 'original_archive' },
+    DownloadBatchExportResult: class { files = []; failed = 0 },
+    DiagnosticLogger: { warn() {} },
+    util: { generateRandomUUID: () => 'fixture-unique' },
+    fileIo: {
+      async mkdir(path) {
+        assert(!directories.has(path))
+        directories.add(path)
+      },
+      async rmdir(path) { directories.delete(path) },
+    },
+  })
+  vm.runInContext(stripTypeScriptTypes(
+    `class DownloadExportService {${method('exportBatch', exportSource)}}; this.service = DownloadExportService`,
+  ), exportRuntime)
+  const exportService = exportRuntime.service
+  exportService.exportDir = async () => '/exports'
+  exportService.exportGallery = async (_, task, format, folder) => {
+    writes.push(task.gid)
+    assert.deepEqual(progress.at(-1), [writes.length, 3])
+    if (task.gid === 'missing') throw new Error('file missing')
+    return { fileName: `same.${format}`, filePath: `${folder}/same.${format}` }
+  }
+  const result = await exportService.exportBatch({}, [gallery('a'), gallery('missing'), gallery('b')], [], 'cbz',
+    (current, total) => progress.push([current, total]))
+  assert.deepEqual(writes, ['a', 'missing', 'b'])
+  assert.deepEqual(progress, [[1, 3], [2, 3], [3, 3]])
+  assert.equal(result.failed, 1)
+  assert.equal(result.files.length, 2)
+  assert.equal(result.files[0].fileName, result.files[1].fileName)
+  assert.notEqual(result.files[0].filePath, result.files[1].filePath)
+  assert.equal(directories.size, 3)
 })
 process.exitCode=failures?1:0

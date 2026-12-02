@@ -205,8 +205,24 @@
       "value": "正在导出"
     },
     {
+      "name": "download_batch_export_progress",
+      "value": "正在导出第 %1$s / %2$s 项"
+    },
+    {
       "name": "download_export_failed",
       "value": "导出失败"
+    },
+    {
+      "name": "download_export_selected",
+      "value": "导出所选"
+    },
+    {
+      "name": "download_batch_export_result",
+      "value": "已导出 %1$s 项，失败 %2$s 项，跳过 %3$s 项"
+    },
+    {
+      "name": "download_batch_export_saved",
+      "value": "已导出的文件保存在下载导出目录"
     },
     {
       "name": "download_concurrency",

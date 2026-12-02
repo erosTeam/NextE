@@ -23,6 +23,7 @@ export class DownloadViewState {
   @Trace selectedCount: number = 0
   @Trace selectedPausable: number = 0
   @Trace selectedResumable: number = 0
+  @Trace selectedExportable: number = 0
   @Trace visibleCount: number = 0
   @Trace allSelected: boolean = false
   @Trace batchBusy: boolean = false

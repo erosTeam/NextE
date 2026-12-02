@@ -1977,6 +1977,8 @@ struct Index {
         $r('sys.symbol.pause'), 'pauseSelected', this.downloadView.selectedPausable > 0),
       this.downloadSelectionMenuItem(AppStrings.get('download_resume_selected').replace('%s', `${this.downloadView.selectedResumable}`),
         $r('sys.symbol.play_fill'), 'resumeSelected', this.downloadView.selectedResumable > 0),
+      this.downloadSelectionMenuItem($r('app.string.download_export_selected'), $r('sys.symbol.share'),
+        'exportSelected', this.downloadView.selectedExportable > 0),
       this.downloadSelectionMenuItem($r('app.string.download_delete_task'), $r('sys.symbol.trash'),
         'deleteSelected', this.downloadView.selectedCount > 0),
     ]

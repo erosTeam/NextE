@@ -205,8 +205,24 @@
       "value": "Exporting"
     },
     {
+      "name": "download_batch_export_progress",
+      "value": "Exporting item %1$s of %2$s"
+    },
+    {
       "name": "download_export_failed",
       "value": "Export failed"
+    },
+    {
+      "name": "download_export_selected",
+      "value": "Export selected"
+    },
+    {
+      "name": "download_batch_export_result",
+      "value": "Exported %1$s, failed %2$s, skipped %3$s"
+    },
+    {
+      "name": "download_batch_export_saved",
+      "value": "Exported files are in the download export folder"
     },
     {
       "name": "download_concurrency",

@@ -205,8 +205,24 @@
       "value": "エクスポート中"
     },
     {
+      "name": "download_batch_export_progress",
+      "value": "エクスポート中 %1$s / %2$s 件"
+    },
+    {
       "name": "download_export_failed",
       "value": "エクスポートに失敗しました"
+    },
+    {
+      "name": "download_export_selected",
+      "value": "選択項目をエクスポート"
+    },
+    {
+      "name": "download_batch_export_result",
+      "value": "%1$s 件をエクスポート、失敗 %2$s 件、スキップ %3$s 件"
+    },
+    {
+      "name": "download_batch_export_saved",
+      "value": "エクスポート済みのファイルはダウンロードのエクスポートフォルダーにあります"
     },
     {
       "name": "download_concurrency",

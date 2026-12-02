@@ -4,6 +4,12 @@ import { common } from '@kit.AbilityKit'
 import { fileUri } from '@kit.CoreFileKit'
 import { EhConstants } from '../constants/EhConstants'
 
+interface ShareFileEntry {
+  fileName: string
+  filePath: string
+  description: string
+}
+
 /**
  * System share helpers (ShareKit `systemShare`). Shared by the detail page and the reader so the share
  * payload (a gallery's public /g/<gid>/<token>/ URL as a HYPERLINK + its title) is built one way.
@@ -55,19 +61,32 @@ export class ShareUtil {
     filePath: string,
     description: string,
   ): Promise<void> {
-    if (filePath.length === 0) {
+    await ShareUtil.shareFiles(context, [{ fileName, filePath, description }])
+  }
+
+  static async shareFiles(context: common.UIAbilityContext, files: ShareFileEntry[]): Promise<void> {
+    const records: systemShare.SharedRecord[] = files
+      .filter((file: ShareFileEntry) => file.filePath.length > 0)
+      .map((file: ShareFileEntry): systemShare.SharedRecord => ({
+        utd: utd.UniformDataType.FILE,
+        title: file.fileName,
+        description: file.description,
+        uri: fileUri.getUriFromPath(file.filePath),
+      }))
+    if (records.length === 0) {
       return
     }
-    const record: systemShare.SharedRecord = {
-      utd: utd.UniformDataType.FILE,
-      title: fileName,
-      description: description,
-      uri: fileUri.getUriFromPath(filePath),
+    // ShareKit caps one payload at 500 records. The caller still owns the exported files if sharing fails.
+    if (records.length > 500) {
+      throw new Error('Too many files for one ShareKit session')
     }
-    const data: systemShare.SharedData = new systemShare.SharedData(record)
+    const data: systemShare.SharedData = new systemShare.SharedData(records[0])
+    for (let index: number = 1; index < records.length; index++) {
+      data.addRecord(records[index])
+    }
     const controller: systemShare.ShareController = new systemShare.ShareController(data)
     await controller.show(context, {
-      selectionMode: systemShare.SelectionMode.SINGLE,
+      selectionMode: records.length > 1 ? systemShare.SelectionMode.BATCH : systemShare.SelectionMode.SINGLE,
       previewMode: systemShare.SharePreviewMode.DEFAULT,
     })
   }

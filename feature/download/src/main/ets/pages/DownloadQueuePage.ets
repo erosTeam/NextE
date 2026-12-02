@@ -1,5 +1,10 @@
-import { appMenuOptions } from 'shared'
 import {
+  appMenuOptions,
+  appSheetOptions,
+  AppModalScaffold,
+  ConciseListRow,
+  GroupedListSection,
+  ListRowDivider,
   ThemeConstants,
   AppIconButton,
   SecondaryListScaffold,
@@ -8,6 +13,7 @@ import {
   ReaderLocalSourceService,
   DownloadArchiverTask,
   DownloadArchiverParseSource,
+  DownloadBatchExportResult,
   DownloadExportFile,
   DownloadExportFormat,
   DownloadExportService,
@@ -39,9 +45,15 @@ import {
   connectGalleryDetailBackToTop,
 } from 'shared'
 import { common } from '@kit.AbilityKit'
-import { LoadingDialog, SymbolGlyphModifier } from '@kit.ArkUI'
+import { LoadingDialogV2, SymbolGlyphModifier } from '@kit.ArkUI'
 import { DownloadQueueTaskProjection } from '../model/DownloadQueueTaskProjection'
 import { DownloadTaskGroupHeader } from '../components/DownloadTaskGroupHeader'
+import { DownloadActionMenu, DownloadMenuAction } from '../components/DownloadActionMenu'
+
+interface DownloadExportOption {
+  format: string
+  label: ResourceStr
+}
 
 /**
  * Downloads (下载) bottom tab — plain tab content hosted under Index's shared HDS title bar (no
@@ -66,9 +78,12 @@ export struct DownloadQueuePage {
   @Local refreshingGalleryKey: string = '';
   @Local actionMenuKey: string = '';
   @Local exportingKey: string = '';
+  @Local private exportLoadingContent: Resource = $r('app.string.download_export_started');
+  @Local batchExportSheetShown: boolean = false;
   @Local sortMenuShown: boolean = false;
   @Local selectedKeys: Set<string> = new Set<string>();
   private suppressSelectionClick: string = '';
+  private pendingBatchExportFormat: string = '';
   @Local swiperIndex: number = 0;
   @Local galleryDetailBackToTop: GalleryDetailBackToTopState = connectGalleryDetailBackToTop();
   private stack: NavPathStack = connectNavStack().stack;
@@ -77,19 +92,13 @@ export struct DownloadQueuePage {
   private archiverScroller: Scroller = new Scroller();
   private galleryListGlobalY: number = -1
   private archiverListGlobalY: number = -1
-  private exportLoadingDialogController: CustomDialogController = new CustomDialogController({
-    builder: LoadingDialog({ content: $r('app.string.download_export_started') }),
-    autoCancel: false,
-    // Export has no cancellation path. Keep the modal visible until finishExport() closes it after
-    // the background work settles; otherwise Back only hides the status while export keeps running.
-    onWillDismiss: (_action: DismissDialogAction) => {},
-    alignment: DialogAlignment.Center,
-    customStyle: false,
-  });
+  private exportLoadingDialogId: number = -1;
 
   @Monitor('downloadView.selectionMode')
   private onSelectionModeChanged(): void {
     if (!this.downloadView.selectionMode) {
+      this.pendingBatchExportFormat = ''
+      this.batchExportSheetShown = false
       this.selectedKeys = new Set<string>()
       this.suppressSelectionClick = ''
       this.publishSelection()
@@ -125,10 +134,14 @@ export struct DownloadQueuePage {
     this.downloadView.visibleCount = visible.length
     this.downloadView.selectedCount = this.selectedKeys.size
     this.downloadView.allSelected = visible.length > 0 && kept.length === visible.length
-    this.downloadView.selectedPausable = this.selectedGalleryTasks().filter((task: DownloadGalleryTask) => this.canPauseTask(task)).length +
-      this.selectedArchiverTasks().filter((task: DownloadArchiverTask) => this.canPauseArchiverTask(task)).length
-    this.downloadView.selectedResumable = this.selectedGalleryTasks().filter((task: DownloadGalleryTask) => this.canResumeTask(task)).length +
-      this.selectedArchiverTasks().filter((task: DownloadArchiverTask) => this.canResumeArchiverTask(task)).length
+    const galleries: DownloadGalleryTask[] = this.selectedGalleryTasks()
+    const archives: DownloadArchiverTask[] = this.selectedArchiverTasks()
+    this.downloadView.selectedPausable = galleries.filter((task: DownloadGalleryTask) => this.canPauseTask(task)).length +
+      archives.filter((task: DownloadArchiverTask) => this.canPauseArchiverTask(task)).length
+    this.downloadView.selectedResumable = galleries.filter((task: DownloadGalleryTask) => this.canResumeTask(task)).length +
+      archives.filter((task: DownloadArchiverTask) => this.canResumeArchiverTask(task)).length
+    this.downloadView.selectedExportable = galleries.filter((task: DownloadGalleryTask) => this.canReadTask(task)).length +
+      archives.filter((task: DownloadArchiverTask) => this.canReadArchiverTask(task)).length
   }
 
   private beginSelection(key: string = ''): void {
@@ -277,18 +290,85 @@ export struct DownloadQueuePage {
     return this.getUIContext().getHostContext() as common.UIAbilityContext
   }
 
-  private beginExport(key: string): boolean {
+  @Builder
+  private ExportLoadingDialog() {
+    LoadingDialogV2({ content: this.exportLoadingContent })
+  }
+
+  private async beginExport(key: string): Promise<boolean> {
     if (this.exportingKey.length > 0) {
       return false
     }
     this.exportingKey = key
-    this.exportLoadingDialogController.open()
+    this.exportLoadingContent = $r('app.string.download_export_started')
+    const prompt = this.getUIContext().getPromptAction()
+    try {
+      this.exportLoadingDialogId = await prompt.openCustomDialog({
+        builder: () => { this.ExportLoadingDialog() },
+        alignment: DialogAlignment.Center,
+        autoCancel: false,
+        // Only the export operation closes this dialog when its work settles.
+        onWillDismiss: (_action: DismissDialogAction) => {},
+      })
+    } catch (error) {
+      DiagnosticLogger.warn('download', 'export_dialog_open_failed', (error as Error).message)
+      void prompt.openToast({ message: this.exportLoadingContent }).catch(() => {})
+    }
     return true
   }
 
   private finishExport(): void {
-    this.exportLoadingDialogController.close()
-    this.exportingKey = ''
+    const id: number = this.exportLoadingDialogId
+    this.exportLoadingDialogId = -1
+    try {
+      if (id >= 0) this.getUIContext().getPromptAction().closeCustomDialog(id)
+    } catch (error) {
+      DiagnosticLogger.warn('download', 'export_dialog_close_failed', (error as Error).message)
+    } finally {
+      this.exportingKey = ''
+    }
+  }
+
+  private async exportSelected(format: string): Promise<void> {
+    if (!this.downloadView.selectionMode || this.downloadView.batchBusy || this.exportingKey.length > 0) return
+    const galleries: DownloadGalleryTask[] = this.selectedGalleryTasks()
+      .filter((task: DownloadGalleryTask) => this.canReadTask(task))
+      .map((task: DownloadGalleryTask) => task.copy())
+    const archives: DownloadArchiverTask[] = this.selectedArchiverTasks()
+      .filter((task: DownloadArchiverTask) => this.canReadArchiverTask(task))
+      .map((task: DownloadArchiverTask) => task.copy())
+    const count: number = galleries.length + archives.length
+    if (count === 0) return
+    const skipped: number = this.downloadView.selectedCount - count
+    this.downloadView.batchBusy = true
+    if (!await this.beginExport(`batch:${format}`)) {
+      this.downloadView.batchBusy = false
+      return
+    }
+    let result: DownloadBatchExportResult
+    try {
+      result = await DownloadExportService.exportBatch(this.ctx(), galleries, archives, format,
+        (current: number, total: number) => {
+          this.exportLoadingContent = $r('app.string.download_batch_export_progress', `${current}`, `${total}`)
+        })
+    } catch (error) {
+      DiagnosticLogger.warn('download', 'batch_export_failed', (error as Error).message)
+      this.selectionToast(this.exportFailureMessage(error as Error))
+      return
+    } finally {
+      this.finishExport()
+      this.downloadView.batchBusy = false
+      this.publishSelection()
+    }
+    const summary: string = this.batchSummary('download_batch_export_result', result.files.length, result.failed)
+      .replace('%3$s', `${skipped}`)
+    try {
+      this.selectionToast(summary)
+      await ShareUtil.shareFiles(this.ctx(), result.files)
+    } catch (error) {
+      DiagnosticLogger.warn('download', 'batch_export_share_failed', (error as Error).message)
+      this.selectionToast(AppStrings.get('download_batch_export_saved'))
+    }
   }
 
   private exportFailureMessage(error: Error): string {
@@ -468,6 +548,10 @@ export struct DownloadQueuePage {
     if (this.downloadView.cmdKind === 'pauseSelected') this.pauseSelected()
     if (this.downloadView.cmdKind === 'resumeSelected') this.resumeSelected()
     if (this.downloadView.cmdKind === 'deleteSelected') this.confirmDeleteSelected()
+    if (this.downloadView.cmdKind === 'exportSelected' &&
+      this.downloadView.selectionMode && this.downloadView.selectedExportable > 0 && this.exportingKey.length === 0) {
+      this.batchExportSheetShown = true
+    }
     if (this.downloadView.cmdKind === 'openSortMenu') {
       this.sortMenuShown = true
     }
@@ -922,7 +1006,7 @@ export struct DownloadQueuePage {
     if (task === undefined || !this.canReadTask(task)) {
       return
     }
-    if (!this.beginExport(`gallery:${task.gid}:${format}`)) {
+    if (!await this.beginExport(`gallery:${task.gid}:${format}`)) {
       return
     }
     let file: DownloadExportFile | null = null
@@ -962,7 +1046,7 @@ export struct DownloadQueuePage {
     if (task === undefined || !this.canReadArchiverTask(task)) {
       return
     }
-    if (!this.beginExport(`archiver:${task.tag}:${format}`)) {
+    if (!await this.beginExport(`archiver:${task.tag}:${format}`)) {
       return
     }
     let file: DownloadExportFile | null = null
@@ -1002,7 +1086,7 @@ export struct DownloadQueuePage {
     if (task === undefined || !this.canReadArchiverTask(task)) {
       return
     }
-    if (!this.beginExport(`archiver-original:${task.tag}`)) {
+    if (!await this.beginExport(`archiver-original:${task.tag}`)) {
       return
     }
     let file: DownloadExportFile | null = null
@@ -1837,93 +1921,83 @@ export struct DownloadQueuePage {
     }
   }
 
-  @Builder
-  private ExportFormatMenu() {
-    Menu() {
-      if (this.actionMenuKey.startsWith('gallery:')) {
-        MenuItem({ content: $r('app.string.download_export_cbz') })
-          .onClick(() => {
-            this.exportActiveGalleryTask(DownloadExportFormat.CBZ)
-          })
-        MenuItem({ content: $r('app.string.download_export_zip') })
-          .onClick(() => {
-            this.exportActiveGalleryTask(DownloadExportFormat.ZIP)
-          })
-        MenuItem({ content: $r('app.string.download_export_epub') })
-          .onClick(() => {
-            this.exportActiveGalleryTask(DownloadExportFormat.EPUB)
-          })
-        MenuItem({ content: $r('app.string.download_export_htmlz') })
-          .onClick(() => {
-            this.exportActiveGalleryTask(DownloadExportFormat.HTMLZ)
-          })
-        MenuItem({ content: $r('app.string.download_export_pdf') })
-          .onClick(() => {
-            this.exportActiveGalleryTask(DownloadExportFormat.PDF)
-          })
-      } else if (this.actionMenuKey.startsWith('archiver:')) {
-        MenuItem({ content: $r('app.string.download_export_cbz') })
-          .onClick(() => {
-            this.exportActiveArchiverTask(DownloadExportFormat.CBZ)
-          })
-        MenuItem({ content: $r('app.string.download_export_zip') })
-          .onClick(() => {
-            this.exportActiveArchiverTask(DownloadExportFormat.ZIP)
-          })
-        MenuItem({ content: $r('app.string.download_export_epub') })
-          .onClick(() => {
-            this.exportActiveArchiverTask(DownloadExportFormat.EPUB)
-          })
-        MenuItem({ content: $r('app.string.download_export_htmlz') })
-          .onClick(() => {
-            this.exportActiveArchiverTask(DownloadExportFormat.HTMLZ)
-          })
-        MenuItem({ content: $r('app.string.download_export_pdf') })
-          .onClick(() => {
-            this.exportActiveArchiverTask(DownloadExportFormat.PDF)
-          })
-        MenuItem({ content: $r('app.string.download_export_archive') })
-          .onClick(() => {
-            this.exportActiveArchiverOriginal()
-          })
-      }
+  private exportOptions(includeOriginal: boolean): DownloadExportOption[] {
+    const options: DownloadExportOption[] = [
+      { format: DownloadExportFormat.CBZ, label: $r('app.string.download_export_cbz') },
+      { format: DownloadExportFormat.ZIP, label: $r('app.string.download_export_zip') },
+      { format: DownloadExportFormat.EPUB, label: $r('app.string.download_export_epub') },
+      { format: DownloadExportFormat.HTMLZ, label: $r('app.string.download_export_htmlz') },
+      { format: DownloadExportFormat.PDF, label: $r('app.string.download_export_pdf') },
+    ]
+    if (includeOriginal) {
+      options.push({ format: DownloadExportFormat.ORIGINAL_ARCHIVE, label: $r('app.string.download_export_archive') })
     }
+    return options
+  }
+
+  private taskMenuActions(): DownloadMenuAction[] {
+    if (this.actionMenuKey.length === 0) return []
+    const actions: DownloadMenuAction[] = []
+    const gallery: boolean = this.actionMenuKey.startsWith('gallery:')
+    if (gallery ? this.activeGalleryCanRefresh() : this.activeArchiverCanSwitchToBot()) {
+      actions.push(gallery
+        ? { label: $r('app.string.common_refresh'), action: () => { this.refreshActiveGalleryTask() } }
+        : { label: $r('app.string.download_archiver_use_bot'), action: () => { this.switchActiveArchiverToBot() } })
+    }
+    if (gallery ? this.activeGalleryCanExport() : this.activeArchiverCanExport()) {
+      actions.push({
+        label: $r('app.string.download_export'),
+        children: this.exportOptions(!gallery).map((option: DownloadExportOption): DownloadMenuAction => ({
+          label: option.label,
+          action: () => {
+            if (gallery) this.exportActiveGalleryTask(option.format)
+            else if (option.format === DownloadExportFormat.ORIGINAL_ARCHIVE) this.exportActiveArchiverOriginal()
+            else this.exportActiveArchiverTask(option.format)
+          },
+        })),
+      })
+    }
+    actions.push({
+      label: $r('app.string.download_delete_task'),
+      action: () => {
+        if (gallery) this.removeActiveGalleryTask()
+        else this.removeActiveArchiverTask()
+      },
+    })
+    return actions
   }
 
   @Builder
   private TaskActionMenu() {
-    Menu() {
-      if (this.actionMenuKey.startsWith('gallery:')) {
-        if (this.activeGalleryCanRefresh()) {
-          MenuItem({ content: $r('app.string.common_refresh') })
-            .onClick(() => {
-              this.refreshActiveGalleryTask()
-            })
+    DownloadActionMenu({ actions: this.taskMenuActions() })
+  }
+
+  @Builder
+  private BatchExportSheet() {
+    AppModalScaffold({
+      title: $r('app.string.download_export_selected'),
+      showConfirmAction: false,
+      closeAction: () => { this.batchExportSheetShown = false },
+    }) {
+      ListItem() {
+        GroupedListSection() {
+          ForEach(this.exportOptions(this.downloadView.viewType === DownloadViewType.ARCHIVER),
+            (option: DownloadExportOption, index: number) => {
+              if (index > 0) ListRowDivider()
+              ConciseListRow({
+                title: option.label,
+                showChevron: false,
+                action: () => {
+                  this.pendingBatchExportFormat = option.format
+                  this.batchExportSheetShown = false
+                },
+              })
+            },
+            (option: DownloadExportOption) => option.format,
+          )
         }
-        if (this.activeGalleryCanExport()) {
-          MenuItem({ content: $r('app.string.download_export'), builder: this.ExportFormatMenu })
-        }
-        MenuItem({ content: $r('app.string.download_delete_task') })
-          .onClick(() => {
-            this.removeActiveGalleryTask()
-          })
-      } else if (this.actionMenuKey.startsWith('archiver:')) {
-        if (this.activeArchiverCanSwitchToBot()) {
-          MenuItem({ content: $r('app.string.download_archiver_use_bot') })
-            .onClick(() => {
-              this.switchActiveArchiverToBot()
-            })
-        }
-        if (this.activeArchiverCanExport()) {
-          MenuItem({ content: $r('app.string.download_export'), builder: this.ExportFormatMenu })
-        }
-        MenuItem({ content: $r('app.string.download_delete_task') })
-          .onClick(() => {
-            this.removeActiveArchiverTask()
-          })
       }
     }
-    .backgroundColor($r('app.color.card_background'))
   }
 
   @Builder
@@ -2065,6 +2139,16 @@ export struct DownloadQueuePage {
     .width('100%')
     .height('100%')
     .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
+    .bindSheet(this.batchExportSheetShown, this.BatchExportSheet(), appSheetOptions({
+      detents: [SheetSize.MEDIUM, SheetSize.LARGE],
+      showClose: false,
+      onDisappear: () => {
+        const format: string = this.pendingBatchExportFormat
+        this.pendingBatchExportFormat = ''
+        this.batchExportSheetShown = false
+        if (format.length > 0) this.exportSelected(format)
+      },
+    }))
     .id('nexte-download-queue-root')
   }
 }
