@@ -49,7 +49,10 @@ export struct GalleryInfoBar {
 
   build() {
     Column() {
-      GroupedListSection({ inset: ThemeConstants.SPACE_MD }) {
+      GroupedListSection({
+        inset: ThemeConstants.SPACE_MD,
+        surfaceColor: $r('app.color.gallery_detail_card_background'),
+      }) {
         Column({ space: ThemeConstants.SPACE_SM }) {
         // Row 1 — rating number + stars (left), category badge pinned right.
         Row({ space: ThemeConstants.SPACE_XS }) {

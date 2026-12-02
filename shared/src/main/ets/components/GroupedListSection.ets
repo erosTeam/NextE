@@ -10,6 +10,7 @@ export struct GroupedListSection {
   @BuilderParam content: () => void
   @Param inset: number = ThemeConstants.LIST_SECTION_INSET
   @Param radius: number = ThemeConstants.RADIUS_CARD
+  @Param surfaceColor: ResourceColor = $r('app.color.card_background')
 
   build() {
     Column() {
@@ -20,6 +21,6 @@ export struct GroupedListSection {
     .borderRadius(this.radius)
     .clip(true)
     .padding(this.inset)
-    .backgroundColor($r('app.color.card_background'))
+    .backgroundColor(this.surfaceColor)
   }
 }

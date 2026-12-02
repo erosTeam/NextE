@@ -154,6 +154,7 @@ export {
   THUMBNAIL_VISUAL_ERROR,
 } from './components/EhThumbnail'
 export { EhImageKnifeImage } from './components/EhImageKnifeImage'
+export { ImageKnifeProRuntime } from './services/ImageKnifeProRuntime'
 export { EhSpriteThumbnail } from './components/EhSpriteThumbnail'
 export { PreviewThumbTile } from './components/PreviewThumbTile'
 export { RatingStars } from './components/RatingStars'

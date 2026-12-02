@@ -3,6 +3,7 @@ import { GalleryDetailActionRail } from '../components/GalleryCenteredActionRail
 import { appMenuOptions, ReaderTrialEntryRelay } from 'shared'
 import { HdsNavDestination, HdsTabsController } from '@kit.UIDesignKit'
 import {
+  ColorMetrics,
   ComponentContent,
   CustomContentDialog,
   FrameCallback,
@@ -127,6 +128,7 @@ import {
 import { GalleryDetailViewModel } from '../viewmodel/GalleryDetailViewModel'
 import { AllThumbnailsViewModel } from '../viewmodel/AllThumbnailsViewModel'
 import { GalleryHeaderCard } from '../components/GalleryHeaderCard'
+import { GalleryCoverBackdropImage } from '../components/GalleryCoverBackdropImage'
 import { GalleryInfoBar } from '../components/GalleryInfoBar'
 import { GalleryTagsCard } from '../components/GalleryTagsCard'
 import { GalleryPreviewGrid } from '../components/GalleryPreviewGrid'
@@ -261,6 +263,9 @@ const TITLE_TRANSLATION_REGULAR: string = 'title'
 const TITLE_TRANSLATION_JAPANESE: string = 'japaneseTitle'
 const TITLE_TRANSLATION_ACTION_SIZE: number = 30
 const TITLE_TRANSLATION_ICON_SIZE: number = 16
+const DETAIL_BACKDROP_HEIGHT: string = '60%'
+const DETAIL_BACKDROP_OPACITY: number = 0.5
+const DETAIL_DARK_BACKDROP_OPACITY: number = 0.55
 // followOperation touch heuristics: a drag counts as a scroll (→ report the operating side) only once its
 // vertical movement clearly dominates, so a tap on content doesn't yank the floating Read button sideways.
 const FOLLOW_OPERATION_VERTICAL_SCROLL_THRESHOLD: number = 12
@@ -320,6 +325,9 @@ export struct GalleryDetailPage {
     connectNavStack().isSplitMode,
   );
   @Local detailMetadataWidth: number = 0;
+  @Local private detailBackdropHeight: number = 0;
+  @Local private detailBackdropScroll: number = 0;
+  @Local private detailBackdropPull: number = 0;
   @Local compactPreviewReloadToken: number = 0;
   @Local readButtonStyle: ReadButtonStyleState = connectReadButtonStyle();
   @Local themeDisplay: ThemeDisplayState = connectThemeDisplay();
@@ -2904,8 +2912,79 @@ export struct GalleryDetailPage {
   }
 
   @Builder
+  private DetailCoverBackdrop() {
+    // Reuse the thumbnail CDN source. The metadata pane owns the backdrop's scroll and its
+    // route content opacity.
+    if (this.vm.gallery.thumbUrl.length > 0) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        Stack() {
+          GalleryCoverBackdropImage({ url: EhConstants.cdnThumb(this.vm.gallery.thumbUrl) })
+            .opacity(this.themeDisplay.effectiveDark ? DETAIL_DARK_BACKDROP_OPACITY : DETAIL_BACKDROP_OPACITY)
+          Column() {}
+            .width('100%')
+            .height('100%')
+            .linearGradient({
+              direction: GradientDirection.Bottom,
+              colors: [
+                [this.detailBackdropFadeStart(this.themeDisplay.effectiveDark), 0],
+                [ThemeConstants.BG_SUB, 1],
+              ],
+            })
+        }
+        .width('100%')
+        .height(DETAIL_BACKDROP_HEIGHT)
+        .clip(true)
+        .onSizeChange((_oldSize: SizeOptions, size: SizeOptions) => {
+          this.detailBackdropHeight = Number(size.height)
+          this.updateDetailBackdropScroll(this.scroller.currentOffset().yOffset)
+        })
+        .translate({ y: -this.detailBackdropScroll })
+        .scale({
+          x: this.detailBackdropScale(),
+          y: this.detailBackdropScale(),
+          centerX: '50%',
+          centerY: 0,
+        })
+        .visibility(
+          this.detailBackdropHeight > 0 && this.detailBackdropScroll >= this.detailBackdropHeight
+            ? Visibility.Hidden
+            : Visibility.Visible,
+        )
+      }
+      .width('100%')
+      .height('100%')
+      .clip(true)
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no-hide-descendants')
+    }
+  }
+
+  private detailBackdropFadeStart(_effectiveDark: boolean): string {
+    // Keep the theme RGB at both stops so a light surface fades without a grey band.
+    try {
+      const background: ColorMetrics = ColorMetrics.resourceColor(ThemeConstants.BG_SUB)
+      const rgb: number = (background.red << 16) | (background.green << 8) | background.blue
+      return '#00' + rgb.toString(16).padStart(6, '0')
+    } catch {
+      return '#00000000'
+    }
+  }
+
+  private detailBackdropScale(): number {
+    return this.detailBackdropHeight > 0 ? 1 + this.detailBackdropPull / this.detailBackdropHeight : 1
+  }
+
+  private updateDetailBackdropScroll(offset: number): void {
+    const scroll: number = Math.min(Math.max(offset, 0), this.detailBackdropHeight)
+    if (this.detailBackdropScroll !== scroll) {
+      this.detailBackdropScroll = scroll
+    }
+  }
+
+  @Builder
   private DetailMetadataPane(showCompactPreview: boolean) {
-    Stack() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.DetailCoverBackdrop()
       PullRefreshListScaffold({
         scroller: this.scroller,
         backToTop: this.galleryDetailBackToTop.detailEnabled(
@@ -2931,7 +3010,11 @@ export struct GalleryDetailPage {
           }
         },
         canStartBottomRefresh: () => showCompactPreview && this.vm.images.length > 0,
+        onTopPullOffsetChange: (offset: number) => {
+          this.detailBackdropPull = offset
+        },
         onDidScroll: (offset: number) => {
+          this.updateDetailBackdropScroll(offset)
           const past: boolean = offset > 160
           if (past !== this.showNavTitle) {
             this.showNavTitle = past
@@ -2989,6 +3072,7 @@ export struct GalleryDetailPage {
               comments: this.visiblePreviewComments(),
               referenceComments: this.vm.comments,
               max: 2,
+              surfaceColor: $r('app.color.gallery_detail_card_background'),
               onMore: () => {
                 this.openComments()
               },
@@ -3438,7 +3522,10 @@ export struct GalleryDetailPage {
 
   @Builder
   relationsRow() {
-    GroupedListSection({ inset: ThemeConstants.SPACE_MD }) {
+    GroupedListSection({
+      inset: ThemeConstants.SPACE_MD,
+      surfaceColor: $r('app.color.gallery_detail_card_background'),
+    }) {
       GalleryActionStripRail() {
         this.DetailActionChip($r('sys.symbol.magnifyingglass'), $r('app.string.detail_similar'), true, () => {
           this.openSimilar()

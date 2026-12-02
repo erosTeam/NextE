@@ -469,7 +469,10 @@ export struct GalleryPreviewGrid {
   }
 
   build() {
-    GroupedListSection({ inset: ThemeConstants.SPACE_MD }) {
+    GroupedListSection({
+      inset: ThemeConstants.SPACE_MD,
+      surfaceColor: $r('app.color.gallery_detail_card_background'),
+    }) {
       Column({ space: ThemeConstants.SPACE_SM }) {
         if (this.hidden) {
           // Hidden-inline: no previews — the tappable header AND the button below both open all-thumbnails

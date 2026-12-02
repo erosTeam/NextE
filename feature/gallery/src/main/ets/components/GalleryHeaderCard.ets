@@ -67,7 +67,10 @@ export struct GalleryHeaderCard {
   }
 
   build() {
-    GroupedListSection({ inset: ThemeConstants.SPACE_MD }) {
+    GroupedListSection({
+      inset: ThemeConstants.SPACE_MD,
+      surfaceColor: $r('app.color.gallery_detail_card_background'),
+    }) {
       Row({ space: ThemeConstants.SPACE_MD }) {
         Stack({ alignContent: Alignment.Center }) {
           EhThumbnail({
@@ -82,15 +85,9 @@ export struct GalleryHeaderCard {
             containFit: true,
             surfaceId: this.transitionCoverId,
           })
-          // Keep the real detail image mounted and loaded, but paint over it while the root flight image
-          // owns the cover. A permanent overlay avoids remounting the image at transition settlement.
-          Column() {}
-            .width('100%')
-            .height('100%')
-            .backgroundColor($r('app.color.card_background'))
-            .borderRadius(ThemeConstants.DETAIL_COVER_RADIUS)
-            .opacity(this.transitionCoverMasked() ? 1 : 0)
-            .hitTestBehavior(HitTestMode.None)
+            // Preserve the measured cover slot while the flight owns its image. Reveal the same
+            // translucent card underneath, including when taking the detail snapshot for POP.
+            .opacity(this.transitionCoverMasked() ? 0 : 1)
         }
         .width(COVER_W)
         .height(COVER_H)

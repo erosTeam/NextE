@@ -1494,7 +1494,10 @@ export struct GalleryTagsCard {
 
   build() {
     Column() {
-      GroupedListSection({ inset: ThemeConstants.SPACE_MD }) {
+      GroupedListSection({
+        inset: ThemeConstants.SPACE_MD,
+        surfaceColor: $r('app.color.gallery_detail_card_background'),
+      }) {
         Column({ space: ThemeConstants.SPACE_SM }) {
           // Section header (eros_fe MiniTitle "Tags") — the tags card was the only lower section missing
           // its title, breaking parity with eros_fe and with NextE's own Comments/Previews card chrome.

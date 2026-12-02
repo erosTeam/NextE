@@ -164,6 +164,7 @@ export struct GalleryCommentsCard {
   @Param referenceRenderStates: GalleryCommentRenderState[] = [];
   @Param parentManagedActions: boolean = false;
   @Param max: number = 0;
+  @Param surfaceColor: ResourceColor = $r('app.color.card_background');
   @Param showHeader: boolean = true;
   @Event onMore: () => void = () => {};
   @Event onAuthor: (name: string) => void = (_name: string) => {};
@@ -1642,7 +1643,7 @@ export struct GalleryCommentsCard {
         bottom: ThemeConstants.SPACE_SM,
       })
       .borderRadius(ThemeConstants.RADIUS_CARD)
-      .backgroundColor($r('app.color.card_background'))
+      .backgroundColor(this.surfaceColor)
       .onClick(() => {
         this.toggleBlockedComment(c)
       })
@@ -1662,7 +1663,7 @@ export struct GalleryCommentsCard {
         bottom: this.commentBottomPadding(),
       })
       .borderRadius(ThemeConstants.RADIUS_CARD)
-      .backgroundColor($r('app.color.card_background'))
+      .backgroundColor(this.surfaceColor)
       .onClick(() => {
         if (!this.isBlockedComment(c)) {
           this.onMore()
@@ -1684,7 +1685,7 @@ export struct GalleryCommentsCard {
         bottom: this.commentBottomPadding(),
       })
       .borderRadius(ThemeConstants.RADIUS_CARD)
-      .backgroundColor($r('app.color.card_background'))
+      .backgroundColor(this.surfaceColor)
     }
   }
 

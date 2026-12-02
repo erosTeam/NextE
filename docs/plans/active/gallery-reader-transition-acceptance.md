@@ -474,3 +474,14 @@ with source identity/epoch/environment guards retained. Ordinary N embedded
 content has no child destination color writer and is unaffected.
 
 Current Ed7cdffba/e4a626f5 full original0–574/all16 reviewed (stale0–3 excluded): source4–107/root108+/proxy130–132/original133; icons189 before tools192/hide243; retained body279–281/reverse282–300/same DetailP3 from301. Both actual chrome events and hidden close_layout_ready=true precede restored colors. Current entry cancelled during moving; no current reason log, so only named cancelled-entry handoff accepted, not normal-finished geometry. Current same-HAP no-thumbnail0c1c5719 full0–668/all19 (stale0–2 excluded): source3–74/loading75–136/original137, icons202/tools206/hide279/body324–325/same DetailP3 from326; current07:07 ready14.995 before restored14.997. This accepts only explicit Debug loading/body/chrome/current-root return, not ordinary animation/FPS/unhit branches. Actual source/root/ContinueP3 retained; original timeout30000 read back07:12:51. No further pause tuning, frozen replay or new capability queue. Exact scoped checkpoint and existing-row disposition follow.
+
+
+## 2026-12-03 画廊详情封面背景
+
+- 200 HOP-AL10 外屏竖屏 1264×1848，首装候选的卡片已透底但封面背景未绘制。调整背景容器和渐变颜色表达后重装，签名包 SHA-256 为 `dd73f3c3ae8b90acee3a926a5c9ec2ebc7ae1ca3de180250a59d76fc10c7964a`。
+- 从 Non-H 普通列表打开 `4374752`。浅色和深色截图都能看到封面背景和标题卡透底。浅色原速录像覆盖封面展开进退场、顶部下拉、向上滚出背景及回顶恢复。新版背景未覆盖一镜到底和分屏。证据位于 `.hvigor/outputs/device200__HOP-AL10/folded/portrait-1264x1848/gallery-detail-backdrop-20261203/`。
+- 已恢复跟随系统主题和原 120 秒息屏设置。修正包保留在设备上，前台停在该画廊详情。
+- 用户指出上述版本的背景轮廓太清楚、卡片透底不明显。最终候选按 Koma `ea42d388` 改为按实际 Cover 倍率换算半径，在封面位图上做 CPU 模糊并缓存，动图走实时模糊。NextE 使用 12 vp 的显示半径，浅色卡片透底 40%，深色约 35%。
+- 最终包 SHA-256 为 `d5baabb0b64d5670252c6d2acc595f67850194610ccda54f2b2f1d5c587400e2`。200 外屏同一条目读到 `detail_backdrop_prepared | width=250 height=349 radiusPx=6.53`。明暗截图和封面展开、滚动、回顶的实机录屏位于 `.hvigor/outputs/device200__HOP-AL10/folded/portrait-1264x1848/gallery-detail-koma-preblur-20261203/`，本次覆盖静态封面。
+- 按后续反馈把浅色和深色详情卡片底色都调到约 55% 透明度。200 外屏同一画廊核对浅色截图，深色原速录屏覆盖普通列表进入、顶部下拉、滚动、回顶及返回，交付整屏慢放动图。候选包 SHA-256 为 `ad189e46122b9e2b5ce587e8de74d2cf40d5ce931df3b7879db65de055aa15bc`。证据位于 `.hvigor/outputs/device200__HOP-AL10/folded/portrait-1264x1848/gallery-detail-card-opacity-20261203/`。
+- 提交前把深色封面背景透明度从 50% 降到 45%，详情卡片使用已确认的 55%。200 外屏同一画廊深色截图对应签名包 `ff6bf69370d40444ce1c303502e3cfc809cbb558ec0332a6c74c59dc42ea1075`，证据位于 `.hvigor/outputs/device200__HOP-AL10/folded/portrait-1264x1848/gallery-detail-dark-backdrop-tune-20261203/`。

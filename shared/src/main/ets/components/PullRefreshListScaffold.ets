@@ -35,6 +35,7 @@ export struct PullRefreshListScaffold {
   @Event onScrollIndex?: (start: number, end: number, center: number) => void
   @Event onDidScroll?: (offset: number, state: ScrollState) => void
   @Event onUserScroll?: () => void
+  @Event onTopPullOffsetChange?: (offset: number) => void
   @Event onScrollEnableChange?: (enabled: boolean) => void
   @Event onContentWidth?: (contentWidth: number) => void
   @Event onListAreaChange?: (area: Area) => void
@@ -45,6 +46,7 @@ export struct PullRefreshListScaffold {
       controller: this.controller,
       indicatorTop: this.resolvedIndicatorTop(),
       bottomIndicatorBottom: this.layout.bottomAvoidHeight + this.bottomPadding,
+      onTopPullOffsetChange: this.onTopPullOffsetChange,
       onRefresh: async () => {
         if (this.onRefresh) {
           await this.onRefresh()
