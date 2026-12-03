@@ -33,6 +33,8 @@ Allowed `Sync` values:
 | StorageKeys.READER_THUMBNAIL_TRANSITION_ENABLED | setting | plaintext | excluded | Reader thumbnail transition enabled |
 | StorageKeys.READER_IMPLEMENTATION | setting | plaintext | excluded | Reader implementation choice (shared default, legacy fallback) |
 | shared/src/main/ets/state/ReaderDisplayState.ets#KEY_DISPLAY_SETTINGS | setting | plaintext | excluded | Reader display filters and brightness; transient previews are not stored |
+| reader.favoriteSettings.v1 | setting | plaintext | excluded | Shared list of favorite reader settings |
+| reader.gallery.v1.<gid>.* | setting | plaintext | excluded | Explicit reading-mode and display overrides for one gallery; absent fields inherit the global defaults |
 | StorageKeys.LIST_ITEM_FIXED_HEIGHT | setting | plaintext | excluded | List-row height mode |
 | StorageKeys.GRID_COLUMN_WIDTH | setting | plaintext | excluded | User layout override |
 | StorageKeys.WATERFALL_COLUMN_WIDTH | setting | plaintext | excluded | User layout override |
@@ -68,6 +70,9 @@ Allowed `Sync` values:
 | StorageKeys.READING_VOLUME_KEY | setting | plaintext | excluded | Reader volume-key control |
 | StorageKeys.READING_AUTO_PAGE_SEC | setting | plaintext | excluded | Reader auto page interval |
 | StorageKeys.READING_PRELOAD_PAGES | setting | plaintext | excluded | Reader preload preference |
+| StorageKeys.READER_CONTINUATION_ENABLED | setting | plaintext | excluded | Reader continuation switch; pending handoffs are held in memory |
+| StorageKeys.READING_WEBTOON_WIDTH | setting | plaintext | excluded | Vertical continuous reader width percentage |
+| StorageKeys.READING_WEBTOON_TURN_DISTANCE | setting | plaintext | excluded | Vertical continuous reader page-turn distance percentage |
 | StorageKeys.READING_TAP_ZONE_LAYOUT | setting | plaintext | excluded | Reader tap-zone layout |
 | StorageKeys.READING_TAP_ZONE_INVERT | setting | plaintext | excluded | Reader tap-zone inversion |
 | StorageKeys.READING_TAP_ZONE_LAYOUT_PAGED | setting | plaintext | excluded | Paged-reader tap-zone layout |
@@ -86,6 +91,7 @@ Allowed `Sync` values:
 | StorageKeys.READING_CROP_STRENGTH_CONTINUOUS | setting | plaintext | excluded | Continuous-reader automatic border crop strength |
 | StorageKeys.READING_SUPER_RESOLUTION_ENABLED | setting | plaintext | excluded | Reader super-resolution master switch |
 | StorageKeys.READING_SUPER_RESOLUTION_MODEL | setting | plaintext | excluded | Selected local super-resolution model |
+| StorageKeys.READING_SUPER_RESOLUTION_INPUT_PERCENT | setting | plaintext | excluded | Reader super-resolution input scaling percentage or automatic mode |
 | StorageKeys.READING_SUPER_RESOLUTION_MAX_HEIGHT | setting | plaintext | excluded | Reader super-resolution input height limit |
 | StorageKeys.READER_IMAGE_CACHE_LIMIT_MB | setting | plaintext | excluded | Local reader image-cache limit |
 | StorageKeys.DOWNLOAD_CONCURRENCY | setting | plaintext | excluded | Download setting |

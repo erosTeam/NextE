@@ -1,6 +1,6 @@
 {
   "name": "reader",
-  "version": "1.3.10",
+  "version": "1.4.0",
   "description": "NextE reader module - image viewer",
   "main": "src/main/ets/Index.ets",
   "dependencies": {
