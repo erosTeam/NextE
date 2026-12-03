@@ -66,6 +66,8 @@ export struct PullRefreshWaterFlowScaffold {
   @Event onDidScroll?: (offset: number, state: ScrollState) => void;
   @Event onUserScroll?: () => void;
 
+  @Local private nativeSpringEdges: number = EffectEdge.START | EffectEdge.END
+
   build() {
     PullRefresh({
       scroller: this.scroller,
@@ -92,6 +94,9 @@ export struct PullRefreshWaterFlowScaffold {
       onScrollEnableChange: (enabled: boolean) => {
         this.scrollEnabled = enabled
       },
+      onNativeSpringEdgesChange: (edges: number) => {
+        this.nativeSpringEdges = edges
+      },
     }) {
       WaterFlow({
         scroller: this.scroller,
@@ -116,8 +121,10 @@ export struct PullRefreshWaterFlowScaffold {
         left: this.horizontalPadding,
         right: this.horizontalPadding,
       })
-      // PullRefresh owns the edge drag offset; native spring would add a second movement layer.
-      .edgeEffect(EdgeEffect.None)
+      .edgeEffect(this.nativeSpringEdges === 0 ? EdgeEffect.None : EdgeEffect.Spring, {
+        alwaysEnabled: true,
+        effectEdge: this.nativeSpringEdges || EffectEdge.END,
+      })
       .clip(false)
       // Two-finger pinch continuously scales the column width (fingers:2 leaves single-finger scroll
       // untouched). Spread → bigger cards; pinch → smaller. The exact width is stored on release.

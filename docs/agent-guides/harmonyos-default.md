@@ -59,6 +59,7 @@
   可见数据；terminal empty 只在请求完成且结果确认为空时出现。
 - 有 seed/cache 时先展示，再后台补全。分页或刷新失败保留旧内容并给出 inline error/toast/retry。
 - 输入、键盘、滚动、弹层和手势必须有单一所有者；不要叠加多套命中层、滚动容器或键盘避让。
+- 使用 `PullRefresh` 的列表保留下拉刷新及有动作的上拉。手指拉动和刷新指示器收回期间，同一边缘由刷新容器移动内容。普通甩动和没有上拉动作的末尾由列表原生弹簧回弹，短列表也适用。依据 [ArkUI 滚动组件的边缘效果](https://developer.huawei.com/consumer/cn/doc/harmonyOS-references/ts-container-scrollable-common/)。
 - 滚动末尾为系统安全区、悬浮控件或视觉间距保留的空间属于滚动内容。更换滚动所有者时，不得把
   末尾 `Blank`、spacer 或 content inset 机械改成父容器固定 padding，从而永久缩小可视区域。
   系统半模态已经处理的键盘或安全区也不得在内层重复占用；局部 inset 必须对应当前容器仍然存在的
