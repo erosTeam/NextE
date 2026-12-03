@@ -24,11 +24,11 @@ export class ReaderSystemSuperResolutionService {
   private static queue: Promise<void> = Promise.resolve()
   private static analyzer: imageSuperResolution.ImageSRAnalyzer | null = null
 
-  static process(sourcePath: string, maxSourceEdge: number): Promise<image.PixelMap | undefined> {
+  static process(sourcePath: string, maxSourceEdge: number, inputRatio: number = 1): Promise<image.PixelMap | undefined> {
     const task: Promise<image.PixelMap | undefined> =
       ReaderSystemSuperResolutionService.queue.then(
         (): Promise<image.PixelMap | undefined> =>
-          ReaderSystemSuperResolutionService.processSerial(sourcePath, maxSourceEdge),
+          ReaderSystemSuperResolutionService.processSerial(sourcePath, maxSourceEdge, inputRatio),
       )
     ReaderSystemSuperResolutionService.queue = task.then(
       (): void => {},
@@ -40,12 +40,13 @@ export class ReaderSystemSuperResolutionService {
   private static async processSerial(
     sourcePath: string,
     maxSourceEdge: number,
+    inputRatio: number,
   ): Promise<image.PixelMap | undefined> {
     let sourcePixelMap: image.PixelMap | undefined = undefined
     let outputPixelMap: image.PixelMap | undefined = undefined
     try {
       const decoded: ReaderSystemDecodedSource =
-        await ReaderSystemSuperResolutionService.decodeSourcePixelMap(sourcePath, maxSourceEdge)
+        await ReaderSystemSuperResolutionService.decodeSourcePixelMap(sourcePath, maxSourceEdge, inputRatio)
       sourcePixelMap = decoded.pixelMap
       const analyzer: imageSuperResolution.ImageSRAnalyzer =
         await ReaderSystemSuperResolutionService.ensureAnalyzer()
@@ -109,6 +110,7 @@ export class ReaderSystemSuperResolutionService {
   private static async decodeSourcePixelMap(
     sourcePath: string,
     maxSourceEdge: number,
+    inputRatio: number,
   ): Promise<ReaderSystemDecodedSource> {
     let source: image.ImageSource | undefined = undefined
     let pixelMap: image.PixelMap | undefined = undefined
@@ -123,7 +125,7 @@ export class ReaderSystemSuperResolutionService {
       const longestEdge: number = Math.max(sourceWidth, sourceHeight)
       const scale: number = longestEdge > maxSourceEdge ? maxSourceEdge / longestEdge : 1
       const decodeOptions: image.DecodingOptions = {
-        editable: false,
+        editable: inputRatio < scale,
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
       }
       if (scale < 1) {
@@ -135,6 +137,11 @@ export class ReaderSystemSuperResolutionService {
       pixelMap = await source.createPixelMap(decodeOptions)
       if (pixelMap === undefined) {
         throw new Error('Reader system super-resolution decode failed')
+      }
+      if (inputRatio < scale) {
+        const decodedSize = (await pixelMap.getImageInfo()).size
+        await pixelMap.scale(Math.max(1, Math.round(sourceWidth * inputRatio)) / decodedSize.width,
+          Math.max(1, Math.round(sourceHeight * inputRatio)) / decodedSize.height, image.AntiAliasingLevel.HIGH)
       }
       const info: image.ImageInfo = await pixelMap.getImageInfo()
       if (info.size.width > maxSourceEdge || info.size.height > maxSourceEdge) {

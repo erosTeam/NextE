@@ -1,4 +1,4 @@
-/** Display-only settings. Never enter image preparation, export or per-book mode overrides. */
+/** Display-only settings, with optional per-gallery overrides. Never enter image preparation or export. */
 export type ReaderFilterBlendMode = 'default' | 'multiply' | 'screen' | 'overlay' | 'lighten' | 'darken'
 
 export class ReaderDisplaySettings {

@@ -8,6 +8,7 @@ import { EhAppProfileService } from '../services/EhAppProfileService'
 import { ListModeSettings } from './ListModeSettings'
 import { GalleryDetailTransitionSettings } from './GalleryDetailTransitionSettings'
 import { GalleryTitleSettings } from './GalleryTitleSettings'
+import { ReaderContinuationSettings } from './ReaderContinuationSettings'
 import { ReadModeSettings } from './ReadModeSettings'
 import { ThumbnailModeSettings } from './ThumbnailModeSettings'
 import { CoverBackgroundSettings } from './CoverBackgroundSettings'
@@ -99,6 +100,7 @@ export class SettingsBootstrap {
         GalleryDetailTransitionSettings.restore(context),
         GalleryTitleSettings.restore(context),
         ReadModeSettings.restore(context),
+        ReaderContinuationSettings.restore(context),
         ReaderImageCacheSettings.restore(context),
         ThumbnailModeSettings.restore(context),
         CoverBackgroundSettings.restore(context),

@@ -183,8 +183,31 @@ vm.runInNewContext(ts.transpileModule(nativeSource, {
 assert.doesNotThrow(() => nativeExports.ReaderNativeSuperResolution.setInteractionPaused(true))
 const serviceSource = fs.readFileSync(path.join(root,
   'shared/src/main/ets/services/ReaderSuperResolutionService.ets'), 'utf8')
-assert.match(serviceSource,
-  /effectivePaused: boolean = connectReadMode\(\)\.superResolutionEnabled &&/)
+// A gallery may enable SR while the global default is off, and vice versa.
+const pauseEvents = []
+const globalReadMode = { superResolutionEnabled: false }
+const serviceExports = {}
+vm.runInNewContext(ts.transpileModule(serviceSource, {
+  compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+}).outputText, {
+  exports: serviceExports,
+  require: name => {
+    if (name === '../state/ReadModeState') return {
+      READER_SUPER_RESOLUTION_MAX_SOURCE_HEIGHT: 2000,
+      connectReadMode: () => globalReadMode,
+    }
+    if (name === './ReaderNativeSuperResolution') return {
+      ReaderNativeSuperResolution: { setInteractionPaused(value) { pauseEvents.push(value) } },
+    }
+    return {}
+  },
+})
+serviceExports.readerSuperResolutionSetInteractionPaused(true)
+assert.deepEqual(pauseEvents, [])
+serviceExports.readerSuperResolutionSetInteractionPaused(true, true)
+globalReadMode.superResolutionEnabled = true
+serviceExports.readerSuperResolutionSetInteractionPaused(true, false)
+assert.deepEqual(pauseEvents, [true, false])
 const hostSource = fs.readFileSync(path.join(root,
   'feature/reader/src/main/ets/lab/NextEReaderLabPage.ets'), 'utf8')
 assert.match(hostSource,

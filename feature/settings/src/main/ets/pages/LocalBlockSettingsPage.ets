@@ -379,7 +379,7 @@ export struct LocalBlockSettingsPage {
       },
     }) {
       ListItem() {
-        GroupedListSection() {
+        GroupedListSection({ inModal: true }) {
           ConciseListRow({
             title: $r('app.string.local_block_rule_type'),
             leadingIcon: this.typeIcon(this.draftType),
@@ -414,7 +414,7 @@ export struct LocalBlockSettingsPage {
         }
       }
       ListItem() {
-        GroupedListSection() {
+        GroupedListSection({ inModal: true }) {
           Column({ space: ThemeConstants.SPACE_SM }) {
             Text($r('app.string.local_block_rule_text'))
               .fontSize(ThemeConstants.FONT_SIZE_CAPTION)

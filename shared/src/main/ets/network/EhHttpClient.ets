@@ -11,6 +11,30 @@ import { EhConstants } from '../constants/EhConstants'
 import { EhCookieStore } from './EhCookieStore'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 
+/** One gallery run owns its active transfers until their files are closed. */
+export class EhDownloadCancellation {
+  private stopped: boolean = false
+  private listeners: Set<() => void> = new Set<() => void>()
+
+  cancelled(): boolean { return this.stopped }
+
+  check(): void {
+    if (this.stopped) throw new Error('binary download cancelled')
+  }
+
+  subscribe(listener: () => void): () => void {
+    if (this.stopped) listener()
+    else this.listeners.add(listener)
+    return (): void => { this.listeners.delete(listener) }
+  }
+
+  cancel(): void {
+    this.stopped = true
+    this.listeners.forEach((listener: () => void): void => { listener() })
+    this.listeners.clear()
+  }
+}
+
 export interface EhTextResponse {
   statusCode: number
   body: string
@@ -304,6 +328,7 @@ export class EhHttpClient {
     maxAttempts: number = MAX_RETRIES,
     readTimeoutMs: number = BINARY_STREAM_READ_TIMEOUT_MS,
     includeEhCookies: boolean = true,
+    cancellation: EhDownloadCancellation | null = null,
   ): Promise<number> {
     const config: AxiosRequestConfig<string> = {
       url: url,
@@ -321,6 +346,7 @@ export class EhHttpClient {
         accept,
         maxAttempts,
         includeEhCookies,
+        cancellation,
       ),
     }
     const resp: AxiosResponse<number, string> =
@@ -335,6 +361,7 @@ export class EhHttpClient {
     accept: string,
     maxAttempts: number,
     includeEhCookies: boolean,
+    cancellation: EhDownloadCancellation | null,
   ): AxiosAdapter {
     const adapter: AxiosAdapter = async (
       config: InternalAxiosRequestConfig,
@@ -347,6 +374,7 @@ export class EhHttpClient {
         accept,
         maxAttempts,
         includeEhCookies,
+        cancellation,
       )
       return {
         data: written,
@@ -367,6 +395,7 @@ export class EhHttpClient {
     accept: string,
     maxAttempts: number,
     includeEhCookies: boolean,
+    cancellation: EhDownloadCancellation | null,
   ): Promise<number> {
     const url: string = EhHttpClient.requiredUrl(config)
     const connectTimeoutMs: number = EhHttpClient.timeoutValue(config.connectTimeout, CONNECT_TIMEOUT_MS)
@@ -375,12 +404,13 @@ export class EhHttpClient {
     let lastError: Error | null = null
     const attempts: number = Math.max(1, Math.round(maxAttempts))
     while (attempt < attempts) {
+      cancellation?.check()
       const req: http.HttpRequest = http.createHttp()
       let noProgressTimer: number = -1
       let noProgressTimedOut: boolean = false
-      let rejectNoProgress: (error: Error) => void = (_error: Error): void => {}
-      const noProgressFailure: Promise<number> = new Promise<number>((_resolve, reject) => {
-        rejectNoProgress = (error: Error): void => { reject(error) }
+      let rejectInterrupted: (error: Error) => void = (_error: Error): void => {}
+      const interrupted: Promise<number> = new Promise<number>((_resolve, reject) => {
+        rejectInterrupted = (error: Error): void => { reject(error) }
       })
       const clearNoProgressTimer = (): void => {
         if (noProgressTimer >= 0) {
@@ -396,10 +426,14 @@ export class EhHttpClient {
         noProgressTimer = setTimeout((): void => {
           noProgressTimedOut = true
           // Native destroy() may defer settlement until the peer closes; end our wait immediately.
-          rejectNoProgress(new Error('binary no progress timeout'))
+          rejectInterrupted(new Error('binary no progress timeout'))
           req.destroy()
         }, noProgressTimeoutMs)
       }
+      const unsubscribe = cancellation?.subscribe((): void => {
+        rejectInterrupted(new Error('binary download cancelled'))
+        req.destroy()
+      })
       let file: fs.File | null = null
       let openedTarget: boolean = false
       let shouldDeleteFile: boolean = false
@@ -440,7 +474,7 @@ export class EhHttpClient {
         }
         armNoProgressTimer()
         req.on('dataReceiveProgress', (info: http.DataReceiveProgressInfo) => {
-          if (noProgressTimedOut || file === null) {
+          if (noProgressTimedOut || cancellation?.cancelled() === true || file === null) {
             return
           }
           if (info.totalSize > progressTotal) {
@@ -452,7 +486,7 @@ export class EhHttpClient {
           emitProgress(progressLoaded, progressTotal)
         })
         req.on('dataReceive', (data: ArrayBuffer) => {
-          if (noProgressTimedOut || file === null) {
+          if (noProgressTimedOut || cancellation?.cancelled() === true || file === null) {
             return
           }
           const offset: number = written
@@ -470,13 +504,13 @@ export class EhHttpClient {
           readTimeout: readTimeoutMs,
           usingCache: false,
         })
-        const code: number = noProgressTimeoutMs > 0
-          ? await Promise.race([request, noProgressFailure])
+        const code: number = noProgressTimeoutMs > 0 || cancellation !== null
+          ? await Promise.race([request, interrupted])
           : await request
+        cancellation?.check()
         if (noProgressTimedOut) {
           throw new Error('binary no progress timeout')
         }
-        req.destroy()
         fs.closeSync(file)
         file = null
         clearNoProgressTimer()
@@ -495,14 +529,16 @@ export class EhHttpClient {
       } catch (error) {
         const e = error as Error
         shouldDeleteFile = openedTarget
+        cancellation?.check()
         lastError = noProgressTimedOut ? new Error('binary no progress timeout') : e
         DiagnosticLogger.warn(
           'network',
           'http_binary_stream_retry',
           `attempt ${attempt}: ${lastError.message}`,
         )
-        req.destroy()
       } finally {
+        unsubscribe?.()
+        if (!noProgressTimedOut && cancellation?.cancelled() !== true) req.destroy()
         clearNoProgressTimer()
         if (file !== null) {
           fs.closeSync(file)

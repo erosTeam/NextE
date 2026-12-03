@@ -1,6 +1,8 @@
+import { ReaderGallerySettings } from '../settings/ReaderGallerySettings'
 import { EhGalleryComment } from './EhGalleryComment'
 import { EhGalleryImage } from './EhGalleryImage'
 import { EhGallery } from './EhGallery'
+import { ReaderArchiveSource } from './ReaderArchiveSource'
 import { ReaderSourceDescriptor } from './ReaderSource'
 
 /**
@@ -127,6 +129,7 @@ export class GalleryWebParams {
 
 /** Params for the 'Reader' destination. */
 export class ReaderParams {
+  readerSettings: ReaderGallerySettings | null = null // assigned by the overlay that owns this session
   gid: string = ''
   token: string = ''
   index: number = 0 // initial page index
@@ -139,6 +142,8 @@ export class ReaderParams {
   seedImagePageUrl: string = '' // exact tapped /s/ image-page URL; resolved first for the initial page
   initialChromeVisible: boolean = false // hidden QA paths may start with chrome visible for stable automation
   source: ReaderSourceDescriptor = new ReaderSourceDescriptor()
+  archiveSource: ReaderArchiveSource | null = null
+  continuationSite: string = '' // pin the transferred domain without altering the target device's site preference
   sourceLanguage: string = 'auto' // gallery metadata hint for OCR/translation; 'auto' when unavailable
 
   constructor(

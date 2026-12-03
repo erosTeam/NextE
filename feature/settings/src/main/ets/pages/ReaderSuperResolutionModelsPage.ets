@@ -8,6 +8,7 @@ import {
   ReaderSuperResolutionModel,
   ReaderSuperResolutionModelDefinition,
   ReaderSuperResolutionModelService,
+  ReaderSuperResolutionModelRegistry,
   ReadModeSettings,
   ReadModeState,
   SecondaryListScaffold,
@@ -38,22 +39,18 @@ export struct ReaderSuperResolutionModelsPage {
   @Param modalCloseIconStyle: IconStyleMode = IconStyleMode.SMALL
   @Event closeAction?: () => void
   @Event modelsChanged?: () => void
+  @Param manageFilesOnly: boolean = false
   @Local readMode: ReadModeState = connectReadMode()
   @Local modelStates: ReaderSuperResolutionModelFileState[] = []
   private scroller: Scroller = new Scroller()
 
   aboutToAppear(): void {
     if (this.modelStates.length === 0) {
-      const definitions: ReaderSuperResolutionModelDefinition[] =
-        ReaderSuperResolutionModelService.userAvailableDefinitions()
-      const states: ReaderSuperResolutionModelFileState[] = []
-      for (let i: number = 0; i < definitions.length; i++) {
-        states.push(new ReaderSuperResolutionModelFileState(definitions[i]))
-      }
-      this.modelStates = states
+      this.modelStates = ReaderSuperResolutionModelService.userAvailableDefinitions()
+        .map((definition: ReaderSuperResolutionModelDefinition): ReaderSuperResolutionModelFileState =>
+          new ReaderSuperResolutionModelFileState(definition))
     }
     this.refreshInstallState()
-    this.appendInstalledLegacyModels()
   }
 
   private context(): common.UIAbilityContext {
@@ -65,106 +62,31 @@ export struct ReaderSuperResolutionModelsPage {
   }
 
   private async refreshInstallState(): Promise<void> {
-    for (let i: number = 0; i < this.modelStates.length; i++) {
-      this.modelStates[i].installed = await ReaderSuperResolutionModelService.isInstalled(
-        this.context(),
-        this.modelStates[i].definition.id,
-      )
-      this.modelStates[i].remainingDownloadBytes =
-        ReaderSuperResolutionModelService.remainingDownloadBytes(
-          this.context(),
-          this.modelStates[i].definition.id,
-        )
-    }
-  }
-
-  private async appendInstalledLegacyModels(): Promise<void> {
-    const definitions: ReaderSuperResolutionModelDefinition[] =
-      ReaderSuperResolutionModelService.definitions()
-    const states: ReaderSuperResolutionModelFileState[] = this.modelStates.slice()
-    let changed: boolean = false
-    for (let i: number = 0; i < definitions.length; i++) {
-      const definition: ReaderSuperResolutionModelDefinition = definitions[i]
-      if (!definition.legacyAvailableWhenInstalled ||
-        this.hasModelState(definition.id)) {
-        continue
+    const states: ReaderSuperResolutionModelFileState[] = []
+    const definitions = ReaderSuperResolutionModelService.definitions()
+    for (const definition of definitions) {
+      const existing = this.modelStates.find((item: ReaderSuperResolutionModelFileState): boolean =>
+        item.definition.id === definition.id)
+      if (!definition.userAvailable && !definition.legacyAvailableWhenInstalled) continue
+      const state = existing ?? new ReaderSuperResolutionModelFileState(definition)
+      if (!state.downloading) {
+        const previous = state.installed
+        const installed = await ReaderSuperResolutionModelService.isInstalled(this.context(), definition.id)
+        const bytes = installed ? 0 : await ReaderSuperResolutionModelService.remainingDownloadBytes(this.context(), definition.id)
+        if (!state.downloading && state.installed === previous) {
+          state.installed = installed
+          state.remainingDownloadBytes = bytes
+        }
       }
-      const installed: boolean = await ReaderSuperResolutionModelService.isInstalled(
-        this.context(),
-        definition.id,
-      )
-      if (!installed) {
-        continue
-      }
-      const state: ReaderSuperResolutionModelFileState =
-        new ReaderSuperResolutionModelFileState(definition)
-      state.installed = true
-      state.remainingDownloadBytes = 0
-      states.push(state)
-      changed = true
+      if (definition.userAvailable || state.installed) states.push(state)
     }
-    if (changed) {
-      this.modelStates = states
-    }
-  }
-
-  private hasModelState(model: string): boolean {
-    for (let i: number = 0; i < this.modelStates.length; i++) {
-      if (this.modelStates[i].definition.id === model) {
-        return true
-      }
-    }
-    return false
-  }
-
-  private modelTitle(model: string): ResourceStr {
-    if (model === ReaderSuperResolutionModel.SYSTEM_CORE_VISION) {
-      return $r('app.string.settings_reader_super_resolution_system')
-    }
-    if (model === ReaderSuperResolutionModel.ESPCN_X2) {
-      return $r('app.string.settings_reader_super_resolution_espcn_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_ESRGAN_X2PLUS) {
-      return $r('app.string.settings_reader_super_resolution_realesrgan_x2plus')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_ESRGAN_ANIMEVIDEO_V3_X2) {
-      return $r('app.string.settings_reader_super_resolution_realesrgan_animevideov3_2x')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_ART_NOISE0_2X) {
-      return $r('app.string.settings_reader_super_resolution_waifu2x_art_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_CUNET_NOISE0_2X) {
-      return $r('app.string.settings_reader_super_resolution_waifu2x_cunet_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_CUGAN_SE_2X_CONSERVATIVE) {
-      return $r('app.string.settings_reader_super_resolution_realcugan_se_2x_conservative')
-    }
-    return $r('app.string.settings_reader_super_resolution_waifu2x_photo_noise0_2x')
+    this.modelStates = states
   }
 
   private modelTitleText(model: string): string {
-    if (model === ReaderSuperResolutionModel.SYSTEM_CORE_VISION) {
-      return AppStrings.get('settings_reader_super_resolution_system')
-    }
-    if (model === ReaderSuperResolutionModel.ESPCN_X2) {
-      return AppStrings.get('settings_reader_super_resolution_espcn_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_ESRGAN_X2PLUS) {
-      return AppStrings.get('settings_reader_super_resolution_realesrgan_x2plus')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_ESRGAN_ANIMEVIDEO_V3_X2) {
-      return AppStrings.get('settings_reader_super_resolution_realesrgan_animevideov3_2x')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_ART_NOISE0_2X) {
-      return AppStrings.get('settings_reader_super_resolution_waifu2x_art_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_CUNET_NOISE0_2X) {
-      return AppStrings.get('settings_reader_super_resolution_waifu2x_cunet_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_CUGAN_SE_2X_CONSERVATIVE) {
-      return AppStrings.get('settings_reader_super_resolution_realcugan_se_2x_conservative')
-    }
-    return AppStrings.get('settings_reader_super_resolution_waifu2x_photo_noise0_2x')
+    const definition = ReaderSuperResolutionModelRegistry.find(model)
+    if (definition === null) return ''
+    return definition.titleStringKey.length > 0 ? AppStrings.get(definition.titleStringKey) : definition.title
   }
 
   private notifyModelsChanged(): void {
@@ -197,7 +119,7 @@ export struct ReaderSuperResolutionModelsPage {
       await ReaderSuperResolutionModelService.install(this.context(), state.definition.id)
       state.installed = true
       state.remainingDownloadBytes = 0
-      if (this.readMode.superResolutionModel === ReaderSuperResolutionModel.NONE) {
+      if (!this.manageFilesOnly && this.readMode.superResolutionModel === ReaderSuperResolutionModel.NONE) {
         ReadModeSettings.setSuperResolutionModel(this.context(), state.definition.id)
       }
       this.notifyModelsChanged()
@@ -238,15 +160,10 @@ export struct ReaderSuperResolutionModelsPage {
     ReaderSuperResolutionModelService.remove(this.context(), state.definition.id)
     state.installed = false
     state.remainingDownloadBytes = state.definition.downloadBytes()
-    if (this.readMode.superResolutionModel === state.definition.id) {
-      let replacement: string = ReaderSuperResolutionModel.NONE
-      for (let i: number = 0; i < this.modelStates.length; i++) {
-        if (this.modelStates[i].installed &&
-          this.modelStates[i].definition.userAvailable) {
-          replacement = this.modelStates[i].definition.id
-          break
-        }
-      }
+    if (!this.manageFilesOnly && this.readMode.superResolutionModel === state.definition.id) {
+      const replacement = ReaderSuperResolutionModelRegistry.preferredInstalled(
+        this.modelStates.filter((item: ReaderSuperResolutionModelFileState): boolean => item.installed)
+          .map((item: ReaderSuperResolutionModelFileState): string => item.definition.id))
       ReadModeSettings.setSuperResolutionModel(this.context(), replacement)
       if (replacement === ReaderSuperResolutionModel.NONE) {
         ReadModeSettings.setSuperResolutionEnabled(this.context(), false)
@@ -313,7 +230,7 @@ export struct ReaderSuperResolutionModelsPage {
   @Builder
   private ModelRow(state: ReaderSuperResolutionModelFileState) {
     ConciseListRow({
-      title: this.modelTitle(state.definition.id),
+      title: this.modelTitleText(state.definition.id),
       subtitle: this.modelSubtitle(state),
       subtitleMaxLines: 6,
       showChevron: false,
@@ -328,7 +245,7 @@ export struct ReaderSuperResolutionModelsPage {
   private ModelFileList() {
     ListItem() {
       Column({ space: ThemeConstants.SPACE_SM }) {
-        GroupedListSection() {
+        GroupedListSection({ inModal: this.modal }) {
           ForEach(
             this.modelStates,
             (state: ReaderSuperResolutionModelFileState, index: number) => {

@@ -26,7 +26,7 @@ import {
 import { connectSiteMode } from '../state/SiteModeState'
 import { StorageKeys } from '../constants/StorageKeys'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
-import { EhHttpClient } from '../network/EhHttpClient'
+import { EhDownloadCancellation, EhHttpClient } from '../network/EhHttpClient'
 import { EhApiService, GalleryDetailResult } from '../network/EhApiService'
 import { EhErrorKind } from '../network/EhError'
 import { EhErrorText } from '../i18n/EhErrorText'
@@ -402,6 +402,7 @@ export class DownloadQueueSettings {
   private static archiverDownloads: Map<string, Promise<void>> = new Map<string, Promise<void>>()
   private static galleryResumeQueue: DownloadResumeQueue = new DownloadResumeQueue(() => { publishDownloadQueueChanged() })
   private static archiverResumeQueue: DownloadResumeQueue = new DownloadResumeQueue(() => { publishDownloadQueueChanged() })
+  private static galleryTransferCancellations: Map<string, EhDownloadCancellation> = new Map()
   private static cancelledGalleryDownloads: Set<string> = new Set<string>()
   private static cancelledArchiverDownloads: Set<string> = new Set<string>()
   private static galleryProgressPulses: Map<string, number> = new Map<string, number>()
@@ -689,6 +690,7 @@ export class DownloadQueueSettings {
     if (running !== undefined) {
       DownloadQueueSettings.cancelledGalleryDownloads.add(key)
       DownloadQueueSettings.gallerySeedScheduler.cancelQueued(key)
+    DownloadQueueSettings.galleryTransferCancellations.get(key)?.cancel()
       try {
         await running
       } catch (error) {
@@ -1490,13 +1492,16 @@ export class DownloadQueueSettings {
       }
       return
     }
-    const task: Promise<void> = DownloadQueueSettings.startGalleryImageDownload(context, gid, token, preferOriginal)
+    const cancellation = new EhDownloadCancellation()
+    DownloadQueueSettings.galleryTransferCancellations.set(key, cancellation)
+    const task: Promise<void> = DownloadQueueSettings.startGalleryImageDownload(context, gid, token, preferOriginal, cancellation)
     DownloadQueueSettings.galleryDownloads.set(key, task)
     try {
       await task
     } finally {
       DownloadQueueSettings.clearGalleryRuntimeState(key)
       DownloadQueueSettings.galleryDownloads.delete(key)
+      DownloadQueueSettings.galleryTransferCancellations.delete(key)
     }
   }
 
@@ -1505,6 +1510,7 @@ export class DownloadQueueSettings {
     gid: string,
     token: string,
     preferOriginal: boolean,
+    cancellation: EhDownloadCancellation,
   ): Promise<void> {
     if (!await DownloadQueueSettings.ensureDownloadStorageReady(context)) {
       await DownloadQueueSettings.updateDownloadTaskStatus(
@@ -1517,7 +1523,7 @@ export class DownloadQueueSettings {
       )
       return
     }
-    await DownloadQueueSettings.runGalleryImageDownload(context, gid, token, preferOriginal)
+    await DownloadQueueSettings.runGalleryImageDownload(context, gid, token, preferOriginal, cancellation)
   }
 
   private static async runGalleryImageDownload(
@@ -1525,6 +1531,7 @@ export class DownloadQueueSettings {
     gid: string,
     token: string,
     preferOriginal: boolean,
+    cancellation: EhDownloadCancellation,
   ): Promise<void> {
     const key: string = DownloadQueueSettings.taskKey(gid, token, preferOriginal)
     let batchIndex: number = 0
@@ -1609,6 +1616,7 @@ export class DownloadQueueSettings {
             seed,
             useOriginal,
             retryCount,
+            cancellation,
           ),
           DownloadQueueSettings.gallerySeedScheduler,
           (): number => connectDownloadSettings().concurrency,
@@ -1673,6 +1681,7 @@ export class DownloadQueueSettings {
     seed: DownloadImageSeed,
     useOriginal: boolean,
     retryCount: number,
+    cancellation: EhDownloadCancellation,
   ): Promise<DownloadSeedResult> {
     const result: DownloadSeedResult = new DownloadSeedResult()
     result.originalSeed = seed.copy()
@@ -1680,6 +1689,7 @@ export class DownloadQueueSettings {
     for (let i: number = 0; i < attempts; i++) {
       let tmpPath: string = ''
       try {
+        cancellation.check()
         const image: EhGalleryImage = DownloadQueueSettings.seedToImage(seed)
         const shouldRefreshImageUrl: boolean = i > 0
         let imageUrl: string
@@ -1701,6 +1711,7 @@ export class DownloadQueueSettings {
         } else {
           imageUrl = await ImageResolveService.getInstance().resolve(image, shouldRefreshImageUrl)
         }
+        cancellation.check()
         const dir: string = DownloadQueueSettings.ensureGalleryDownloadDir(gid, preferOriginal, title)
         result.image = image.copy()
         result.filePath = `${dir}/${DownloadQueueSettings.fileNameForSeed(seed, imageUrl)}`
@@ -1714,7 +1725,9 @@ export class DownloadQueueSettings {
           (loaded: number, total: number) => {
             DownloadQueueSettings.updateGalleryStreamProgress(gid, token, preferOriginal, seed, loaded, total)
           },
+          undefined, undefined, undefined, undefined, undefined, true, cancellation,
         )
+        cancellation.check()
         if (!directPublicWrite) {
           DownloadQueueSettings.deleteSandboxPath(result.filePath, 'gallery_replace_delete_failed')
           fs.renameSync(writePath, result.filePath)
@@ -1722,12 +1735,16 @@ export class DownloadQueueSettings {
         result.error = ''
         return result
       } catch (error) {
+        DownloadQueueSettings.deleteSandboxPath(tmpPath, 'gallery_temp_delete_failed')
+        if (cancellation.cancelled()) {
+          result.cancelled = true
+          return result
+        }
         DiagnosticLogger.warn(
           'download',
           'gallery_seed_download_failed',
           `gid=${gid} page=${seed.page} quality=${DownloadQueueSettings.galleryQuality(preferOriginal)} error=${(error as Error).message}`,
         )
-        DownloadQueueSettings.deleteSandboxPath(tmpPath, 'gallery_temp_delete_failed')
         result.error = DownloadQueueSettings.userError(error as Object)
       }
     }
@@ -1941,6 +1958,7 @@ export class DownloadQueueSettings {
     DownloadQueueSettings.galleryResumeQueue.cancel(key)
     DownloadQueueSettings.cancelledGalleryDownloads.add(key)
     DownloadQueueSettings.gallerySeedScheduler.cancelQueued(key)
+    DownloadQueueSettings.galleryTransferCancellations.get(key)?.cancel()
   }
 
   static cancelArchiverTaskStart(tag: string): void {

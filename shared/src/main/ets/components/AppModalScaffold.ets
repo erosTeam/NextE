@@ -6,6 +6,7 @@ import { AppPrompt } from '../utils/AppPrompt'
 
 @ComponentV2
 export struct AppModalScaffold {
+  @Provider('nexte.modal.groupedCards') private modalGroupedCards: boolean = true
   @BuilderParam content: () => void
   @Param title: ResourceStr = ''
   @Param enableComponentSafeArea: boolean = true

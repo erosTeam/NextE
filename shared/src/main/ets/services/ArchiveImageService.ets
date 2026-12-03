@@ -4,6 +4,8 @@ import { fileIo } from '@kit.CoreFileKit'
 import { DownloadArchiverTask } from '../model/DownloadGalleryTask'
 import { EhGalleryImage } from '../model/EhGalleryImage'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
+import { ReaderArchiveSource, ReaderZipEntry } from '../model/ReaderArchiveSource'
+import { ReaderZipArchive } from './ReaderZipArchive'
 import { ImagePipelineService } from './ImagePipelineService'
 
 const ARCHIVE_IMAGE_CACHE_DIR: string = 'download-archiver-read'
@@ -12,6 +14,70 @@ const ARCHIVE_COMPLETE_MARKER_PREFIX: string = 'complete:'
 /** Extracts a completed local archive into Reader-ready file:// images. */
 export class ArchiveImageService {
   private static extracting: Map<string, Promise<string[]>> = new Map<string, Promise<string[]>>()
+
+  private static readingPages: Map<string, Promise<string>> = new Map()
+
+  static async readerArchive(task: DownloadArchiverTask): Promise<ReaderArchiveSource | null> {
+    try {
+      const source = await ReaderZipArchive.index(task, (name: string): boolean => ArchiveImageService.isImagePath(name))
+      source.entries.sort((a: ReaderZipEntry, b: ReaderZipEntry): number =>
+        ArchiveImageService.naturalPathCompare(a.name, b.name))
+      return source
+    } catch (_) {
+      return null
+    }
+  }
+
+  static async readerPage(
+    context: common.UIAbilityContext, source: ReaderArchiveSource, index: number,
+  ): Promise<string> {
+    const entry = source.entries[index]
+    if (entry === undefined) throw new Error('archive page missing')
+    const cacheRoot = ArchiveImageService.extractDir(context, source.task)
+    const directory = `${cacheRoot}-pages-${source.size}-${source.modifiedAt}`
+    const extension = entry.name.substring(entry.name.lastIndexOf('.')).toLowerCase()
+    const path = `${directory}/${index + 1}${extension}`
+    const pending = ArchiveImageService.readingPages.get(path)
+    if (pending !== undefined) return await pending
+    const reading = ArchiveImageService.readZipPage(context, source, entry, directory, path, index)
+    ArchiveImageService.readingPages.set(path, reading)
+    try {
+      return await reading
+    } finally {
+      ArchiveImageService.readingPages.delete(path)
+    }
+  }
+
+  private static async readZipPage(context: common.UIAbilityContext, source: ReaderArchiveSource,
+    entry: ReaderZipEntry, directory: string, path: string, index: number): Promise<string> {
+    try {
+      if (fileIo.accessSync(path) && fileIo.statSync(path).size === entry.bytes) return path
+      const bytes = await ReaderZipArchive.page(source, entry)
+      ArchiveImageService.ensureDir(directory)
+      const temporary = `${path}.part`
+      try {
+        const file = await fileIo.open(temporary,
+          fileIo.OpenMode.WRITE_ONLY | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC)
+        try {
+          if (await fileIo.write(file.fd, bytes) !== entry.bytes) throw new Error('archive page write incomplete')
+        } finally {
+          await fileIo.close(file)
+        }
+        await fileIo.rename(temporary, path)
+      } catch (error) {
+        ArchiveImageService.deletePath(temporary)
+        throw error as Error
+      }
+      DiagnosticLogger.info('download', 'archive_reader_page_ready', `page=${index + 1} method=${entry.method}`)
+      return path
+    } catch (error) {
+      DiagnosticLogger.warn('download', 'archive_reader_page_fallback', (error as Error).message)
+      const paths = await ArchiveImageService.imagePathsForTask(context, source.task)
+      if (paths.length !== source.entries.length || paths[index] === undefined ||
+        !paths[index].endsWith('/' + entry.name)) throw error as Error
+      return paths[index]
+    }
+  }
 
   static async imagesForTask(
     context: common.UIAbilityContext,

@@ -2,6 +2,7 @@ import { common, Want } from '@kit.AbilityKit'
 import { HdsNavDestination } from '@kit.UIDesignKit'
 import {
   AppStrings,
+  ReaderContinuationSettings, ReaderContinuationSettingsState, connectReaderContinuationSettings,
   ConciseListRow,
   DiagnosticLogger,
   GroupedListSection,
@@ -24,6 +25,7 @@ const HUAWEI_CLOUD_DEEP_LINK: string = 'hicloud://cloudDrive/getInfo?path=MainAc
 @ComponentV2
 export struct SyncSettingsPage {
   @Local private settings: SyncSettingsState = connectSyncSettings();
+  @Local private continuation: ReaderContinuationSettingsState = connectReaderContinuationSettings()
   @Local private cloudSwitching: boolean = false;
   private scroller: Scroller = new Scroller();
   private stack: NavPathStack = connectNavStack().stack;
@@ -354,6 +356,22 @@ export struct SyncSettingsPage {
               ListRowDivider()
               this.HuaweiCloudSyncRow()
             }
+          }
+        }
+        ListItem() {
+          GroupedListSection() {
+            ConciseListRow({
+              title: $r('app.string.reader_continuation'),
+              subtitle: $r('app.string.reader_continuation_hint'),
+              showChevron: false,
+              hasSwitch: true,
+              checked: this.continuation.enabled,
+              switchAction: (value: boolean): void => {
+                void ReaderContinuationSettings.setEnabled(this.ctx(), value).catch((error: Error): void => {
+                  DiagnosticLogger.warn('continuation', 'preference_save_failed', error.message)
+                })
+              },
+            })
           }
         }
         ListItem() {

@@ -1,3 +1,7 @@
+import { ReaderContinuation, ReaderContinuationRuntime, connectReaderContinuationRuntime }
+  from '../continuation/ReaderContinuation'
+import { ReaderContinuationSettingsState, connectReaderContinuationSettings } from 'shared'
+import { ReaderGallerySettings } from 'shared'
 import { ReaderTrialLayoutCommit, ReaderCloseContext } from '@reader-kit/ui'
 import { AppStrings } from 'shared'
 import { NextEProductionReaderRequest, NextEReaderLabPage } from 'reader'
@@ -1298,6 +1302,11 @@ struct Index {
   @Local backGuard: BackGuardState = connectBackGuard();
   @Local currentTab: number = 0;
   @Local readerOverlay: ReaderOverlayNavigationState = connectReaderOverlayNavigation();
+  @Local private continuationRuntime: ReaderContinuationRuntime = connectReaderContinuationRuntime()
+  @Local private continuationSettings: ReaderContinuationSettingsState = connectReaderContinuationSettings()
+  private preparingContinuation: number = 0
+  private preparedContinuationId: number = 0
+  private preparedContinuation: ReaderParams | null = null
   @Local readerThumbnailTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
   private lastHandledSignal: string = '';
   private lastHandledClipboardCandidateSignal: string = '';
@@ -1344,6 +1353,7 @@ struct Index {
     this.handlePendingEhUrl()
     this.handleClipboardLinkCandidate()
     this.syncDownloadQueuePageActive()
+    this.syncReaderContinuation()
   }
 
   aboutToDisappear(): void {
@@ -1520,6 +1530,52 @@ struct Index {
       return
     }
     this.stack.pushPathByName('FavoriteSelector', null)
+  }
+
+  @Monitor('readerOverlay.activeReading', 'readerOverlay.visible', 'readerOverlay.closing',
+    'readerEntryVisibility.foreground', 'continuationRuntime.ready', 'continuationRuntime.revision',
+    'continuationSettings.enabled', 'securitySettings.locked', 'safeMode.unlocked')
+  private syncReaderContinuation(): void {
+    ReaderContinuation.syncMission(this.ctx(), this.readerEntryVisibility.foreground)
+    const payload = this.continuationRuntime.pending
+    if (payload === null || !this.continuationRuntime.ready || !this.readerEntryVisibility.foreground ||
+      this.securitySettings.locked || this.safeMode.restricted()) return
+    if (!this.continuationSettings.enabled) {
+      this.continuationRuntime.pending = null
+      return
+    }
+    const revision = this.continuationRuntime.revision
+    const prepared = this.preparedContinuation
+    if (prepared !== null && this.preparedContinuationId === revision) {
+      if (this.readerOverlay.visible) {
+        if (!this.readerOverlay.closing) this.readerOverlay.close(false)
+        return
+      }
+      this.continuationRuntime.pending = null
+      this.preparedContinuation = null
+      // Opening the explicit received page never consults a simultaneous sync refresh.
+      // Progress is persisted only by the reader once this page is actually presented.
+      this.readerOverlay.open(prepared)
+      DiagnosticLogger.info('continuation', 'target_opened', `site=${prepared.continuationSite} page=${prepared.index + 1}`)
+      return
+    }
+    if (this.preparingContinuation === revision) return
+    this.preparingContinuation = revision
+    void ReaderContinuation.prepare(this.ctx(), payload).then((params: ReaderParams): void => {
+      if (this.continuationRuntime.revision !== revision || this.continuationRuntime.pending !== payload) return
+      this.preparedContinuationId = revision
+      this.preparedContinuation = params
+      this.syncReaderContinuation()
+    }).catch((error: Error): void => {
+      if (this.continuationRuntime.revision !== revision || this.continuationRuntime.pending !== payload) return
+      this.continuationRuntime.pending = null
+      const message = error.message === 'continuation_requires_ex_account' ?
+        $r('app.string.reader_continuation_requires_ex') : $r('app.string.reader_continuation_unavailable')
+      if (this.continuationRuntime.ready && !this.securitySettings.locked && !this.safeMode.restricted()) {
+        this.getUIContext().getPromptAction().showToast({ message: message })
+      }
+      DiagnosticLogger.warn('continuation', 'target_open_failed', '')
+    })
   }
 
   private handlePendingEhUrl(): void {
@@ -2259,13 +2315,15 @@ struct Index {
         (): boolean => this.cancelPendingReaderPresentation())
     } else if (name === 'Reader') {
       ReaderPage({
+        gallerySettings: (param as ReaderParams).readerSettings,
         settingsSheetContent: () => {
-          this.ReaderSettingsSheet()
+          this.ReaderSettingsSheet((param as ReaderParams).readerSettings)
         },
       })
     } else if (name === 'ReaderShared') {
       NextEReaderLabPage({
         request: new NextEProductionReaderRequest((param as ReaderOverlayRoute).params),
+        entrySite: (param as ReaderOverlayRoute).params.continuationSite,
         entryParams: (param as ReaderOverlayRoute).params,
         entryTransition: this.productionReaderEntryMatches(param as ReaderOverlayRoute)
           ? this.productionReaderEntryTransition : null,
@@ -2277,7 +2335,7 @@ struct Index {
         entryPhase: this.productionReaderEntryMatches(param as ReaderOverlayRoute)
           ? this.productionReaderEntryTransition?.phase ?? 'finished' : 'finished',
         settingsSheetContent: () => {
-          this.ReaderSettingsSheet()
+          this.ReaderSettingsSheet((param as ReaderOverlayRoute).params.readerSettings)
         },
         onEntrySettled: (): void => { this.finishProductionReaderEntry() },
         onTryReverseOpening: (context: ReaderCloseContext | null, _image: EhGalleryImage | null): boolean => {
@@ -2314,9 +2372,9 @@ struct Index {
   }
 
   @Builder
-  private ReaderSettingsSheet() {
+  private ReaderSettingsSheet(scope: ReaderGallerySettings | null = null) {
     ReaderSettingsPage({
-      sheetPresentation: true,
+      sheetPresentation: true, gallerySettings: scope,
     })
   }
 

@@ -1,3 +1,4 @@
+import { ReadModeState } from 'shared'
 import {
   BasicDataSource,
   EhApiService,
@@ -84,6 +85,12 @@ class ReaderSessionSnapshot {
  */
 @ObservedV2
 export class ReaderViewModel {
+  private readerMode: ReadModeState = connectReadMode()
+
+  setReaderMode(mode: ReadModeState): void {
+    this.readerMode = mode
+  }
+
   private static sessionCache: Map<string, ReaderSessionSnapshot> = new Map()
   private sessionRequests: ReaderSessionRequestGate = new ReaderSessionRequestGate()
   pageIndexSource: BasicDataSource<number> = new BasicDataSource<number>(
@@ -1004,7 +1011,7 @@ export class ReaderViewModel {
   }
 
   private preloadPages(): number {
-    const value: number = connectReadMode().preloadPages
+    const value: number = this.readerMode.preloadPages
     if (!Number.isFinite(value)) {
       return DEFAULT_PRELOAD_PAGES
     }

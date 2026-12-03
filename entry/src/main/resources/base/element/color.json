@@ -9,6 +9,10 @@
       "value": "#FFFFFF"
     },
     {
+      "name": "modal_card_background",
+      "value": "#80FFFFFF"
+    },
+    {
       "name": "gallery_detail_card_background",
       "value": "#73FFFFFF"
     },

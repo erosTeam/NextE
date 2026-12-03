@@ -1126,7 +1126,7 @@ export struct ImageBlockSettingsPage {
       this.RuleEnabledRow()
       this.ThresholdSliderRow()
       ListItem() {
-        GroupedListSection({ inset: 0 }) {
+        GroupedListSection({ inModal: true, inset: 0 }) {
           ConciseListRow({
             title: $r('app.string.image_block_rule_source'),
             subtitle: this.ruleSourceText(this.selectedRule),
@@ -1159,7 +1159,7 @@ export struct ImageBlockSettingsPage {
       },
     }) {
       ListItem() {
-        GroupedListSection({ inset: 0 }) {
+        GroupedListSection({ inModal: true, inset: 0 }) {
           ConciseListRow({
             title: $r('app.string.image_block_subscription_rules'),
             subtitle: this.loadingFeedRules
@@ -1172,7 +1172,7 @@ export struct ImageBlockSettingsPage {
       }
       if (this.feedRules.length > 0) {
         ListItem() {
-          GroupedListSection({ inset: 0 }) {
+          GroupedListSection({ inModal: true, inset: 0 }) {
             ForEach(
               this.feedRules,
               (rule: ImageBlockRule, index: number) => {

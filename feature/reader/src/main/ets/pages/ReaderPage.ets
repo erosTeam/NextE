@@ -1,3 +1,4 @@
+import { ReaderGallerySettings, ReaderSuperResolutionModelRegistry } from 'shared'
 import { connectReaderDisplay, ReaderDisplayState, readerImageEffects, ReaderBrightnessController } from 'shared'
 import { ReaderImageEffectsLayer, ReaderLabVisibilityState, connectReaderLabVisibility } from '@reader-kit/ui'
 import { readerSourceStatusBarVisible, writeReaderSystemBarVisibility } from '@reader-kit/ui'
@@ -251,7 +252,8 @@ class ReaderSpreadResolver {
  */
 @ComponentV2
 export struct ReaderPage {
-  @Local private readerDisplay: ReaderDisplayState = connectReaderDisplay()
+  @Param gallerySettings: ReaderGallerySettings | null = null
+  @Provider('nexte.reader.galleryDisplay') private readerDisplay: ReaderDisplayState = connectReaderDisplay()
   private readerBrightness: ReaderBrightnessController = new ReaderBrightnessController()
   @Local private displayVisibility: ReaderLabVisibilityState = connectReaderLabVisibility()
   @BuilderParam settingsSheetContent: () => void;
@@ -278,7 +280,7 @@ export struct ReaderPage {
   // Resume-to-later-page otherwise mounts Swiper at index 0, then chrome moves to the target while
   // the rendered page can stay on the reused first page surface.
   @Local readerReady: boolean = false;
-  @Local readMode: ReadModeState = connectReadMode();
+  @Provider('nexte.reader.galleryMode') readMode: ReadModeState = connectReadMode();
   @Local themeDisplay: ThemeDisplayState = connectThemeDisplay();
   @Local autoReadActive: boolean = false;
   @Local showThumbStrip: boolean = false;
@@ -552,7 +554,7 @@ export struct ReaderPage {
     })
     .onShown(() => {
       this.readerRouteVisible = true
-      void this.readerDisplay.load(this.getUIContext().getHostContext() as common.UIAbilityContext)
+      if (this.gallerySettings === null) void this.readerDisplay.load(this.hostContext())
       ReaderThumbnailTransitionCoordinator.startOpening(this.getUIContext(), this.params.gid)
       this.scheduleEntryStatusBarVisibility()
       this.setReaderKeepScreenOn(this.readMode.keepScreenOn)
@@ -602,12 +604,21 @@ export struct ReaderPage {
         this.readerReady = false
         this.stopAutoRead()
         this.resetReaderGalleryState()
+        const scope = this.gallerySettings
+        if (scope !== null) {
+          this.readMode = scope.mode
+          this.readerDisplay = scope.display
+        }
         this.params = p
         this.showChrome = p.initialChromeVisible
         this.readMode.columnMode = connectGalleryReadProgress().getColumnMode(p.gid)
         this.sliderValue = p.index + 1
-        const isEx: boolean = connectSiteMode().isEx
-        ReaderLocalSourceService.preferLocal(this.hostContext(), p)
+        const isEx: boolean = this.readerSiteIsEx()
+        const localSource = ReaderLocalSourceService.preferLocal(this.hostContext(), p, false)
+        const preparedSource = scope === null ? localSource : Promise.all([
+          localSource, ReadModeSettings.prepareGallery(this.hostContext(), scope),
+        ]).then((parts): ReaderParams => parts[0])
+        preparedSource
           .then((prepared: ReaderParams) => {
             if (!this.isReaderRouteIdentityCurrent(routeEpoch, p.gid, p.token, isEx)) {
               return
@@ -631,7 +642,7 @@ export struct ReaderPage {
   private pauseSuperResolutionForForegroundInteraction(): void {
     if (!this.superResolutionForegroundInteractionActive) {
       this.superResolutionForegroundInteractionActive = true
-      ReaderSuperResolutionService.setInteractionPaused(true)
+      ReaderSuperResolutionService.setInteractionPaused(true, this.readMode.superResolutionEnabled)
     }
     if (this.superResolutionInteractionResumeTimer >= 0) {
       clearTimeout(this.superResolutionInteractionResumeTimer)
@@ -688,6 +699,7 @@ export struct ReaderPage {
     this.showChrome = p.initialChromeVisible
     this.sliderValue = p.index + 1
     const requestedIndex: number = p.index
+    this.vm.setReaderMode(this.readMode)
     this.vm.init(
       p.gid,
       p.token,
@@ -1117,6 +1129,10 @@ export struct ReaderPage {
       })
   }
 
+  private readerSiteIsEx(): boolean {
+    return this.params.continuationSite.length > 0 ? this.params.continuationSite === 'ex' : connectSiteMode().isEx
+  }
+
   private hostContext(): common.UIAbilityContext {
     return this.getUIContext().getHostContext() as common.UIAbilityContext
   }
@@ -1126,6 +1142,7 @@ export struct ReaderPage {
       return
     }
     this.lastPublishedProgressIndex = index
+    connectReaderOverlayNavigation().publishReading(this.gallerySettings, this.readerSiteIsEx(), index)
     GalleryReadProgressSettings.setIndex(
       this.hostContext(),
       this.params.gid,
@@ -1144,7 +1161,7 @@ export struct ReaderPage {
       !this.readerClosing &&
       this.params.gid === gid &&
       this.params.token === token &&
-      connectSiteMode().isEx === isEx &&
+      this.readerSiteIsEx() === isEx &&
       this.vm.isSessionCurrent(request)
   }
 
@@ -1158,7 +1175,7 @@ export struct ReaderPage {
       !this.readerClosing &&
       this.params.gid === gid &&
       this.params.token === token &&
-      connectSiteMode().isEx === isEx
+      this.readerSiteIsEx() === isEx
   }
 
   /** Clears page-number keyed state before a retained ReaderPage starts another gallery. */
@@ -1325,31 +1342,9 @@ export struct ReaderPage {
   }
 
   private imageEnhancementModelLabel(model: string): string {
-    if (model === ReaderSuperResolutionModel.SYSTEM_CORE_VISION) {
-      return AppStrings.get('settings_reader_super_resolution_system')
-    }
-    if (model === ReaderSuperResolutionModel.ESPCN_X2) {
-      return AppStrings.get('settings_reader_super_resolution_espcn_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_ESRGAN_X2PLUS) {
-      return AppStrings.get('settings_reader_super_resolution_realesrgan_x2plus')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_PHOTO_NOISE0_2X) {
-      return AppStrings.get('settings_reader_super_resolution_waifu2x_photo_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_ESRGAN_ANIMEVIDEO_V3_X2) {
-      return AppStrings.get('settings_reader_super_resolution_realesrgan_animevideov3_2x')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_ART_NOISE0_2X) {
-      return AppStrings.get('settings_reader_super_resolution_waifu2x_art_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_CUNET_NOISE0_2X) {
-      return AppStrings.get('settings_reader_super_resolution_waifu2x_cunet_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_CUGAN_SE_2X_CONSERVATIVE) {
-      return AppStrings.get('settings_reader_super_resolution_realcugan_se_2x_conservative')
-    }
-    return AppStrings.get('settings_reader_super_resolution_model_not_selected')
+    const definition = ReaderSuperResolutionModelRegistry.find(model)
+    if (definition === null) return AppStrings.get('settings_reader_super_resolution_model_not_selected')
+    return definition.titleStringKey.length > 0 ? AppStrings.get(definition.titleStringKey) : definition.title
   }
 
   private imageEnhancementBackendLabel(reason: string): string {
@@ -1529,6 +1524,9 @@ export struct ReaderPage {
       (_state: ReaderSuperResolutionTaskState): void => {},
       ownerKey,
       ReaderSuperResolutionTaskPriority.PREFETCH,
+      { enabled: this.readMode.superResolutionEnabled, model: model, backend: this.readMode.superResolutionBackend,
+        maxHeight: this.readMode.superResolutionMaxHeight, inputPercent: this.readMode.superResolutionInputPercent,
+        targetWidth: 0, isCurrent: (): boolean => this.params.gid === gid },
     )
       .then((result: ReaderSuperResolutionResult): void => {
         if (result.applied && this.params.gid === gid &&
@@ -2063,7 +2061,7 @@ export struct ReaderPage {
     const routeEpoch: number = this.readerRouteEpoch
     const gid: string = this.params.gid
     const token: string = this.params.token
-    const isEx: boolean = connectSiteMode().isEx
+    const isEx: boolean = this.readerSiteIsEx()
     const uiEpoch: number = ++this.comicTranslationUiEpoch
     const targetLanguage: string = CommentTranslationService.targetLanguage()
     const settingsRevision: number = ComicVisualProviderSettings.runtimeRevision()
@@ -2659,7 +2657,7 @@ export struct ReaderPage {
       this.hostContext(),
       this.params.gid,
       this.params.token,
-      connectSiteMode().isEx,
+      this.readerSiteIsEx(),
       this.params.title,
     )
   }
@@ -2959,7 +2957,7 @@ export struct ReaderPage {
   }
 
   @Monitor('readMode.superResolutionEnabled', 'readMode.superResolutionModel',
-    'readMode.superResolutionBackend', 'readMode.superResolutionMaxHeight')
+    'readMode.superResolutionBackend', 'readMode.superResolutionMaxHeight', 'readMode.superResolutionInputPercent')
   onReaderSuperResolutionPrefetchSettingsChanged(): void {
     this.releaseAllSuperResolutionPrefetches()
     setTimeout((): void => {
@@ -3211,6 +3209,7 @@ export struct ReaderPage {
   }
 
   private performTapZoneAction(action: string): void {
+    if (action === ReaderTapZoneAction.NONE) return
     if (this.isContinuousVerticalMode()) {
       if (action === ReaderTapZoneAction.PREVIOUS || action === ReaderTapZoneAction.LEFT) {
         this.listScroller.scrollBy(0, -this.viewHeight * READER_TAP_ZONE_SCROLL_RATIO)
@@ -3403,7 +3402,7 @@ export struct ReaderPage {
     const routeEpoch: number = this.readerRouteEpoch
     const gid: string = this.params.gid
     const token: string = this.params.token
-    const isEx: boolean = connectSiteMode().isEx
+    const isEx: boolean = this.readerSiteIsEx()
     this.vm.jumpTo(index, !animated).then((target: number) => {
       if (!this.isReaderRouteIdentityCurrent(routeEpoch, gid, token, isEx)) {
         return
@@ -3996,7 +3995,7 @@ export struct ReaderPage {
   private setReaderMode(mode: string): void {
     const ctx: common.UIAbilityContext =
       this.getUIContext().getHostContext() as common.UIAbilityContext
-    ReadModeSettings.setMode(ctx, mode)
+    ReadModeSettings.setMode(ctx, mode, this.gallerySettings)
   }
 
   private doublePageIconColor(): ResourceColor {
@@ -4024,7 +4023,7 @@ export struct ReaderPage {
     }
     const ctx: common.UIAbilityContext =
       this.getUIContext().getHostContext() as common.UIAbilityContext
-    ReadModeSettings.setDoublePageEnabled(ctx, !this.readMode.doublePageEnabled)
+    ReadModeSettings.setDoublePageEnabled(ctx, !this.readMode.doublePageEnabled, this.gallerySettings)
     this.clearZoomGate()
     this.syncReaderPagerToIndex(this.vm.currentIndex, false)
   }
@@ -4239,10 +4238,10 @@ export struct ReaderPage {
     const context: common.UIAbilityContext =
       this.getUIContext().getHostContext() as common.UIAbilityContext
     if (this.isContinuousVerticalMode()) {
-      ReadModeSettings.setCropBordersContinuous(context, !this.readMode.cropBordersContinuous)
+      ReadModeSettings.setCropBordersContinuous(context, !this.readMode.cropBordersContinuous, this.gallerySettings)
       return
     }
-    ReadModeSettings.setCropBordersPaged(context, !this.readMode.cropBordersPaged)
+    ReadModeSettings.setCropBordersPaged(context, !this.readMode.cropBordersPaged, this.gallerySettings)
   }
 
   private spreadPageLabel(key: string, index: number): string {
@@ -5382,14 +5381,14 @@ function readerCropDisplayHeight(height: number, bounds: ReaderPageCropBounds): 
 
 @ComponentV2
 struct ReaderInterpolatedImage {
-  @Local private readerDisplay: ReaderDisplayState = connectReaderDisplay()
+  @Consumer('nexte.reader.galleryDisplay') private readerDisplay: ReaderDisplayState = connectReaderDisplay()
   @Param src: string = '';
   @Param widthValue: Length = '100%';
   @Param heightValue: Length = '100%';
   @Param cropBounds: ReaderPageCropBounds = ReaderPageCropBounds.none();
   @Event onComplete: (event?: ReaderImageLoadEvent) => void = (_event?: ReaderImageLoadEvent) => {};
   @Event onError: () => void = () => {};
-  @Local readMode: ReadModeState = connectReadMode();
+  @Consumer('nexte.reader.galleryMode') readMode: ReadModeState = connectReadMode();
   @Local componentW: number = 0;
   @Local componentH: number = 0;
 
@@ -6124,6 +6123,7 @@ struct ReaderSpreadSurface {
       ReaderSpreadImageLayer({
         image: image,
         enhancementEnabled: this.enhancementEnabled,
+        enhancementWidthPx: this.getUIContext().vp2px(this.paneWidthForPage(image.page)),
         snapshotId: `${this.snapshotPrefix}-page-${image.page}`,
         localSource: this.localSourceForImage(image),
         imageKey: this.spreadImageKey(image, preferOriginal),
@@ -6329,6 +6329,7 @@ struct ReaderSpreadSurface {
 
 @ComponentV2
 struct ReaderSpreadImageLayer {
+  @Param enhancementWidthPx: number = 0
   @Param image: EhGalleryImage = new EhGalleryImage();
   @Param enhancementEnabled: boolean = false;
   @Param snapshotId: string = '';
@@ -6365,7 +6366,7 @@ struct ReaderSpreadImageLayer {
   @Local failed: boolean = false;
   @Local failureKind: ReaderImageFailureKind = ReaderImageFailureKind.Generic;
   @Local cropBounds: ReaderPageCropBounds = ReaderPageCropBounds.none();
-  @Local readMode: ReadModeState = connectReadMode();
+  @Consumer('nexte.reader.galleryMode') readMode: ReadModeState = connectReadMode();
   @Local readerThumbnailTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
   private autoRetryCount: number = 0;
   private sourceRequests: ReaderImageSourceRequestGate = new ReaderImageSourceRequestGate();
@@ -6437,7 +6438,7 @@ struct ReaderSpreadImageLayer {
 
   @Monitor('enhancementEnabled', 'readMode.superResolutionEnabled', 'readMode.superResolutionModel',
     'readMode.superResolutionBackend',
-    'readMode.superResolutionMaxHeight')
+    'readMode.superResolutionMaxHeight', 'readMode.superResolutionInputPercent', 'enhancementWidthPx')
   onSuperResolutionSettingChanged(): void {
     if (this.resolvedDisplayUri.length > 0) {
       this.imageUrl = this.resolvedDisplayUri
@@ -6646,6 +6647,7 @@ struct ReaderSpreadImageLayer {
     const model: string = this.readMode.superResolutionModel
     const backend: string = this.readMode.superResolutionBackend
     const maxHeight: number = this.readMode.superResolutionMaxHeight
+    const inputPercent = this.readMode.superResolutionInputPercent
     if (!enabled || model === ReaderSuperResolutionModel.NONE) {
       this.releaseSuperResolutionOwner()
       this.onImageEnhancementState(this.image.page, model, false, 'disabled')
@@ -6676,12 +6678,19 @@ struct ReaderSpreadImageLayer {
         this.onImageEnhancementState(this.image.page, model, false, state)
       },
       ownerKey,
+      ReaderSuperResolutionTaskPriority.CURRENT,
+      { enabled: enabled, model: model, backend: backend, maxHeight: maxHeight, inputPercent: inputPercent,
+        targetWidth: this.enhancementWidthPx,
+        isCurrent: (): boolean => this.resolvedFilePath === filePath && this.imageKey === imageKey &&
+          this.readMode.superResolutionEnabled && this.readMode.superResolutionModel === model &&
+          this.readMode.superResolutionInputPercent === inputPercent },
     )
     if (!this.active || this.imageBlocked ||
       this.enhancementEnabled !== enabled ||
       this.readMode.superResolutionModel !== model ||
       this.readMode.superResolutionBackend !== backend ||
       this.readMode.superResolutionMaxHeight !== maxHeight ||
+      this.readMode.superResolutionInputPercent !== inputPercent ||
       this.fileCacheKey !== fileCacheKey || this.imageKey !== imageKey ||
       this.resolvedFilePath !== filePath || this.resolvedDisplayUri !== displayUri) {
       return
@@ -6996,7 +7005,7 @@ struct ReaderImagePage {
   @Local zoomAnimating: boolean = false;
   @Local intrinsicW: number = 0;
   @Local intrinsicH: number = 0;
-  @Local readMode: ReadModeState = connectReadMode();
+  @Consumer('nexte.reader.galleryMode') readMode: ReadModeState = connectReadMode();
   @Local readerThumbnailTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
 
   private pinchStartScale: number = 1;
@@ -7091,7 +7100,7 @@ struct ReaderImagePage {
 
   @Monitor('enhancementEnabled', 'readMode.superResolutionEnabled', 'readMode.superResolutionModel',
     'readMode.superResolutionBackend',
-    'readMode.superResolutionMaxHeight')
+    'readMode.superResolutionMaxHeight', 'readMode.superResolutionInputPercent')
   onSuperResolutionSettingChanged(): void {
     if (this.resolvedDisplayUri.length > 0) {
       this.imageUrl = this.resolvedDisplayUri
@@ -7284,6 +7293,7 @@ struct ReaderImagePage {
     const model: string = this.readMode.superResolutionModel
     const backend: string = this.readMode.superResolutionBackend
     const maxHeight: number = this.readMode.superResolutionMaxHeight
+    const inputPercent = this.readMode.superResolutionInputPercent
     if (!enabled || model === ReaderSuperResolutionModel.NONE) {
       this.releaseSuperResolutionOwner()
       this.onImageEnhancementState(this.image.page, model, false, 'disabled')
@@ -7314,12 +7324,19 @@ struct ReaderImagePage {
         this.onImageEnhancementState(this.image.page, model, false, state)
       },
       ownerKey,
+      ReaderSuperResolutionTaskPriority.CURRENT,
+      { enabled: enabled, model: model, backend: backend, maxHeight: maxHeight, inputPercent: inputPercent,
+        targetWidth: this.getUIContext().vp2px(this.displayW()),
+        isCurrent: (): boolean => this.resolvedFilePath === filePath && this.imageKey === imageKey &&
+          this.readMode.superResolutionEnabled && this.readMode.superResolutionModel === model &&
+          this.readMode.superResolutionInputPercent === inputPercent },
     )
     if (!this.isActive() || this.imageBlocked ||
       this.enhancementEnabled !== enabled ||
       this.readMode.superResolutionModel !== model ||
       this.readMode.superResolutionBackend !== backend ||
       this.readMode.superResolutionMaxHeight !== maxHeight ||
+      this.readMode.superResolutionInputPercent !== inputPercent ||
       this.fileCacheKey !== fileCacheKey || this.imageKey !== imageKey ||
       this.resolvedFilePath !== filePath || this.resolvedDisplayUri !== displayUri) {
       return
@@ -7859,7 +7876,7 @@ struct ReaderVerticalImage {
   @Local zoomAnimating: boolean = false;
   @Local intrinsicW: number = 0;
   @Local intrinsicH: number = 0;
-  @Local readMode: ReadModeState = connectReadMode();
+  @Consumer('nexte.reader.galleryMode') readMode: ReadModeState = connectReadMode();
   @Local readerThumbnailTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
   private pinchStartScale: number = 1;
   private pinchAnchorX: number = 0.5;
@@ -7957,7 +7974,7 @@ struct ReaderVerticalImage {
 
   @Monitor('enhancementEnabled', 'readMode.superResolutionEnabled', 'readMode.superResolutionModel',
     'readMode.superResolutionBackend',
-    'readMode.superResolutionMaxHeight')
+    'readMode.superResolutionMaxHeight', 'readMode.superResolutionInputPercent')
   onSuperResolutionSettingChanged(): void {
     if (this.resolvedDisplayUri.length > 0) {
       this.imageUrl = this.resolvedDisplayUri
@@ -8147,6 +8164,7 @@ struct ReaderVerticalImage {
     const model: string = this.readMode.superResolutionModel
     const backend: string = this.readMode.superResolutionBackend
     const maxHeight: number = this.readMode.superResolutionMaxHeight
+    const inputPercent = this.readMode.superResolutionInputPercent
     if (!enabled || model === ReaderSuperResolutionModel.NONE) {
       this.releaseSuperResolutionOwner()
       this.onImageEnhancementState(this.image.page, model, false, 'disabled')
@@ -8177,12 +8195,19 @@ struct ReaderVerticalImage {
         this.onImageEnhancementState(this.image.page, model, false, state)
       },
       ownerKey,
+      ReaderSuperResolutionTaskPriority.CURRENT,
+      { enabled: enabled, model: model, backend: backend, maxHeight: maxHeight, inputPercent: inputPercent,
+        targetWidth: this.getUIContext().vp2px(this.compW),
+        isCurrent: (): boolean => this.resolvedFilePath === filePath && this.imageKey === imageKey &&
+          this.readMode.superResolutionEnabled && this.readMode.superResolutionModel === model &&
+          this.readMode.superResolutionInputPercent === inputPercent },
     )
     if (!this.visible || this.imageBlocked ||
       this.enhancementEnabled !== enabled ||
       this.readMode.superResolutionModel !== model ||
       this.readMode.superResolutionBackend !== backend ||
       this.readMode.superResolutionMaxHeight !== maxHeight ||
+      this.readMode.superResolutionInputPercent !== inputPercent ||
       this.fileCacheKey !== fileCacheKey || this.imageKey !== imageKey ||
       this.resolvedFilePath !== filePath || this.resolvedDisplayUri !== displayUri) {
       return
@@ -8910,7 +8935,7 @@ struct ReaderLoadingStage {
   @Param loaded: number = 0;
   @Param total: number = 0;
   @Param showTransitionBackground: boolean = false;
-  @Local readMode: ReadModeState = connectReadMode();
+  @Consumer('nexte.reader.galleryMode') readMode: ReadModeState = connectReadMode();
   @Local themeDisplay: ThemeDisplayState = connectThemeDisplay();
 
   private contentColor(): ResourceColor {
@@ -9102,7 +9127,7 @@ struct ReaderFailureOverlay {
   @Param kind: ReaderImageFailureKind = ReaderImageFailureKind.Generic;
   @Param compact: boolean = false;
   @Param onRetry: () => void = () => {};
-  @Local readMode: ReadModeState = connectReadMode();
+  @Consumer('nexte.reader.galleryMode') readMode: ReadModeState = connectReadMode();
   @Local themeDisplay: ThemeDisplayState = connectThemeDisplay();
 
   private contentColor(): ResourceColor {

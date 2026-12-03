@@ -55,11 +55,18 @@ export class ReaderLocalSourceService {
     context: common.UIAbilityContext,
     task: DownloadArchiverTask,
     index: number,
+    onDemand: boolean = true,
   ): Promise<ReaderParams | null> {
     if (!ReaderLocalSourceService.isCompleteArchiveTask(task)) {
       return null
     }
-    const images: EhGalleryImage[] = await ArchiveImageService.imagesForTask(context, task)
+    const archive = onDemand ? await ArchiveImageService.readerArchive(task) : null
+    const images: EhGalleryImage[] = archive === null ? await ArchiveImageService.imagesForTask(context, task) :
+      archive.entries.map((_entry, index: number): EhGalleryImage => {
+        const image = new EhGalleryImage(index + 1)
+        image.sUrl = `archive://${task.tag}/${index + 1}`
+        return image
+      })
     if (images.length === 0) {
       return null
     }
@@ -71,7 +78,7 @@ export class ReaderLocalSourceService {
       ReaderLocalSourceService.archiveSourceKey(task),
       task.resolution,
     )
-    return ReaderLocalSourceService.localParams(
+    const params = ReaderLocalSourceService.localParams(
       task.gid,
       task.token,
       index,
@@ -79,14 +86,26 @@ export class ReaderLocalSourceService {
       images,
       source,
     )
+    params.archiveSource = archive
+    return params
   }
 
   /** Returns the original params when no complete, readable local source exists. */
   static async preferLocal(
     context: common.UIAbilityContext,
     params: ReaderParams,
+    onDemand: boolean = true,
   ): Promise<ReaderParams> {
     if (params.source.isLocal()) {
+      if (!onDemand && params.archiveSource !== null) {
+        const unpacked = await ReaderLocalSourceService.archiveTaskParams(
+          context, params.archiveSource.task, params.index, false)
+        if (unpacked === null) throw new Error('archive file missing')
+        unpacked.initialChromeVisible = params.initialChromeVisible
+        unpacked.sourceLanguage = params.sourceLanguage
+        unpacked.continuationSite = params.continuationSite
+        return unpacked
+      }
       return params
     }
     const galleryTasks: DownloadGalleryTask[] = connectDownloadQueue().galleryTasks
@@ -110,6 +129,7 @@ export class ReaderLocalSourceService {
       if (prepared !== null) {
         prepared.initialChromeVisible = params.initialChromeVisible
         prepared.sourceLanguage = params.sourceLanguage
+        prepared.continuationSite = params.continuationSite
         ReaderLocalSourceService.logSelection(prepared)
         return prepared
       }
@@ -133,10 +153,12 @@ export class ReaderLocalSourceService {
           context,
           archiveTasks[i],
           params.index,
+          onDemand,
         )
         if (prepared !== null) {
           prepared.initialChromeVisible = params.initialChromeVisible
           prepared.sourceLanguage = params.sourceLanguage
+          prepared.continuationSite = params.continuationSite
           ReaderLocalSourceService.logSelection(prepared)
           return prepared
         }

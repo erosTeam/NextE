@@ -139,7 +139,7 @@ export struct SearchFilterSheet {
     Text($r('app.string.filter_favorite_folder'))
       .fontSize(ThemeConstants.FONT_SIZE_BODY)
       .fontColor($r('sys.color.font_secondary'))
-    GroupedListSection() {
+    GroupedListSection({ inModal: true }) {
       ForEach(
         this.favoriteRows(),
         (fc: Favcat, index: number) => {

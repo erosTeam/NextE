@@ -5512,6 +5512,71 @@
     {"name": "reader_display_hdr", "value": "Auto HDR brightening"},
     {"name": "reader_settings_tab_mode", "value": "Reading mode"},
     {"name": "reader_settings_tab_general", "value": "General"},
-    {"name": "reader_settings_tab_filters", "value": "Filters"}
+    {"name": "reader_settings_tab_filters", "value": "Filters"},
+    {"name": "settings_reader_super_resolution_quicksrnet_speed", "value": "Fast 2× RGB upscaling"},
+    {"name": "settings_reader_super_resolution_comparison_2x", "value": "2× enlargement"},
+    {"name": "settings_reader_super_resolution_comparison_fast", "value": "Traits: Moderate denoising for low-resolution scans. Pros: Fast with sharper lettering. Cons: Fine screentones may still look coarse."},
+    {"name": "settings_reader_super_resolution_comparison_cunet2", "value": "Traits: Stronger denoising for dialogue and line art. Pros: Clean lettering and clear lines. Cons: Dense screentones may soften."},
+    {"name": "settings_reader_super_resolution_comparison_cugan_se", "value": "Traits: SE no-denoise model for scanned line art. Pros: Clarifies outlines. Cons: Fine screentones can fade."},
+    {"name": "settings_reader_super_resolution_comparison_cugan_pro", "value": "Traits: Pro no-denoise model for hatched artwork. Pros: Retained more background hatching than Nose in testing. Cons: Fine dots can still disappear."},
+    {"name": "settings_reader_super_resolution_comparison_cugan_nose", "value": "Traits: Nose no-denoise model with strong smoothing. Pros: Smooths busy backgrounds. Cons: Faint lines may disappear and dense screentones can turn flat gray."},
+    {"name": "settings_reader_super_resolution_comparison_mangajanai8", "value": "Traits: For monochrome manga on small screens. Requires Auto mode and NPU. Pros: Faster than the 12-block model. Cons: Fine dots soften, small letters can distort and color pages may lose color. Based on work by the-database · CC BY-NC-SA 4.0"},
+    {"name": "settings_reader_super_resolution_comparison_mangajanai12", "value": "Traits: For monochrome manga. Requires Auto mode and NPU. Pros: Rebuilds printed screentones. Cons: Color pages may lose color. Brushwork and paper grain can turn into dots. Based on work by the-database · CC BY-NC-SA 4.0"},
+    {"name": "settings_reader_super_resolution_quicksrnet_details", "value": "Traits: For dialogue and illustrated line art. Pros: Fast with clear outlines. Cons: Letter edges can look grainy and fine dots may disappear."},
+    {"name": "settings_reader_super_resolution_input_percent", "value": "Model input scale"},
+    {"name": "settings_reader_super_resolution_input_percent_hint", "value": "100% uses the original size. Auto scales down only images wider than the displayed page before enhancement. Smaller inputs are faster but can soften fine detail."},
+    {"name": "settings_reader_super_resolution_input_auto", "value": "Auto (fit screen)"},
+    {"name": "reader_series_override_reset", "value": "Follow global settings"},
+    {"name": "reader_settings_tab_favorites", "value": "Favorites"},
+    {"name": "reader_settings_favorites_empty", "value": "Touch and hold a setting to add it here"},
+    {"name": "reader_setting_favorite_added", "value": "Added to Favorites"},
+    {"name": "reader_setting_favorite_removed", "value": "Removed from Favorites"},
+    {"name": "reader_setting_favorite_save_failed", "value": "Could not save favorites"},
+    {"name": "reader_series_override_different", "value": "Clear this title’s custom settings and use the global defaults"},
+    {"name": "reader_series_override_inherited", "value": "This title uses the global defaults"},
+    {
+      "name": "settings_reader_tap_zone_menu_only",
+      "value": "Menu only"
+    },
+    {
+      "name": "settings_reader_webtoon_width",
+      "value": "Vertical scroll image width"
+    },
+    {
+      "name": "settings_reader_webtoon_turn_distance",
+      "value": "Vertical scroll turn distance"
+    },
+    {
+      "name": "reader_super_resolution_session_enabled",
+      "value": "Super resolution enabled for this session"
+    },
+    {
+      "name": "reader_super_resolution_session_disabled",
+      "value": "Super resolution disabled for this session"
+    },
+    {
+      "name": "download_group_expand",
+      "value": "Expand group"
+    },
+    {
+      "name": "download_group_collapse",
+      "value": "Collapse group"
+    },
+    {
+      "name": "reader_continuation",
+      "value": "Continue reading on another device"
+    },
+    {
+      "name": "reader_continuation_hint",
+      "value": "Open the current gallery and page on a nearby device using HarmonyOS app continuation."
+    },
+    {
+      "name": "reader_continuation_requires_ex",
+      "value": "Sign in to ExHentai on this device to continue reading."
+    },
+    {
+      "name": "reader_continuation_unavailable",
+      "value": "This gallery could not be opened on this device."
+    }
   ]
 }

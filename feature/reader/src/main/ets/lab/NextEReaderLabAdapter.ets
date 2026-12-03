@@ -1,10 +1,10 @@
 import { common } from '@kit.AbilityKit'
-import { fileIo } from '@kit.CoreFileKit'
+import { fileIo, fileUri } from '@kit.CoreFileKit'
 import { uniformTypeDescriptor as utd } from '@kit.ArkData'
 import { systemShare } from '@kit.ShareKit'
 import { ReaderSystemSharePresentation, ReaderFileInformation } from '@reader-kit/ui'
 import {
-  CachedImageFileResult, CachedImageProgress, DiagnosticLogger, EhApiService, EhConstants, EhGalleryImage, EhHttpClient,
+  ArchiveImageService, CachedImageFileResult, CachedImageProgress, DiagnosticLogger, EhApiService, EhConstants, EhGalleryImage, EhHttpClient,
   ImageResolveService, ImagePipelineService, EH_IMAGE_PRIORITY_HIGH, EH_IMAGE_PRIORITY_MEDIUM, EH_IMAGE_PRIORITY_LOW,
   ReaderLocalSourceService, ReaderParams, ReaderSourceKind, AppStrings,
 } from 'shared'
@@ -197,7 +197,13 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
     const local = this.localUnits.get(unit.key.unit)
     if (local !== undefined) {
       const source = local.seedImages[index]?.copy()
-      if (source === undefined || !source.imageUrl.startsWith('file://')) throw new Error('missing_eh_local_page')
+      if (source === undefined) throw new Error('missing_eh_local_page')
+      if (local.archiveSource !== null) {
+        const path = await ArchiveImageService.readerPage(this.context, local.archiveSource, index)
+        cancellation.check()
+        source.imageUrl = ImagePipelineService.displayUri(path)
+      }
+      if (!source.imageUrl.startsWith('file://')) throw new Error('missing_eh_local_page')
       const page = new ReaderPage(unit.key, `${unit.key.work}:${source.page}`, index)
       page.thumbnail.kind = 'image'
       page.bodySourceReady = true
@@ -332,8 +338,10 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
       let record: systemShare.SharedRecord
       if (local !== undefined) {
         if (!source.imageUrl.startsWith('file://')) throw new Error('missing_eh_local_share_page')
+        // ShareKit requires an app file URI. The reader's display URI has no app authority.
+        const uri = fileUri.getUriFromPath(source.imageUrl.substring('file://'.length))
         record = { utd: utd.UniformDataType.IMAGE, title: `${target.unit.title} ${target.sourceIndex + 1}`,
-          uri: source.imageUrl }
+          uri: uri }
       } else {
         const url = target.variant === 'original' ? await ImageResolveService.getInstance().resolveOriginal(source) :
           await ImageResolveService.getInstance().resolve(source)
@@ -369,6 +377,12 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
     if (source === undefined) throw new Error('missing_eh_asset')
     const local = this.localUnits.get(page.unit.unit)
     if (local !== undefined) {
+      if (local.archiveSource !== null) {
+        const pagePath = await ArchiveImageService.readerPage(this.context, local.archiveSource, page.sourceIndex)
+        cancellation.check()
+        source.imageUrl = ImagePipelineService.displayUri(pagePath)
+        this.pages.set(page.key, source.copy())
+      }
       if (!source.imageUrl.startsWith('file://')) throw new Error('missing_eh_local_asset')
       const path = source.imageUrl.substring('file://'.length)
       const facts = new ReaderImageInformation()

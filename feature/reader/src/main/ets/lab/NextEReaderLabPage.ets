@@ -1,3 +1,6 @@
+import { NextEReaderStatusBarContrast, sampleReaderStatusBarLightIcons } from './NextEReaderStatusBarContrast'
+import { NextEReaderSuperResolutionViewport } from './NextEReaderSuperResolutionViewport'
+import { ReadModeSettings, ReaderSuperResolutionModelRegistry, ReaderSuperResolutionModelService } from 'shared'
 import { connectReaderDisplay, ReaderDisplayState, readerImageEffects, ReaderBrightnessController } from 'shared'
 import { ReaderModeControl } from '../components/ReaderModeControl'
 import { readerSourceStatusBarVisible, ReaderTrialLayoutCommit, ReaderSystemImageSaveHost, ReaderKeepScreenOn, ReaderTapAction, ReaderTapPolicy, ReaderTapZonePreviewRegion,
@@ -9,7 +12,7 @@ import { common } from '@kit.AbilityKit'
 import { window } from '@kit.ArkUI'
 import { HdsNavDestination } from '@kit.UIDesignKit'
 import { connectSiteMode, connectReadMode, ReadModeState, connectLayoutSafeArea, LayoutSafeAreaState,
-  connectThemeDisplay, ReaderBackgroundMode, ThemeDisplayState, ThemeConstants, immersiveTitleBar,
+  connectThemeDisplay, connectReaderOverlayNavigation, ReaderBackgroundMode, ThemeDisplayState, ThemeConstants, immersiveTitleBar,
   GalleryReadProgressSettings, isContinuousReadMode, ReadSpreadLayout, readerSuperResolutionSetInteractionPaused, AppStrings,
   CommentTranslationService, ComicVisualProviderSettings, ImageBlockSettingsState,
   ReaderThumbnailTransitionCoordinator, connectReaderThumbnailTransition, ReaderThumbnailTransitionState,
@@ -117,6 +120,21 @@ export struct NextEReaderLabPage {
   @Local private tapZonePreviewRevision: number = 0
   @Local private readMode: ReadModeState = connectReadMode()
   @Local private themeDisplay: ThemeDisplayState = connectThemeDisplay()
+  @Local private sessionSuperResolution: boolean | null = null
+  @Local private installedSessionModel: string = ''
+  private sessionModelCheck: number = 0
+  private statusBarContrast: NextEReaderStatusBarContrast = new NextEReaderStatusBarContrast()
+  @Local private statusBarLightIcons: boolean | null = null
+  private statusBarChromeVisible: boolean = false
+  private statusBarInteractionBusy: boolean = false
+  private sampleStatusBar = async (current: () => boolean): Promise<void> => {
+    if (!current() || !this.canSampleStatusBar()) return
+    const light = await sampleReaderStatusBarLightIcons(this.getUIContext(), 'rkit-reading-surface',
+      this.safeArea.topAvoidHeight, this.statusBarLightIcons ?? this.readerCanvasDark())
+    if (current() && this.canSampleStatusBar() && this.statusBarLightIcons !== light) {
+      this.statusBarLightIcons = light
+    }
+  }
   @Local private routeActive: boolean = false
   @Local private systemEntryWindowReady: boolean = false
   private systemEntryWindowTimer: number = -1
@@ -137,6 +155,8 @@ export struct NextEReaderLabPage {
   private input: ReaderInputPort = new ReaderInputPort()
   private volumeKeys: ReaderVolumeKeys = new ReaderVolumeKeys(this.input)
   private enhancementInteractionTimer: number = -1
+  @Local private enhancementWidthPx: number = 0
+  @Local private enhancementHeightPx: number = 0
   private normalEntryGeometryLogged: boolean = false
   private persistedObservedUnit: ReaderUnitKey | null = null
   private persistedObservedSourceIndex: number = -1
@@ -160,8 +180,14 @@ export struct NextEReaderLabPage {
   @Local private imageBlockRuleSaving: boolean = false
 
   aboutToAppear(): void {
-    void this.readerDisplay.load(this.getUIContext().getHostContext() as common.UIAbilityContext)
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+    const scope = this.entryParams?.readerSettings ?? null
+    if (scope !== null) {
+      this.readMode = scope.mode
+      this.readerDisplay = scope.display
+    } else {
+      void this.readerDisplay.load(context)
+    }
     const production = this.request.productionSources === true
     const lab = this.labRequest
     if ((!context.applicationInfo.debug && !production) || (!production && lab === null)) return
@@ -197,7 +223,8 @@ export struct NextEReaderLabPage {
     const variantProvider = new NextEReaderSuperResolutionProvider(context, imageBlockProvider,
       (): NextEReaderSuperResolutionConfiguration => this.superResolutionConfiguration(),
       (): string => this.cropStrength(),
-      (page: ReaderPage): string => adapter.saveUri(page), preloadSource)
+      (page: ReaderPage): string => adapter.saveUri(page), preloadSource,
+      (page: ReaderPage): number => this.enhancementTargetWidth(page))
     this.superResolutionProvider = variantProvider
     const translationProvider = new NextEReaderTranslationProvider(context, variantProvider,
       (page: ReaderPage): NextEReaderTranslationConfiguration => this.translationConfiguration(page),
@@ -224,7 +251,11 @@ export struct NextEReaderLabPage {
     const session = new ReaderPagedSession(adapter, assetProvider,
       this.request.readingChrome ? sourcePreloadHost : adapter, adapter, autoReadSourceHost)
     if (this.request.readingChrome) {
-      this.initializeSession(session)
+      if (scope === null) {
+        this.initializeSession(session)
+      } else {
+        void ReadModeSettings.prepareGallery(context, scope).then((): void => { this.initializeSession(session) })
+      }
       return
     }
     this.session = session
@@ -300,12 +331,39 @@ export struct NextEReaderLabPage {
     return this.readerCanvasDark() ? ThemeConstants.READER_FOREGROUND_LIGHT : ThemeConstants.READER_FOREGROUND_DARK
   }
 
+  private enhancementViewport(): NextEReaderSuperResolutionViewport | null {
+    const policy = this.session?.snapshot().policy
+    if (policy === undefined) return null
+    const surfaceWidth = this.enhancementWidthPx || this.safeArea.mainWindowWidthPx
+    const width = policy.layout === 'continuous' && policy.continuousAxis === 'vertical' ?
+      Math.round(surfaceWidth * this.readMode.webtoonWidth / 100) : surfaceWidth
+    const height = this.enhancementHeightPx || this.safeArea.mainWindowHeightPx
+    return new NextEReaderSuperResolutionViewport(width, height, policy)
+  }
+
+  private enhancementViewportIdentity(): string {
+    const viewport = this.enhancementViewport()
+    return viewport === null ? '' :
+      `${viewport.identity()}:${this.readMode.mode}:${this.readMode.doublePageEnabled}:${this.readMode.spreadLayoutMode}`
+  }
+
+  private enhancementTargetWidth(page: ReaderPage): number {
+    const snapshot = this.session?.snapshot()
+    if (snapshot === undefined) return 0
+    const viewport = this.enhancementViewport()
+    const item = snapshot.window.find((candidate): boolean => candidate.frames.some((frame: ReaderPagedFrame): boolean =>
+      frame.part.sourceIndex === page.sourceIndex && frame.part.unit.equals(page.unit)))
+    return viewport?.targetWidth(page, item?.frames ?? snapshot.frames) ?? 0
+  }
+
   private superResolutionConfiguration(): NextEReaderSuperResolutionConfiguration {
     return new NextEReaderSuperResolutionConfiguration(
-      this.readMode.superResolutionEnabled,
+      this.sessionSuperResolution ?? this.readMode.superResolutionEnabled,
       this.readMode.superResolutionModel,
       this.readMode.superResolutionBackend,
       this.readMode.superResolutionMaxHeight,
+      this.readMode.superResolutionInputPercent,
+      this.readMode.superResolutionInputPercent < 0 ? this.enhancementViewportIdentity() : '',
     )
   }
 
@@ -314,8 +372,49 @@ export struct NextEReaderLabPage {
   }
 
   private superResolutionAvailable(): boolean {
-    return this.readMode.superResolutionEnabled &&
+    return (this.sessionSuperResolution ?? this.readMode.superResolutionEnabled) &&
       this.readMode.superResolutionModel !== ReaderSuperResolutionModel.NONE
+  }
+
+  private canToggleSessionSuperResolution(): boolean {
+    return this.request.preferencesReadWrite && this.installedSessionModel.length > 0 &&
+      this.readMode.superResolutionModel === this.installedSessionModel
+  }
+
+  private toggleSessionSuperResolution(): void {
+    if (this.preprocessingActive() && this.canToggleSessionSuperResolution()) {
+      const enabled = !this.superResolutionAvailable()
+      this.sessionSuperResolution = enabled
+      try {
+        this.getUIContext().getPromptAction().showToast({
+          message: AppStrings.get(enabled ? 'reader_super_resolution_session_enabled' :
+            'reader_super_resolution_session_disabled'),
+        })
+      } catch (_) {}
+    }
+  }
+
+  @Monitor('readMode.superResolutionModel', 'readMode.superResolutionEnabled')
+  private resetSessionSuperResolution(): void {
+    this.sessionSuperResolution = null
+    this.refreshSessionSuperResolutionModel()
+  }
+
+  @Monitor('session', 'readerSettingsSheetShown')
+  private refreshSessionSuperResolutionModel(): void {
+    if (this.session === null || this.readerSettingsSheetShown || !this.request.preferencesReadWrite) return
+    const model = this.readMode.superResolutionModel
+    const check = ++this.sessionModelCheck
+    if (model === ReaderSuperResolutionModel.NONE) {
+      this.installedSessionModel = ''
+      return
+    }
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+    void ReaderSuperResolutionModelService.installedModels(context).then((models: string[]): void => {
+      if (check === this.sessionModelCheck) this.installedSessionModel = models.includes(model) ? model : ''
+    }).catch((): void => {
+      if (check === this.sessionModelCheck) this.installedSessionModel = ''
+    })
   }
 
   private showTemporarySuperResolutionToast(enabled: boolean): void {
@@ -328,31 +427,9 @@ export struct NextEReaderLabPage {
   }
 
   private superResolutionModelLabel(model: string): string {
-    if (model === ReaderSuperResolutionModel.SYSTEM_CORE_VISION) {
-      return AppStrings.get('settings_reader_super_resolution_system')
-    }
-    if (model === ReaderSuperResolutionModel.ESPCN_X2) {
-      return AppStrings.get('settings_reader_super_resolution_espcn_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_ESRGAN_X2PLUS) {
-      return AppStrings.get('settings_reader_super_resolution_realesrgan_x2plus')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_PHOTO_NOISE0_2X) {
-      return AppStrings.get('settings_reader_super_resolution_waifu2x_photo_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_ESRGAN_ANIMEVIDEO_V3_X2) {
-      return AppStrings.get('settings_reader_super_resolution_realesrgan_animevideov3_2x')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_ART_NOISE0_2X) {
-      return AppStrings.get('settings_reader_super_resolution_waifu2x_art_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.WAIFU2X_CUNET_NOISE0_2X) {
-      return AppStrings.get('settings_reader_super_resolution_waifu2x_cunet_noise0_2x')
-    }
-    if (model === ReaderSuperResolutionModel.REAL_CUGAN_SE_2X_CONSERVATIVE) {
-      return AppStrings.get('settings_reader_super_resolution_realcugan_se_2x_conservative')
-    }
-    return AppStrings.get('settings_reader_super_resolution_model_not_selected')
+    const definition = ReaderSuperResolutionModelRegistry.find(model)
+    if (definition === null) return AppStrings.get('settings_reader_super_resolution_model_not_selected')
+    return definition.titleStringKey.length > 0 ? AppStrings.get(definition.titleStringKey) : definition.title
   }
 
   private superResolutionBackendLabel(reason: string): string {
@@ -717,6 +794,7 @@ export struct NextEReaderLabPage {
   }
 
   private observeReaderPosition(position: ReaderObservedPosition): void {
+    this.updateStatusBarContrast()
     if (!this.normalEntryGeometryLogged) {
       this.logNormalEntryGeometry('content-ready')
       this.normalEntryGeometryLogged = true
@@ -742,6 +820,8 @@ export struct NextEReaderLabPage {
   @Monitor('readMode.fullscreen', 'readMode.backgroundMode', 'themeDisplay.effectiveDark')
   syncReaderPresentationWindow(): void {
     this.chromeRepublishToken += 1
+    this.statusBarLightIcons = null
+    this.updateStatusBarContrast()
   }
 
   private openingPreview(): ReaderOpeningPreview | null {
@@ -756,13 +836,27 @@ export struct NextEReaderLabPage {
     return null
   }
 
+  private canSampleStatusBar(): boolean {
+    return this.request.productionSources === true && this.preprocessingActive() && this.session !== null &&
+      this.entryWindowReady() && !this.readerThumbnailTransition.opening() &&
+      !this.readMode.fullscreen && !this.statusBarChromeVisible && !this.statusBarInteractionBusy &&
+      this.safeArea.topAvoidHeight > 0
+  }
+
+  @Monitor('routeActive', 'labVisibility.foreground', 'hostClosing', 'closeRequested', 'entryPhase',
+    'readerThumbnailTransition.phase', 'readerSettingsSheetShown', 'safeArea.topAvoidHeight', 'session')
+  private updateStatusBarContrast(): void {
+    if (this.canSampleStatusBar()) this.statusBarContrast.request(this.sampleStatusBar)
+    else this.statusBarContrast.cancel()
+  }
+
   private setEnhancementInteractionBusy(busy: boolean): void {
     if (this.enhancementInteractionTimer >= 0) {
       clearTimeout(this.enhancementInteractionTimer)
       this.enhancementInteractionTimer = -1
     }
     if (busy) {
-      readerSuperResolutionSetInteractionPaused(true)
+      readerSuperResolutionSetInteractionPaused(true, this.superResolutionAvailable())
       return
     }
     this.enhancementInteractionTimer = setTimeout((): void => {
@@ -782,6 +876,8 @@ export struct NextEReaderLabPage {
       this.request.work,
       position.anchor.sourceIndexHint,
     )
+    connectReaderOverlayNavigation().publishReading(
+      this.entryParams?.readerSettings ?? null, this.unitKey.scope === 'ex', position.anchor.sourceIndexHint)
     this.persistedObservedUnit = position.anchor.unit.copy()
     this.persistedObservedSourceIndex = position.anchor.sourceIndexHint
   }
@@ -790,10 +886,10 @@ export struct NextEReaderLabPage {
     if (!this.request.preferencesReadWrite || !this.routeActive || !this.labVisibility.foreground ||
       this.closeRequested || this.hostClosing) return
     const context = this.getUIContext().getHostContext() as common.UIAbilityContext
-    if (intent === 'layout') void NextEReaderRuntimePreferences.applyLayout(context, policy)
-    else if (intent === 'reading_mode') void NextEReaderRuntimePreferences.applyReadingMode(context, policy)
-    else if (intent === 'direction') void NextEReaderRuntimePreferences.applyDirection(context, policy)
-    else if (intent === 'spread_layout') void NextEReaderRuntimePreferences.applySpreadLayout(context, policy)
+    if (intent === 'layout') void NextEReaderRuntimePreferences.applyLayout(context, policy, this.entryParams?.readerSettings ?? null)
+    else if (intent === 'reading_mode') void NextEReaderRuntimePreferences.applyReadingMode(context, policy, this.entryParams?.readerSettings ?? null)
+    else if (intent === 'direction') void NextEReaderRuntimePreferences.applyDirection(context, policy, this.entryParams?.readerSettings ?? null)
+    else if (intent === 'spread_layout') void NextEReaderRuntimePreferences.applySpreadLayout(context, policy, this.entryParams?.readerSettings ?? null)
     else if (intent === 'first_page_alone') {
       NextEReaderRuntimePreferences.applyFirstPageAlone(context, this.request.work, policy)
     }
@@ -833,6 +929,7 @@ export struct NextEReaderLabPage {
       this.getUIContext().getHostContext() as common.UIAbilityContext,
       policy,
       enabled,
+      this.entryParams?.readerSettings ?? null,
     )
   }
 
@@ -863,7 +960,7 @@ export struct NextEReaderLabPage {
       continuous ? this.readMode.tapZoneInvertContinuous : this.readMode.tapZoneInvertPaged,
       x, y, 1, 1)
     if (action === 'previous' || action === 'next' || action === 'left' || action === 'right') return action
-    return 'menu'
+    return action === 'none' ? 'none' : 'menu'
   }
 
   private tapZonePreviewRegions(): ReaderTapZonePreviewRegion[] {
@@ -986,6 +1083,8 @@ export struct NextEReaderLabPage {
     this.readerBrightness.update(context, false, this.readerDisplay.settings)
   }
   aboutToDisappear(): void {
+    this.statusBarContrast.cancel()
+    this.sessionModelCheck++
     if (this.readerSettingsSheetShown) this.readerDisplay.closePreview()
     this.restoreReaderBrightness()
     this.volumeDisposed = true
@@ -1152,7 +1251,11 @@ export struct NextEReaderLabPage {
                 }, (page: ReaderPage, automatic: boolean): ReaderVariantPreference =>
                   this.processingPreference(page, automatic), this.translationAutoEnabled),
               temporaryVariantControl: new ReaderTemporaryVariantControl(this.superResolutionAvailable(),
-                (enabled: boolean): void => { this.showTemporarySuperResolutionToast(enabled) }),
+                (enabled: boolean): void => { this.showTemporarySuperResolutionToast(enabled) },
+                this.canToggleSessionSuperResolution() ? this.superResolutionAvailable() : null,
+                this.canToggleSessionSuperResolution() ? (): void => { this.toggleSessionSuperResolution() } : null),
+              webtoonWidthRatio: this.readMode.webtoonWidth / 100,
+              webtoonTurnDistanceRatio: this.readMode.webtoonTurnDistance / 100,
               showPageNumber: this.readMode.showPageNumber,
               // The entry transition already cancels when cropped geometry cannot be mapped.
               // Keep the reader feature available and sacrifice only the optional flight.
@@ -1181,6 +1284,7 @@ export struct NextEReaderLabPage {
               entryTransition: this.entryTransition,
               onAssetPresented: (slotId: number, requestId: number, success: boolean, width: number, height: number): void => {
                 this.recordProductionEntryPartPresentation(slotId, requestId, success, width, height)
+                if (success) this.updateStatusBarContrast()
               },
               // Match the legacy split: the canvas fades during close while the
               // root proxy owns the moving image; only live Reader content is
@@ -1198,13 +1302,22 @@ export struct NextEReaderLabPage {
                 !this.closeRequested && !this.hostClosing,
               closing: this.closeRequested || this.hostClosing,
               windowPresentation: this.managesTrialWindow ? this.trialWindow.presentation : this.windowPresentation,
-              windowFullscreen: this.readMode.fullscreen, windowCanvasDark: true,
+              windowFullscreen: this.readMode.fullscreen,
+              windowCanvasDark: this.readMode.fullscreen ? true : (this.statusBarLightIcons ?? this.readerCanvasDark()),
               topInset: this.safeArea.topAvoidHeight, bottomInset: this.safeArea.bottomAvoidHeight,
               accent: ThemeConstants.BRAND_PRIMARY,
               onClose: (context: ReaderCloseContext | null): void => this.closeTrial(false, context),
               activitySink: new ReaderActivitySink(
-                null,
-                (busy: boolean): void => { this.setEnhancementInteractionBusy(busy) }) })
+                (visible: boolean): void => {
+                  if (visible === this.statusBarChromeVisible) return
+                  this.statusBarChromeVisible = visible
+                  this.updateStatusBarContrast()
+                },
+                (busy: boolean): void => {
+                  this.statusBarInteractionBusy = busy
+                  this.updateStatusBarContrast()
+                  this.setEnhancementInteractionBusy(busy)
+                }) })
           } else {
           ReaderLabSurface({ session: this.session, initialUnit: this.unitKey, initialIndex: this.request.pageIndex,
             preloadDepth: this.readMode.preloadPages,
@@ -1216,6 +1329,11 @@ export struct NextEReaderLabPage {
         }
       }
       .width('100%').height('100%')
+      .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
+        this.enhancementWidthPx = Math.round(this.getUIContext().vp2px(Number(size.width)))
+        this.enhancementHeightPx = Math.round(this.getUIContext().vp2px(Number(size.height)))
+        this.updateStatusBarContrast()
+      })
       .padding({ top: this.request.readingChrome ? 0 : this.safeArea.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT,
         bottom: this.request.readingChrome ? 0 : this.safeArea.bottomAvoidHeight })
       .bindSheet(

@@ -2345,7 +2345,7 @@ export struct GalleryDetailPage {
       },
     }) {
       ListItem() {
-        GroupedListSection({ inset: 0 }) {
+        GroupedListSection({ inModal: true, inset: 0 }) {
           Column({ space: ThemeConstants.SPACE_MD }) {
             if (this.englishDetailTitle().length > 0) {
               this.TitleReadBlock(
@@ -2521,7 +2521,7 @@ export struct GalleryDetailPage {
       },
     }) {
       ListItem() {
-        GroupedListSection({ inset: 0 }) {
+        GroupedListSection({ inModal: true, inset: 0 }) {
           ForEach(
             this.vm.gallery.newerVersions,
             (version: EhGalleryVersion) => {

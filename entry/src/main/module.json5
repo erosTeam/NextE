@@ -53,6 +53,7 @@
         "icon": "$media:app_icon_layered",
         "label": "$string:EntryAbility_label",
         "launchType": "singleton",
+        "continuable": true,
         "exported": true,
         "startWindowIcon": "$media:startup_foreground",
         "startWindowBackground": "$color:start_window_background",

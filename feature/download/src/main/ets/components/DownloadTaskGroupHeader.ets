@@ -60,16 +60,32 @@ export struct DownloadTaskGroupHeaderContent {
 export struct DownloadTaskGroupHeader {
   @Param group: number = -1
   @Param count: number = 0
+  @Param viewType: string = DownloadViewType.GALLERY
+  @Param pinned: boolean = false
+  @Local private downloadView: DownloadViewState = connectDownloadView()
 
   build() {
     Row() {
       DownloadTaskGroupHeaderContent({ group: this.group, count: this.count })
+      Blank()
+      SymbolGlyph(this.downloadView.groupFolded(this.viewType, this.group) ?
+        $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_up'))
+        .fontSize(ThemeConstants.FONT_SIZE_BODY)
+        .fontColor([ThemeConstants.TEXT_SECONDARY])
     }
     .width('100%')
     .height(DOWNLOAD_PINNED_TASK_GROUP_HEADER_HEIGHT)
     .padding({
-      left: ThemeConstants.SPACE_SM,
-      right: ThemeConstants.SPACE_SM,
+      left: this.pinned ? ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM : ThemeConstants.SPACE_SM,
+      right: this.pinned ? ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM : ThemeConstants.SPACE_SM,
+    })
+    .accessibilityRole(AccessibilityRoleType.BUTTON)
+    .accessibilityDescription(this.downloadView.groupFolded(this.viewType, this.group) ?
+      $r('app.string.download_group_expand') : $r('app.string.download_group_collapse'))
+    .onClick((): void => {
+      this.getUIContext().animateTo({ duration: 300, curve: Curve.EaseInOut }, (): void => {
+        this.downloadView.toggleGroup(this.viewType, this.group)
+      })
     })
   }
 }
@@ -104,19 +120,12 @@ export struct DownloadPinnedTaskGroupHeader {
 
   build() {
     if (this.downloadView.pinnedGroupVisible && this.downloadView.pinnedGroup >= 0) {
-      Row() {
-        DownloadTaskGroupHeaderContent({
-          group: this.downloadView.pinnedGroup,
-          count: this.currentCount(),
-        })
-      }
-      .width('100%')
-      .height(DOWNLOAD_PINNED_TASK_GROUP_HEADER_HEIGHT)
-      .padding({
-        left: ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM,
-        right: ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM,
+      DownloadTaskGroupHeader({
+        group: this.downloadView.pinnedGroup,
+        count: this.currentCount(),
+        viewType: this.downloadView.viewType,
+        pinned: true,
       })
-      .alignItems(VerticalAlign.Center)
     }
   }
 }

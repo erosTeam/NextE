@@ -4,6 +4,9 @@ import fs from 'node:fs'
 import vm from 'node:vm'
 import { stripTypeScriptTypes } from 'node:module'
 const source = fs.readFileSync(new URL('../shared/src/main/ets/settings/DownloadQueueSettings.ets', import.meta.url), 'utf8')
+const transportSource = fs.readFileSync(new URL('../shared/src/main/ets/network/EhHttpClient.ets', import.meta.url), 'utf8')
+const cancellationSource = transportSource.slice(transportSource.indexOf('export class EhDownloadCancellation'),
+  transportSource.indexOf('export interface EhTextResponse')).replace('export class', 'class')
 const queueSource = fs.readFileSync(new URL('../shared/src/main/ets/settings/DownloadResumeQueue.ets', import.meta.url), 'utf8').replaceAll('export class', 'class')
 function method(name, text = source) {
   const match = text.match(new RegExp(`^  (?:private )?static (?:async )?${name}\\(`, 'm'))
@@ -21,7 +24,7 @@ const runtime = vm.createContext({
   DiagnosticLogger: { info() {}, warn() {}, ownerHash: x => x },
   EhApiService: { getInstance: () => ({ getPreviewImages: async () => [] }) },
 })
-vm.runInContext(stripTypeScriptTypes(`${queueSource}\nclass DownloadQueueSettings {${names.map(name => method(name)).join('\n')}}\nthis.service=DownloadQueueSettings;this.Queue=DownloadResumeQueue`), runtime)
+vm.runInContext(stripTypeScriptTypes(`${queueSource}\n${cancellationSource}\nclass DownloadQueueSettings {${names.map(name => method(name)).join('\n')}}\nthis.service=DownloadQueueSettings;this.Queue=DownloadResumeQueue;this.Cancellation=EhDownloadCancellation`), runtime)
 const service = runtime.service
 const flush = async () => { for (let i=0;i<12;i++) await Promise.resolve() }
 const deferred = () => { let resolve; const promise = new Promise(r => {resolve=r}); return {promise,resolve} }
@@ -31,6 +34,7 @@ function reset() {
   service.archiverResumeQueue = new runtime.Queue()
   service.galleryDownloads = new Map(); service.archiverDownloads = new Map(); service.galleryPreparations = new Map()
   service.cancelledGalleryDownloads = new Set(); service.cancelledArchiverDownloads = new Set()
+  service.galleryTransferCancellations = new Map()
   service.gallerySeedScheduler = { cancelQueued() {} }
   service.taskKey = (gid,token,original) => `${gid}:${token}:${original}`
   service.findTask = (gid,token,original) => state.galleryTasks.find(t => t.gid===gid && t.token===token && t.preferOriginal===original) ?? null
@@ -60,12 +64,65 @@ await test('quick pause/resume waits for old work and starts exactly once',async
   limit=1;const task=gallery('1');state.galleryTasks=[task]
   const old=deferred();const key=service.taskKey('1','fixture',false)
   service.galleryDownloads.set(key,old.promise);task.status=status.DOWNLOADING
+  const cancellation = new runtime.Cancellation()
+  const other = new runtime.Cancellation()
+  service.galleryTransferCancellations.set(key,cancellation)
+  service.galleryTransferCancellations.set(service.taskKey('1','fixture',true),other)
+  let interrupted = 0
+  cancellation.subscribe(() => { interrupted++ })
   let starts=0;service.downloadGalleryImages=async()=>{starts++}
   await service.pauseGalleryDownload({},'1','fixture',false)
+  assert.equal(interrupted,1);assert.equal(other.cancelled(),false)
   assert.equal(service.resumeGalleryTasks({},[task]),1)
   await flush();assert.equal(starts,0)
   service.galleryDownloads.delete(key);old.resolve();await flush()
   assert.equal(starts,1);assert(!service.cancelledGalleryDownloads.has(key))
+})
+await test('an idle in-flight native transfer releases its file and does not retry when paused', async () => {
+  const entered = deferred()
+  const listeners = new Map()
+  const calls = []
+  const file = { fd: 3 }
+  const transport = vm.createContext({
+    CONNECT_TIMEOUT_MS: 250,
+    BINARY_STREAM_READ_TIMEOUT_MS: 250,
+    STREAM_PROGRESS_INTERVAL_MS: 0,
+    DiagnosticLogger: { warn() {} },
+    http: {
+      RequestMethod: { GET: 'GET' },
+      createHttp: () => ({
+        on: (event, listener) => { listeners.set(event, listener) },
+        requestInStream: () => {
+          entered.resolve()
+          return new Promise(() => {})
+        },
+        destroy: () => { calls.push('destroy') },
+      }),
+    },
+    fs: {
+      OpenMode: { READ_WRITE: 1, CREATE: 2, TRUNC: 4 },
+      openSync: () => file,
+      writeSync: (_, buffer) => buffer.byteLength,
+      closeSync: () => { calls.push('close') },
+    },
+  })
+  const nativeDownload = method('downloadBinaryToFileInStreamWithConfig', transportSource)
+  const code = `class EhHttpClient { ${nativeDownload}
+    static requiredUrl(config) { return config.url }
+    static timeoutValue(_, fallback) { return fallback }
+    static binaryHeader() { return {} }
+  }
+  this.client = EhHttpClient`
+  vm.runInContext(stripTypeScriptTypes(code), transport)
+  transport.client.deleteFileQuietly = () => { calls.push('delete') }
+  const cancellation = new runtime.Cancellation()
+  const pending = transport.client.downloadBinaryToFileInStreamWithConfig(
+    { url: 'https://example.invalid/page' }, 'page.part', () => {}, 0, 'image/*', 3, true, cancellation)
+  await entered.promise
+  listeners.get('dataReceive')(new ArrayBuffer(12))
+  cancellation.cancel()
+  await assert.rejects(pending, /binary download cancelled/)
+  assert.deepEqual(calls, ['destroy', 'close', 'delete'])
 })
 await test('pause cancels a resume waiting for an old request; later resume still works',async()=>{
   limit=1;const task=gallery('1');state.galleryTasks=[task]

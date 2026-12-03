@@ -57,6 +57,14 @@ export enum ReaderImageScalingQuality {
 export enum ReaderSuperResolutionModel {
   NONE = 'none',
   SYSTEM_CORE_VISION = 'systemCoreVision',
+  QUICKSRNET_MEDIUM_2X = 'quickSrNetMedium2x',
+  WAIFU2X_FAST_NOISE2 = 'waifu2x-fast-upconv7-noise2',
+  WAIFU2X_CUNET_NOISE2 = 'waifu2x-cunet-noise2',
+  REAL_CUGAN_SE = 'realcugan-se-no-denoise',
+  REAL_CUGAN_PRO = 'realcugan-pro-no-denoise',
+  REAL_CUGAN_NOSE = 'realcugan-nose-no-denoise',
+  MANGAJANAI_8 = 'mangajanai-8-176x240',
+  MANGAJANAI_12 = 'mangajanai-12-176x240',
   ESPCN_X2 = 'espcn2x',
   WAIFU2X_PHOTO_NOISE0_2X = 'waifu2xPhotoNoise0_2x',
   WAIFU2X_ART_NOISE0_2X = 'waifu2xArtNoise0_2x',
@@ -74,6 +82,13 @@ export enum ReaderSuperResolutionBackend {
 
 export const READER_SUPER_RESOLUTION_MAX_SOURCE_HEIGHT: number = 2000
 
+/** Minus one is automatic. Stored fixed percentages keep their meaning. */
+export const READER_SUPER_RESOLUTION_INPUT_OPTIONS: number[] = [-1, 100, 90, 80, 70]
+
+export function readerSuperResolutionInputPercent(value: number): number {
+  return Number.isFinite(value) && value >= 25 && value <= 100 ? Math.round(value) : -1
+}
+
 /**
  * Reactive reader direction and double-page preference, restored from local settings at startup.
  */
@@ -90,6 +105,8 @@ export class ReadModeState {
   @Trace preloadPages: number = 2
   @Trace volumeKeyTurn: boolean = false
   @Trace volumeKeyTurnReady: boolean = false
+  @Trace webtoonWidth: number = 100
+  @Trace webtoonTurnDistance: number = 75
   @Trace tapZoneLayoutPaged: string = ReaderTapZoneLayout.RIGHT_LEFT
   @Trace tapZoneLayoutContinuous: string = ReaderTapZoneLayout.RIGHT_LEFT
   @Trace tapZoneInvertPaged: string = ReaderTapZoneInvert.NONE
@@ -103,6 +120,7 @@ export class ReadModeState {
   @Trace superResolutionEnabled: boolean = false
   @Trace superResolutionModel: string = ReaderSuperResolutionModel.NONE
   @Trace superResolutionBackend: string = ReaderSuperResolutionBackend.AUTO
+  @Trace superResolutionInputPercent: number = -1
   @Trace superResolutionMaxHeight: number = READER_SUPER_RESOLUTION_MAX_SOURCE_HEIGHT
   @Trace showPageNumber: boolean = true
   @Trace fullscreen: boolean = true

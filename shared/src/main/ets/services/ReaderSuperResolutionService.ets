@@ -59,8 +59,7 @@ let readerSuperResolutionInteractionPaused: boolean = false
 let readerSuperResolutionInteractionProtectionRequired: boolean = true
 
 function applyReaderSuperResolutionInteractionPause(): void {
-  const effectivePaused: boolean = connectReadMode().superResolutionEnabled &&
-    readerSuperResolutionInteractionPauseRequested &&
+  const effectivePaused: boolean = readerSuperResolutionInteractionPauseRequested &&
     readerSuperResolutionInteractionProtectionRequired
   if (readerSuperResolutionInteractionPaused === effectivePaused) return
   readerSuperResolutionInteractionPaused = effectivePaused
@@ -82,6 +81,16 @@ class ReaderSuperResolutionCacheEntry {
     this.bytes = bytes
     this.mtime = mtime
   }
+}
+
+export interface ReaderSuperResolutionOptions {
+  enabled: boolean
+  model: string
+  backend: string
+  maxHeight: number
+  inputPercent: number
+  targetWidth: number
+  isCurrent: () => boolean
 }
 
 export class ReaderSuperResolutionResult {
@@ -264,7 +273,7 @@ export class ReaderSuperResolutionService {
         return
       }
       const nnrtModelPath: string | null =
-        ReaderSuperResolutionService.nnrtModelPath(context, model, backendPreference)
+        await ReaderSuperResolutionService.nnrtModelPath(context, model, backendPreference)
       const modelPaths: ReaderSuperResolutionModelPaths | null =
         await ReaderSuperResolutionModelService.pathsIfReady(context, model)
       const readMode = connectReadMode()
@@ -356,12 +365,20 @@ export class ReaderSuperResolutionService {
     onTaskState: (state: ReaderSuperResolutionTaskState) => void = (_state: ReaderSuperResolutionTaskState) => {},
     ownerKey: string = '',
     priority: number = ReaderSuperResolutionTaskPriority.CURRENT,
+    options: ReaderSuperResolutionOptions | null = null,
   ): Promise<ReaderSuperResolutionResult> {
-    if (!connectReadMode().superResolutionEnabled) {
+    const defaults = connectReadMode()
+    const settings: ReaderSuperResolutionOptions = options ?? {
+      enabled: defaults.superResolutionEnabled, model: defaults.superResolutionModel,
+      backend: defaults.superResolutionBackend, maxHeight: defaults.superResolutionMaxHeight,
+      inputPercent: defaults.superResolutionInputPercent, targetWidth: 0, isCurrent: (): boolean => true,
+    }
+    if (!settings.isCurrent()) return ReaderSuperResolutionService.originalResult(sourcePath, 'cancelled')
+    if (!settings.enabled) {
       ReaderSuperResolutionService.releaseOwner(ownerKey)
       return ReaderSuperResolutionService.originalResult(sourcePath, 'disabled')
     }
-    const model: string = connectReadMode().superResolutionModel
+    const model: string = settings.model
     if (model === ReaderSuperResolutionModel.NONE) {
       ReaderSuperResolutionService.releaseOwner(ownerKey)
       return ReaderSuperResolutionService.originalResult(sourcePath, 'model_not_selected')
@@ -375,14 +392,14 @@ export class ReaderSuperResolutionService {
       ReaderSuperResolutionService.releaseOwner(ownerKey)
       return ReaderSuperResolutionService.originalResult(sourcePath, 'backend_unavailable')
     }
-    const backendPreference: string = connectReadMode().superResolutionBackend
+    const backendPreference: string = settings.backend
 
     const sourceStat: fileIo.Stat | null = ReaderSuperResolutionService.fileStat(sourcePath)
     if (sourceStat === null || sourceStat.size <= 0) {
       ReaderSuperResolutionService.releaseOwner(ownerKey)
       return ReaderSuperResolutionService.originalResult(sourcePath, 'source_missing')
     }
-    const maxHeight: number = connectReadMode().superResolutionMaxHeight
+    const maxHeight: number = settings.maxHeight
     let sourceDigest: string = ''
     try {
       sourceDigest = ReaderSuperResolutionService.hashFile(sourcePath)
@@ -395,9 +412,26 @@ export class ReaderSuperResolutionService {
       ReaderSuperResolutionService.releaseOwner(ownerKey)
       return ReaderSuperResolutionService.originalResult(sourcePath, 'source_hash_failed')
     }
+    let inputPercent = settings.inputPercent
+    const targetWidth = Math.max(0, Math.round(settings.targetWidth))
+    if (inputPercent < 0) {
+      let header: image.ImageSource | undefined = undefined
+      try {
+        header = image.createImageSource(sourcePath)
+        const width = (await header.getImageInfo()).size.width
+        if (targetWidth <= 0 || width <= targetWidth) inputPercent = 100
+      } catch (_) {
+        // Normal decode reports bad input; it owns error feedback.
+      } finally {
+        if (header !== undefined) await header.release()
+      }
+    }
+    if (!settings.isCurrent()) return ReaderSuperResolutionService.originalResult(sourcePath, 'cancelled')
+    const inputSuffix = inputPercent < 0 ? `|auto-input-width=${targetWidth}px-hq-v2` :
+      inputPercent < 100 ? `|input=${inputPercent}-hq-v1` : ''
     const cacheIdentity: string =
       `${ReaderSuperResolutionService.pipelineVersion(model)}|${model}|${sourceKey}|` +
-        `${sourceStat.size}|${sourceDigest}|maxHeight=${maxHeight}|backend=${backendPreference}`
+        `${sourceStat.size}|${sourceDigest}|maxHeight=${maxHeight}|backend=${backendPreference}${inputSuffix}`
     let outputPath: string = ''
     try {
       outputPath = ReaderSuperResolutionService.outputPath(context, cacheIdentity)
@@ -434,7 +468,7 @@ export class ReaderSuperResolutionService {
         const cachedSourceInfo: image.ImageInfo = await cachedSource.getImageInfo()
         cachedResult.sourceWidth = cachedSourceInfo.size.width
         cachedResult.sourceHeight = cachedSourceInfo.size.height
-        if (model === ReaderSuperResolutionModel.SYSTEM_CORE_VISION) {
+        if (model === ReaderSuperResolutionModel.SYSTEM_CORE_VISION || inputPercent < 100) {
           cachedOutput = image.createImageSource(outputPath)
           const cachedOutputInfo: image.ImageInfo = await cachedOutput.getImageInfo()
           cachedResult.outputWidth = cachedOutputInfo.size.width
@@ -501,6 +535,8 @@ export class ReaderSuperResolutionService {
           outputPath,
           maxHeight,
           inFlight,
+          inputPercent,
+          targetWidth,
         )
         : ReaderSuperResolutionService.processNow(
           context,
@@ -511,6 +547,8 @@ export class ReaderSuperResolutionService {
           model,
           backendPreference,
           inFlight,
+          inputPercent,
+          targetWidth,
         )
     ReaderSuperResolutionService.inFlight.set(outputPath, inFlight)
     onTaskState(ReaderSuperResolutionTaskState.QUEUED)
@@ -556,8 +594,8 @@ export class ReaderSuperResolutionService {
     }
   }
 
-  static setInteractionPaused(paused: boolean): void {
-    readerSuperResolutionSetInteractionPaused(paused)
+  static setInteractionPaused(paused: boolean, enabled: boolean = connectReadMode().superResolutionEnabled): void {
+    readerSuperResolutionSetInteractionPaused(paused, enabled)
   }
 
   private static configureInteractionProtection(backend: string): void {
@@ -747,6 +785,12 @@ export class ReaderSuperResolutionService {
     }
   }
 
+  private static inputRatio(width: number, inputPercent: number, targetWidth: number): number {
+    // Cap the input at the actual display width, independent of the selected model's output factor.
+    if (inputPercent < 0) return width > 0 && targetWidth > 0 ? Math.min(1, targetWidth / width) : 1
+    return Math.min(1, inputPercent / 100)
+  }
+
   private static async processNowSystem(
     context: common.UIAbilityContext,
     sourcePath: string,
@@ -754,6 +798,8 @@ export class ReaderSuperResolutionService {
     outputPath: string,
     maxHeight: number,
     inFlight: ReaderSuperResolutionInFlightTask,
+    inputPercent: number,
+    targetWidth: number,
   ): Promise<ReaderSuperResolutionResult> {
     const startedAt: number = Date.now()
     const eventLoopProbe: ReaderSuperResolutionEventLoopProbe =
@@ -799,7 +845,8 @@ export class ReaderSuperResolutionService {
           `source=${sourceWidth}x${sourceHeight} keyHash=${DiagnosticLogger.ownerHash(sourceKey)}`,
       )
       processingStage = 'system_process'
-      outputPixelMap = await ReaderSystemSuperResolutionService.process(sourcePath, maxHeight)
+      outputPixelMap = await ReaderSystemSuperResolutionService.process(sourcePath, maxHeight,
+        ReaderSuperResolutionService.inputRatio(sourceWidth, inputPercent, targetWidth))
       ReaderSuperResolutionService.ensureTaskActive(inFlight)
       if (outputPixelMap === undefined) {
         throw new Error('system image super-resolution returned no output')
@@ -960,6 +1007,8 @@ export class ReaderSuperResolutionService {
     model: string,
     backendPreference: string,
     inFlight: ReaderSuperResolutionInFlightTask,
+    inputPercent: number,
+    targetWidth: number,
   ): Promise<ReaderSuperResolutionResult> {
     const startedAt: number = Date.now()
     const eventLoopProbe: ReaderSuperResolutionEventLoopProbe =
@@ -999,10 +1048,10 @@ export class ReaderSuperResolutionService {
           'height_limit',
         )
       }
-      const outputWidth: number = sourceWidth * OUTPUT_SCALE
-      const outputHeight: number = sourceHeight * OUTPUT_SCALE
-      const outputPixels: number = outputWidth * outputHeight
-      if (outputWidth > MAX_OUTPUT_EDGE || outputHeight > MAX_OUTPUT_EDGE ||
+      const maxOutputWidth: number = sourceWidth * OUTPUT_SCALE
+      const maxOutputHeight: number = sourceHeight * OUTPUT_SCALE
+      const outputPixels: number = maxOutputWidth * maxOutputHeight
+      if (maxOutputWidth > MAX_OUTPUT_EDGE || maxOutputHeight > MAX_OUTPUT_EDGE ||
         outputPixels > MAX_OUTPUT_PIXELS) {
         return ReaderSuperResolutionService.skipResult(
           sourcePath,
@@ -1012,7 +1061,7 @@ export class ReaderSuperResolutionService {
           'device_size_limit',
         )
       }
-      const outputPixelBytes: number = outputWidth * outputHeight * 4
+      const outputPixelBytes: number = outputPixels * 4
       if (outputPixelBytes > MAX_OUTPUT_PIXEL_BYTES) {
         return ReaderSuperResolutionService.skipResult(
           sourcePath,
@@ -1026,24 +1075,34 @@ export class ReaderSuperResolutionService {
       DiagnosticLogger.info(
         'reader-super-resolution',
         'process_start',
-        `model=${model} source=${sourceWidth}x${sourceHeight} output=${outputWidth}x${outputHeight} ` +
+        `model=${model} source=${sourceWidth}x${sourceHeight} inputPercent=${inputPercent} targetWidth=${targetWidth} ` +
           `keyHash=${DiagnosticLogger.ownerHash(sourceKey)}`,
       )
+      const ratio = ReaderSuperResolutionService.inputRatio(sourceWidth, inputPercent, targetWidth)
       const decodingOptions: image.DecodingOptions = {
-        editable: false,
+        editable: ratio < 1,
         desiredPixelFormat: image.PixelMapFormat.RGBA_8888,
       }
       sourcePixelMap = await source.createPixelMap(decodingOptions)
       ReaderSuperResolutionService.ensureTaskActive(inFlight)
+      if (ratio < 1) {
+        await sourcePixelMap.scale(Math.max(1, Math.round(sourceWidth * ratio)) / sourceWidth,
+          Math.max(1, Math.round(sourceHeight * ratio)) / sourceHeight, image.AntiAliasingLevel.HIGH)
+        ReaderSuperResolutionService.ensureTaskActive(inFlight)
+      }
+      const inputSize = (await sourcePixelMap.getImageInfo()).size
+      const inputWidth = inputSize.width
+      const inputHeight = inputSize.height
+      const outputWidth = inputWidth * OUTPUT_SCALE
+      const outputHeight = inputHeight * OUTPUT_SCALE
       DiagnosticLogger.info(
         'reader-super-resolution',
         'source_decoded',
         `source=${sourceWidth}x${sourceHeight} keyHash=${DiagnosticLogger.ownerHash(sourceKey)}`,
       )
-      const modelPaths: ReaderSuperResolutionModelPaths | null =
-        await ReaderSuperResolutionModelService.pathsIfReady(context, model)
-      const nnrtModelPath: string | null =
-        ReaderSuperResolutionService.nnrtModelPath(context, model, backendPreference)
+      const nnrtModelPath = await ReaderSuperResolutionService.nnrtModelPath(context, model, backendPreference)
+      let modelPaths: ReaderSuperResolutionModelPaths | null = nnrtModelPath === null ?
+        await ReaderSuperResolutionModelService.pathsIfReady(context, model) : null
       ReaderSuperResolutionService.ensureTaskActive(inFlight)
       if (modelPaths === null && nnrtModelPath === null) {
         return ReaderSuperResolutionService.skipResult(
@@ -1054,11 +1113,11 @@ export class ReaderSuperResolutionService {
           'model_not_installed',
         )
       }
-      const decodedInfo: image.ImageInfo = await sourcePixelMap.getImageInfo()
       const inputBuffer: ArrayBuffer = new ArrayBuffer(sourcePixelMap.getPixelBytesNumber())
       await sourcePixelMap.readPixelsToBuffer(inputBuffer)
       ReaderSuperResolutionService.ensureTaskActive(inFlight)
-      const stride: number = Math.max(Math.floor(decodedInfo.stride), sourceWidth * 4)
+      // readPixelsToBuffer exports packed RGBA, without allocator stride padding.
+      const stride: number = inputWidth * 4
       let enhancedPixels: ArrayBuffer = new ArrayBuffer(0)
       let modelLoadMs: number = 0
       let inferenceMs: number = 0
@@ -1070,8 +1129,8 @@ export class ReaderSuperResolutionService {
           const nnrtResult: ReaderMindSporeSuperResolutionResult =
             await ReaderMindSporeSuperResolution.upscaleRgba(
               inputBuffer,
-              sourceWidth,
-              sourceHeight,
+              inputWidth,
+              inputHeight,
               stride,
               nnrtModelPath,
               nativeConfig.modelKind,
@@ -1096,14 +1155,16 @@ export class ReaderSuperResolutionService {
         if (backendPreference === NNRT_VALIDATION_BACKEND) {
           throw new Error('NNRT-only validation failed')
         }
-        if (modelPaths === null) {
-          throw new Error('NNRT model failed and ncnn fallback is unavailable')
+        if (modelPaths === null && nnrtModelPath !== null) {
+          modelPaths = await ReaderSuperResolutionModelService.pathsIfReady(context, model)
+          ReaderSuperResolutionService.ensureTaskActive(inFlight)
         }
+        if (modelPaths === null) throw new Error('NNRT model failed and ncnn fallback is unavailable')
         const nativeResult: ReaderNativeSuperResolutionResult =
           await ReaderNativeSuperResolution.upscaleRgba(
             inputBuffer,
-            sourceWidth,
-            sourceHeight,
+            inputWidth,
+            inputHeight,
             stride,
             modelPaths.paramPath,
             modelPaths.modelPath,
@@ -1257,18 +1318,13 @@ export class ReaderSuperResolutionService {
     return config
   }
 
-  private static nnrtModelPath(
+  private static async nnrtModelPath(
     context: common.UIAbilityContext,
     model: string,
     backendPreference: string,
-  ): string | null {
-    const nnrtSupported: boolean =
-      model === ReaderSuperResolutionModel.REAL_ESRGAN_X2PLUS ||
-        model === ReaderSuperResolutionModel.WAIFU2X_PHOTO_NOISE0_2X ||
-        model === ReaderSuperResolutionModel.WAIFU2X_ART_NOISE0_2X ||
-        model === ReaderSuperResolutionModel.WAIFU2X_CUNET_NOISE0_2X ||
-        model === ReaderSuperResolutionModel.ESPCN_X2 ||
-        model === ReaderSuperResolutionModel.REAL_CUGAN_SE_2X_CONSERVATIVE
+  ): Promise<string | null> {
+    const definition = ReaderSuperResolutionModelRegistry.find(model)
+    const nnrtSupported: boolean = definition !== null && definition.acceleratedModelFileName.length > 0
     if (!nnrtSupported ||
       (backendPreference !== ReaderSuperResolutionBackend.AUTO &&
         backendPreference !== NNRT_VALIDATION_BACKEND)) {
@@ -1278,7 +1334,7 @@ export class ReaderSuperResolutionService {
       const acceleratorAvailable: boolean =
         ReaderMindSporeSuperResolution.acceleratorAvailable()
       const modelPath: string | null = acceleratorAvailable
-        ? ReaderSuperResolutionModelService.acceleratedModelPathIfReady(context, model)
+        ? await ReaderSuperResolutionModelService.verifiedAcceleratedModelPath(context, model)
         : null
       DiagnosticLogger.info(
         'reader-super-resolution',
@@ -1540,8 +1596,9 @@ export class ReaderSuperResolutionService {
 }
 
 /** Feature-HAR safe calls for the optional shared reader adapter. */
-export function readerSuperResolutionSetInteractionPaused(paused: boolean): void {
-  readerSuperResolutionInteractionPauseRequested = paused
+export function readerSuperResolutionSetInteractionPaused(paused: boolean,
+  enabled: boolean = connectReadMode().superResolutionEnabled): void {
+  readerSuperResolutionInteractionPauseRequested = paused && enabled
   applyReaderSuperResolutionInteractionPause()
 }
 
@@ -1560,6 +1617,7 @@ export function readerSuperResolutionProcess(
   onTaskState: (state: ReaderSuperResolutionTaskState) => void = (_state: ReaderSuperResolutionTaskState): void => {},
   ownerKey: string = '',
   priority: number = ReaderSuperResolutionTaskPriority.CURRENT,
+  options: ReaderSuperResolutionOptions | null = null,
 ): Promise<ReaderSuperResolutionResult> {
-  return ReaderSuperResolutionService.process(context, sourcePath, sourceKey, onTaskState, ownerKey, priority)
+  return ReaderSuperResolutionService.process(context, sourcePath, sourceKey, onTaskState, ownerKey, priority, options)
 }

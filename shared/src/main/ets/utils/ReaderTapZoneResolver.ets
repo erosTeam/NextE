@@ -3,6 +3,7 @@ export enum ReaderTapZoneLayout {
   L_SHAPED = 'lShaped',
   KINDLE = 'kindle',
   EDGE = 'edge',
+  MENU_ONLY = 'menuOnly',
 }
 
 export enum ReaderTapZoneInvert {
@@ -14,6 +15,7 @@ export enum ReaderTapZoneInvert {
 
 export enum ReaderTapZoneAction {
   MENU = 'menu',
+  NONE = 'none',
   PREVIOUS = 'previous',
   NEXT = 'next',
   LEFT = 'left',
@@ -51,6 +53,7 @@ export class ReaderTapZoneResolver {
     if (layout === ReaderTapZoneLayout.L_SHAPED ||
       layout === ReaderTapZoneLayout.KINDLE ||
       layout === ReaderTapZoneLayout.EDGE ||
+      layout === ReaderTapZoneLayout.MENU_ONLY ||
       layout === ReaderTapZoneLayout.RIGHT_LEFT) {
       return layout
     }
@@ -72,7 +75,7 @@ export class ReaderTapZoneResolver {
       ReaderTapZoneResolver.normalizeLayout(layout),
     )
     const normalizedInvert: string = ReaderTapZoneResolver.normalizeInvert(invert)
-    if (normalizedInvert === ReaderTapZoneInvert.NONE) {
+    if (normalizedInvert === ReaderTapZoneInvert.NONE || layout === ReaderTapZoneLayout.MENU_ONLY) {
       return base
     }
     const out: ReaderTapZoneRegion[] = []
@@ -90,8 +93,9 @@ export class ReaderTapZoneResolver {
     width: number,
     height: number,
   ): string {
+    const fallback = layout === ReaderTapZoneLayout.MENU_ONLY ? ReaderTapZoneAction.NONE : ReaderTapZoneAction.MENU
     if (width <= 0 || height <= 0) {
-      return ReaderTapZoneAction.MENU
+      return fallback
     }
     const nx: number = ReaderTapZoneResolver.clamp01(x / width)
     const ny: number = ReaderTapZoneResolver.clamp01(y / height)
@@ -101,12 +105,15 @@ export class ReaderTapZoneResolver {
         return regions[i].action
       }
     }
-    return ReaderTapZoneAction.MENU
+    return fallback
   }
 
   private static baseRegions(layout: string): ReaderTapZoneRegion[] {
     const oneThird: number = 1 / 3
     const twoThirds: number = 2 / 3
+    if (layout === ReaderTapZoneLayout.MENU_ONLY) {
+      return [new ReaderTapZoneRegion('menu-only', oneThird, 0, twoThirds, 1, ReaderTapZoneAction.MENU)]
+    }
     if (layout === ReaderTapZoneLayout.L_SHAPED) {
       return [
         new ReaderTapZoneRegion('l-prev-top', 0, 0, 1, oneThird, ReaderTapZoneAction.PREVIOUS),

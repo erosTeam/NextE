@@ -1,4 +1,5 @@
 import { AppStorageV2 } from '@kit.ArkUI'
+import { ReaderGallerySettings } from '../settings/ReaderGallerySettings'
 import { ReaderParams } from '../model/RouteParams'
 import { NextEReaderBackend, resolveNextEReaderBackendSelection } from './NextEReaderBackendSelectionState'
 import { connectReaderThumbnailTransition } from './ReaderThumbnailTransitionState'
@@ -9,8 +10,24 @@ export class ReaderOverlayRoute {
   backend: NextEReaderBackend
 
   constructor(params: ReaderParams, backend: NextEReaderBackend) {
+    params.readerSettings = params.gid.length > 0 ? new ReaderGallerySettings(params.gid) : null
     this.params = params
     this.backend = backend
+  }
+}
+
+/** Last observed page of the current route, independent of a concurrent incoming sync snapshot. */
+export class ReaderActiveReadingPosition {
+  readonly gid: string
+  readonly token: string
+  readonly site: string
+  readonly index: number
+
+  constructor(gid: string, token: string, site: string, index: number) {
+    this.gid = gid
+    this.token = token
+    this.site = site
+    this.index = index
   }
 }
 
@@ -27,11 +44,14 @@ export class ReaderOverlayNavigationState {
   // Overlay lifecycle only. Reader progress publication is gated by Reader presentation ownership;
   // GalleryDetail must not derive its update timing from this closing flag.
   @Trace closing: boolean = false
+  @Trace activeReading: ReaderActiveReadingPosition | null = null
+  private activeParams: ReaderParams | null = null
   private pendingReader: ReaderOverlayRoute | null = null
   private pendingReaderAnimated: boolean = true
 
   open(params: ReaderParams, animated: boolean = true): void {
     const navigationVisible: boolean = this.visible
+    this.clearActiveReading()
     this.stack.clear(false)
     this.stack.pushPathByName('ReaderOverlayBackdrop', null, false)
     // Snapshot the admission-time authority (durable user choice, or an active
@@ -51,6 +71,7 @@ export class ReaderOverlayNavigationState {
   /** Root-host-only entry after a live shared thumbnail source was claimed. */
   openSharedTransition(params: ReaderParams, animated: boolean = false): void {
     const navigationVisible: boolean = this.visible
+    this.clearActiveReading()
     this.stack.clear(false)
     this.stack.pushPathByName('ReaderOverlayBackdrop', null, false)
     this.pendingReader = new ReaderOverlayRoute(params, NextEReaderBackend.SHARED)
@@ -66,6 +87,7 @@ export class ReaderOverlayNavigationState {
       return
     }
     this.pendingReader = null
+    this.activeParams = route.params
     if (route.backend === NextEReaderBackend.SHARED) {
       this.stack.pushPathByName('ReaderShared', route, this.pendingReaderAnimated)
     } else {
@@ -76,7 +98,21 @@ export class ReaderOverlayNavigationState {
     this.pendingReaderAnimated = true
   }
 
+  publishReading(scope: ReaderGallerySettings | null, isEx: boolean, index: number): void {
+    const params = this.activeParams
+    if (!this.visible || this.closing || params === null || scope === null || params.readerSettings !== scope) return
+    const site = isEx ? 'ex' : 'eh'
+    if (this.activeReading?.index === index && this.activeReading.site === site) return
+    this.activeReading = new ReaderActiveReadingPosition(params.gid, params.token, site, index)
+  }
+
+  private clearActiveReading(): void {
+    this.activeReading = null
+    this.activeParams = null
+  }
+
   openGestureProbe(): void {
+    this.clearActiveReading()
     this.stack.clear(false)
     this.stack.pushPathByName('ReaderGestureProbe', null, false)
     this.pendingReader = null
@@ -97,6 +133,7 @@ export class ReaderOverlayNavigationState {
       return
     }
     this.pendingReader = null
+    this.clearActiveReading()
     if (this.stack.getAllPathName().length === 0) {
       this.finishClose()
       return
@@ -117,6 +154,7 @@ export class ReaderOverlayNavigationState {
   }
 
   reset(): void {
+    this.clearActiveReading()
     this.pendingReader = null
     this.pendingReaderAnimated = true
     this.closing = false

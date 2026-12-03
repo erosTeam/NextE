@@ -1473,7 +1473,7 @@ export struct MyTagsPage {
       },
     }) {
       ListItem() {
-        GroupedListSection() {
+        GroupedListSection({ inModal: true }) {
           ConciseListRow({
             title: this.editTagDisplay.length > 0 ? this.editTagDisplay : this.editTagTitle,
             subtitle: this.editTagTranslate,
@@ -1567,7 +1567,7 @@ export struct MyTagsPage {
       },
     }) {
       ListItem() {
-        GroupedListSection() {
+        GroupedListSection({ inModal: true }) {
           InlineEditRow({
             title: $r('app.string.mytags_tag_name'),
             subtitle: this.addTagInputSubtitle(),
@@ -1629,7 +1629,7 @@ export struct MyTagsPage {
       }
       if (this.addSuggestions.length > 0 || this.addSuggesting) {
         ListItem() {
-          GroupedListSection() {
+          GroupedListSection({ inModal: true }) {
             ConciseListRow({
               title: this.addSuggesting
                 ? $r('app.string.mytags_suggest_loading')

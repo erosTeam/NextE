@@ -14,13 +14,15 @@ export struct ReaderSettingsTabs {
   @BuilderParam modeItems: () => void
   @BuilderParam generalItems: () => void
   @BuilderParam filterContent: () => void
+  @BuilderParam favoriteItems: () => void
+  @Param showFavorites: boolean = false
   @Local private selected: number = 0
   @Local private tabScrolled: boolean = false
   @Local private headerHeight: number = 48 + ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM
-  @Local private display: ReaderDisplayState = connectReaderDisplay()
+  @Param display: ReaderDisplayState = connectReaderDisplay()
   @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea()
   private filterHeight: number = 0
-  private scrollers: Scroller[] = [new Scroller(), new Scroller(), new Scroller()]
+  private scrollers: Scroller[] = [new Scroller(), new Scroller(), new Scroller(), new Scroller()]
 
   aboutToDisappear(): void { this.display.closePreview() }
 
@@ -46,6 +48,8 @@ export struct ReaderSettingsTabs {
         this.modeItems()
       } else if (index === 1) {
         this.generalItems()
+      } else if (index === 3) {
+        this.favoriteItems()
       } else {
         ListItem() {
           Column() { this.filterContent() }
@@ -74,6 +78,19 @@ export struct ReaderSettingsTabs {
       .visibility(this.selected === index ? Visibility.Visible : Visibility.Hidden)
   }
 
+  private segmentItems(): SegmentButtonV2Items {
+    return this.showFavorites ? new SegmentButtonV2Items([
+      { text: AppStrings.get('reader_settings_tab_mode') },
+      { text: AppStrings.get('reader_settings_tab_general') },
+      { text: AppStrings.get('reader_settings_tab_filters') },
+      { text: AppStrings.get('reader_settings_tab_favorites') },
+    ]) : new SegmentButtonV2Items([
+      { text: AppStrings.get('reader_settings_tab_mode') },
+      { text: AppStrings.get('reader_settings_tab_general') },
+      { text: AppStrings.get('reader_settings_tab_filters') },
+    ])
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       HdsNavigation() {
@@ -81,6 +98,7 @@ export struct ReaderSettingsTabs {
           this.TabList(0, this.scrollers[0])
           this.TabList(1, this.scrollers[1])
           this.TabList(2, this.scrollers[2])
+          if (this.showFavorites) this.TabList(3, this.scrollers[3])
         }.width('100%').height('100%')
       }
       .titleBar({
@@ -100,11 +118,7 @@ export struct ReaderSettingsTabs {
       }).titleMode(HdsNavigationTitleMode.MODAL).width('100%').height('100%')
       Column() {
         TabSegmentButtonV2({
-          items: new SegmentButtonV2Items([
-            { text: AppStrings.get('reader_settings_tab_mode') },
-            { text: AppStrings.get('reader_settings_tab_general') },
-            { text: AppStrings.get('reader_settings_tab_filters') },
-          ]),
+          items: this.segmentItems(),
           selectedIndex: this.selected,
           enableStateAnimation: true,
           itemFontSize: LengthMetrics.vp(ThemeConstants.FONT_SIZE_BODY),

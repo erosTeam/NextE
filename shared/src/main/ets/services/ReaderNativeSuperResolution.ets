@@ -81,6 +81,8 @@ export enum ReaderNativeModelKind {
   LUMINANCE = 2,
   REAL_CUGAN = 3,
   WAIFU2X_CUNET = 4,
+  WAIFU2X_CUNET_NOISE2 = 5,
+  MANGAJANAI_12 = 6,
 }
 
 export enum ReaderNativeBackendPreference {

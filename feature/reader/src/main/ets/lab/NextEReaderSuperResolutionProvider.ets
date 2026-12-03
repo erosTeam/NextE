@@ -32,16 +32,21 @@ export class NextEReaderSuperResolutionConfiguration {
   model: string
   backend: string
   maxSourceHeight: number
+  inputPercent: number
+  viewportKey: string
 
-  constructor(enabled: boolean, model: string, backend: string, maxSourceHeight: number) {
+  constructor(enabled: boolean, model: string, backend: string, maxSourceHeight: number,
+    inputPercent: number = 100, viewportKey: string = '') {
     this.enabled = enabled
     this.model = model
     this.backend = backend
     this.maxSourceHeight = maxSourceHeight
+    this.inputPercent = inputPercent
+    this.viewportKey = viewportKey
   }
 
   identity(): string {
-    return `nexte-super-resolution:${this.model}:${this.backend}:${this.maxSourceHeight}`
+    return `nexte-super-resolution:${this.model}:${this.backend}:${this.maxSourceHeight}:${this.inputPercent}:${this.viewportKey}`
   }
 }
 
@@ -94,6 +99,7 @@ export class NextEReaderSuperResolutionProvider implements ReaderAssetProvider {
   prepareOriginal?: (page: ReaderPage, cancellation: ReaderCancellation) => Promise<ReaderOriginalAssetPlan>
   private provider: ReaderAssetProvider
   private context: common.UIAbilityContext
+  private targetWidth: (page: ReaderPage) => number
   private configuration: () => NextEReaderSuperResolutionConfiguration
   private sourcePaths: Map<string, string> = new Map<string, string>()
   private informationByPage: Map<string, NextEReaderSuperResolutionInformation> =
@@ -108,9 +114,11 @@ export class NextEReaderSuperResolutionProvider implements ReaderAssetProvider {
     configuration: () => NextEReaderSuperResolutionConfiguration,
     cropStrength: () => string = (): string => '',
     saveUriForPage: (page: ReaderPage) => string = (_page: ReaderPage): string => '',
-    preloadSource: ((page: ReaderPage, cancellation: ReaderCancellation) => Promise<ReaderAsset>) | null = null) {
+    preloadSource: ((page: ReaderPage, cancellation: ReaderCancellation) => Promise<ReaderAsset>) | null = null,
+    targetWidth: (page: ReaderPage) => number = (_page: ReaderPage): number => 0) {
     this.context = context
     this.provider = provider
+    this.targetWidth = targetWidth
     this.configuration = configuration
     this.cropStrength = cropStrength
     this.saveUriForPage = saveUriForPage
@@ -169,7 +177,17 @@ export class NextEReaderSuperResolutionProvider implements ReaderAssetProvider {
           this.rememberInformation(page, identity, configuration.model, false, state)
         }, ownerKey,
         cancellation instanceof ReaderProcessingCancellation && cancellation.priority === 'prefetch'
-          ? ReaderSuperResolutionTaskPriority.PREFETCH : ReaderSuperResolutionTaskPriority.CURRENT)
+          ? ReaderSuperResolutionTaskPriority.PREFETCH : ReaderSuperResolutionTaskPriority.CURRENT,
+        { enabled: configuration.enabled, model: configuration.model, backend: configuration.backend,
+          maxHeight: configuration.maxSourceHeight, inputPercent: configuration.inputPercent,
+          targetWidth: this.targetWidth(page), isCurrent: (): boolean => {
+            try {
+              cancellation.check()
+              return this.configuration().identity() === identity
+            } catch (_) {
+              return false
+            }
+          } })
       cancellation.check()
       this.rememberInformation(page, identity, configuration.model, result.applied, result.reason)
       const current = this.configuration()

@@ -5512,6 +5512,71 @@
     {"name": "reader_display_hdr", "value": "自动HDR提亮"},
     {"name": "reader_settings_tab_mode", "value": "阅读模式"},
     {"name": "reader_settings_tab_general", "value": "常规"},
-    {"name": "reader_settings_tab_filters", "value": "滤镜"}
+    {"name": "reader_settings_tab_filters", "value": "滤镜"},
+    {"name": "settings_reader_super_resolution_quicksrnet_speed", "value": "快速 RGB 2× 超分"},
+    {"name": "settings_reader_super_resolution_comparison_2x", "value": "2× 放大"},
+    {"name": "settings_reader_super_resolution_comparison_fast", "value": "特点：中度降噪，适合低清扫描；优点：字边更清楚，处理快；缺点：细网点放大后仍可能偏粗"},
+    {"name": "settings_reader_super_resolution_comparison_cunet2", "value": "特点：较强降噪，适合对白和线稿；优点：字边干净、线条清楚；缺点：密集网点可能变软"},
+    {"name": "settings_reader_super_resolution_comparison_cugan_se", "value": "特点：SE 无降噪版，适合扫描线稿；优点：能理清线条轮廓；缺点：细密网点可能变淡"},
+    {"name": "settings_reader_super_resolution_comparison_cugan_pro", "value": "特点：Pro 无降噪版，适合带排线的漫画；优点：实测比 Nose 多保留了背景斜线；缺点：细网点仍可能丢失"},
+    {"name": "settings_reader_super_resolution_comparison_cugan_nose", "value": "特点：Nose 无降噪版，清理力度较强；优点：能抚平杂乱底纹；缺点：背景细线可能消失，密集网点容易变成平灰"},
+    {"name": "settings_reader_super_resolution_comparison_mangajanai8", "value": "特点：小屏黑白日漫，需自动模式和 NPU；优点：比 12 块版快；缺点：细网点偏软，小字可能变形，彩页可能失色。 原作 the-database · CC BY-NC-SA 4.0"},
+    {"name": "settings_reader_super_resolution_comparison_mangajanai12", "value": "特点：黑白日漫，需自动模式和 NPU；优点：能重建印刷网点；缺点：彩页可能失色，笔刷和纸纹可能变成网点。 原作 the-database · CC BY-NC-SA 4.0"},
+    {"name": "settings_reader_super_resolution_quicksrnet_details", "value": "特点：适合对白和插画线稿；优点：放大快，笔画轮廓清楚；缺点：字边可能有颗粒，细网点容易丢失"},
+    {"name": "settings_reader_super_resolution_input_percent", "value": "模型输入预缩放"},
+    {"name": "settings_reader_super_resolution_input_percent_hint", "value": "100% 使用原图。自动按当前单页的显示宽度限制输入，较小的原图保留原尺寸。缩小输入更快，细线和网点可能变模糊。"},
+    {"name": "settings_reader_super_resolution_input_auto", "value": "自动（按屏幕）"},
+    {"name": "reader_series_override_reset", "value": "跟随全局设置"},
+    {"name": "reader_settings_tab_favorites", "value": "常用"},
+    {"name": "reader_settings_favorites_empty", "value": "长按设置项即可加入常用"},
+    {"name": "reader_setting_favorite_added", "value": "已加入常用"},
+    {"name": "reader_setting_favorite_removed", "value": "已从常用移除"},
+    {"name": "reader_setting_favorite_save_failed", "value": "无法保存常用设置"},
+    {"name": "reader_series_override_different", "value": "清除这部作品的单独设置，改用全局默认值"},
+    {"name": "reader_series_override_inherited", "value": "这部作品正在使用全局默认设置"},
+    {
+      "name": "settings_reader_tap_zone_menu_only",
+      "value": "仅菜单"
+    },
+    {
+      "name": "settings_reader_webtoon_width",
+      "value": "条漫宽度"
+    },
+    {
+      "name": "settings_reader_webtoon_turn_distance",
+      "value": "条漫翻页距离"
+    },
+    {
+      "name": "reader_super_resolution_session_enabled",
+      "value": "本次阅读已开启超分"
+    },
+    {
+      "name": "reader_super_resolution_session_disabled",
+      "value": "本次阅读已关闭超分"
+    },
+    {
+      "name": "download_group_expand",
+      "value": "展开分组"
+    },
+    {
+      "name": "download_group_collapse",
+      "value": "收起分组"
+    },
+    {
+      "name": "reader_continuation",
+      "value": "跨设备接续阅读"
+    },
+    {
+      "name": "reader_continuation_hint",
+      "value": "通过鸿蒙应用接续，在附近设备打开当前画廊和页码。"
+    },
+    {
+      "name": "reader_continuation_requires_ex",
+      "value": "请先在这台设备登录里站，再接续阅读。"
+    },
+    {
+      "name": "reader_continuation_unavailable",
+      "value": "这台设备暂时无法打开该画廊。"
+    }
   ]
 }

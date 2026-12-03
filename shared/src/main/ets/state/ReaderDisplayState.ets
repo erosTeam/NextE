@@ -3,7 +3,7 @@ import { preferences } from '@kit.ArkData'
 import { AppStorageV2 } from '@kit.ArkUI'
 import { ReaderImageEffects } from '@reader-kit/ui'
 import { ReaderDisplaySettings, normalizeReaderDisplaySettings, parseReaderDisplaySettings,
-  readerDisplayDimOpacity } from '../model/ReaderDisplaySettings'
+  ReaderFilterBlendMode, readerDisplayDimOpacity } from '../model/ReaderDisplaySettings'
 
 const STORE_NAME: string = 'nexte_settings'
 const KEY_DISPLAY_SETTINGS: string = 'reader.displaySettings'
@@ -20,6 +20,16 @@ export class ReaderDisplayState {
   private revision: number = 0
   private loadEpoch: number = 0
 
+  private readonly galleryPrefix: string
+  private readonly onGalleryWrite: () => void
+
+  constructor(galleryPrefix: string = '', onGalleryWrite: () => void = () => {}) {
+    this.galleryPrefix = galleryPrefix
+    this.onGalleryWrite = onGalleryWrite
+  }
+
+  async finishWrites(): Promise<void> { await this.pendingWrite }
+
   effective(): ReaderDisplaySettings { return this.preview ?? this.settings }
 
   async load(context: common.UIAbilityContext): Promise<void> {
@@ -29,21 +39,101 @@ export class ReaderDisplayState {
       await this.pendingWrite
       const store = await preferences.getPreferences(context, STORE_NAME)
       const value = store.getSync(KEY_DISPLAY_SETTINGS, '') as string
-      if (epoch === this.loadEpoch && revision === this.revision) this.settings = parseReaderDisplaySettings(value)
+      const defaults = parseReaderDisplaySettings(value)
+      const next = this.galleryPrefix.length > 0 ? this.loadGallerySettings(store, defaults) : defaults
+      if (epoch === this.loadEpoch && revision === this.revision) this.settings = next
     } catch (_) {
       console.warn('[ReaderDisplay] preferences load failed')
     }
   }
 
   save(context: common.UIAbilityContext, settings: ReaderDisplaySettings): void {
-    this.settings = normalizeReaderDisplaySettings(settings)
+    const previous = this.settings
+    const next = normalizeReaderDisplaySettings(settings)
+    this.settings = next
     this.revision += 1
-    const value = JSON.stringify(this.settings)
+    const value = JSON.stringify(next)
     this.pendingWrite = this.pendingWrite.then(async (): Promise<void> => {
       const store = await preferences.getPreferences(context, STORE_NAME)
-      store.putSync(KEY_DISPLAY_SETTINGS, value)
-      await store.flush()
+      if (this.galleryPrefix.length > 0) {
+        const changed = this.writeGalleryChanges(store, previous, next)
+        if (changed) {
+          store.flushSync()
+          this.onGalleryWrite()
+        }
+      } else {
+        store.putSync(KEY_DISPLAY_SETTINGS, value)
+        await store.flush()
+      }
     }).catch((): void => { console.warn('[ReaderDisplay] preferences save failed') })
+  }
+
+  private loadGallerySettings(store: preferences.Preferences, next: ReaderDisplaySettings): ReaderDisplaySettings {
+    const key = this.galleryPrefix + KEY_DISPLAY_SETTINGS + '.'
+    next.brightnessEnabled = store.getSync(key + 'brightnessEnabled', next.brightnessEnabled) as boolean
+    next.brightness = store.getSync(key + 'brightness', next.brightness) as number
+    next.filterEnabled = store.getSync(key + 'filterEnabled', next.filterEnabled) as boolean
+    next.red = store.getSync(key + 'red', next.red) as number
+    next.green = store.getSync(key + 'green', next.green) as number
+    next.blue = store.getSync(key + 'blue', next.blue) as number
+    next.alpha = store.getSync(key + 'alpha', next.alpha) as number
+    next.blendMode = store.getSync(key + 'blendMode', next.blendMode) as ReaderFilterBlendMode
+    next.grayscale = store.getSync(key + 'grayscale', next.grayscale) as boolean
+    next.inverted = store.getSync(key + 'inverted', next.inverted) as boolean
+    next.hdrBrightness = store.getSync(key + 'hdrBrightness', next.hdrBrightness) as boolean
+    return normalizeReaderDisplaySettings(next)
+  }
+
+  /** Sliders preview in memory. Only values changed by a committed edit become overrides. */
+  private writeGalleryChanges(store: preferences.Preferences, previous: ReaderDisplaySettings,
+    next: ReaderDisplaySettings): boolean {
+    const key = this.galleryPrefix + KEY_DISPLAY_SETTINGS + '.'
+    let changed = false
+    if (previous.brightnessEnabled !== next.brightnessEnabled) {
+      store.putSync(key + 'brightnessEnabled', next.brightnessEnabled)
+      changed = true
+    }
+    if (previous.brightness !== next.brightness) {
+      store.putSync(key + 'brightness', next.brightness)
+      changed = true
+    }
+    if (previous.filterEnabled !== next.filterEnabled) {
+      store.putSync(key + 'filterEnabled', next.filterEnabled)
+      changed = true
+    }
+    if (previous.red !== next.red) {
+      store.putSync(key + 'red', next.red)
+      changed = true
+    }
+    if (previous.green !== next.green) {
+      store.putSync(key + 'green', next.green)
+      changed = true
+    }
+    if (previous.blue !== next.blue) {
+      store.putSync(key + 'blue', next.blue)
+      changed = true
+    }
+    if (previous.alpha !== next.alpha) {
+      store.putSync(key + 'alpha', next.alpha)
+      changed = true
+    }
+    if (previous.blendMode !== next.blendMode) {
+      store.putSync(key + 'blendMode', next.blendMode)
+      changed = true
+    }
+    if (previous.grayscale !== next.grayscale) {
+      store.putSync(key + 'grayscale', next.grayscale)
+      changed = true
+    }
+    if (previous.inverted !== next.inverted) {
+      store.putSync(key + 'inverted', next.inverted)
+      changed = true
+    }
+    if (previous.hdrBrightness !== next.hdrBrightness) {
+      store.putSync(key + 'hdrBrightness', next.hdrBrightness)
+      changed = true
+    }
+    return changed
   }
 
   closePreview(): void {

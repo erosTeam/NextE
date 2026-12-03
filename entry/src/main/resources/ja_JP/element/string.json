@@ -5512,6 +5512,71 @@
     {"name": "reader_display_hdr", "value": "自動HDR輝度"},
     {"name": "reader_settings_tab_mode", "value": "閲覧モード"},
     {"name": "reader_settings_tab_general", "value": "一般"},
-    {"name": "reader_settings_tab_filters", "value": "フィルター"}
+    {"name": "reader_settings_tab_filters", "value": "フィルター"},
+    {"name": "settings_reader_super_resolution_quicksrnet_speed", "value": "高速 RGB 2 倍超解像"},
+    {"name": "settings_reader_super_resolution_comparison_2x", "value": "2倍拡大"},
+    {"name": "settings_reader_super_resolution_comparison_fast", "value": "特徴：低解像度のスキャン向けの中程度のノイズ除去。メリット：処理が速く、文字の縁が明瞭。デメリット：拡大後も網点が粗く見えることがあります。"},
+    {"name": "settings_reader_super_resolution_comparison_cunet2", "value": "特徴：セリフや線画向けの強めのノイズ除去。メリット：文字の縁や線がくっきりする。デメリット：密な網点がぼやけることがあります。"},
+    {"name": "settings_reader_super_resolution_comparison_cugan_se", "value": "特徴：スキャン線画向けのSEノイズ除去なし版。メリット：輪郭が見やすい。デメリット：細かい網点が薄くなることがあります。"},
+    {"name": "settings_reader_super_resolution_comparison_cugan_pro", "value": "特徴：ハッチングのある漫画向けのProノイズ除去なし版。メリット：比較したページではNoseより背景の斜線が残る。デメリット：細かい網点は消えることがあります。"},
+    {"name": "settings_reader_super_resolution_comparison_cugan_nose", "value": "特徴：平滑化が強めのNoseノイズ除去なし版。メリット：背景のざらつきを抑える。デメリット：細い背景線が消え、密な網点が均一な灰色になることがあります。"},
+    {"name": "settings_reader_super_resolution_comparison_mangajanai8", "value": "特徴：小画面での白黒漫画向け。自動モードとNPUが必要。メリット：12ブロック版より高速。デメリット：細かい網点がぼやけ、小さい文字が崩れたりカラーが失われたりすることがあります。 原作 the-database · CC BY-NC-SA 4.0"},
+    {"name": "settings_reader_super_resolution_comparison_mangajanai12", "value": "特徴：白黒漫画向け。自動モードとNPUが必要。メリット：印刷の網点を再現。デメリット：カラーが失われたり、筆跡や紙目が網点に変わったりすることがあります。 原作 the-database · CC BY-NC-SA 4.0"},
+    {"name": "settings_reader_super_resolution_quicksrnet_details", "value": "特徴：セリフやイラストの線画向け。メリット：拡大が速く、文字の輪郭が明瞭。デメリット：文字の縁がざらつき、細かい網点が消えることがあります。"},
+    {"name": "settings_reader_super_resolution_input_percent", "value": "モデル入力の縮小率"},
+    {"name": "settings_reader_super_resolution_input_percent_hint", "value": "100% は原寸です。自動では、表示中の1ページの幅を超える画像だけを入力前に縮小します。縮小すると処理は速くなりますが、細線や網点がぼやける場合があります。"},
+    {"name": "settings_reader_super_resolution_input_auto", "value": "自動（画面に合わせる）"},
+    {"name": "reader_series_override_reset", "value": "全体設定に従う"},
+    {"name": "reader_settings_tab_favorites", "value": "よく使う項目"},
+    {"name": "reader_settings_favorites_empty", "value": "設定項目を長押しして追加できます"},
+    {"name": "reader_setting_favorite_added", "value": "よく使う項目に追加しました"},
+    {"name": "reader_setting_favorite_removed", "value": "よく使う項目から外しました"},
+    {"name": "reader_setting_favorite_save_failed", "value": "よく使う項目を保存できませんでした"},
+    {"name": "reader_series_override_different", "value": "この作品の個別設定を解除し、全体の既定値を使用します"},
+    {"name": "reader_series_override_inherited", "value": "この作品は全体の既定値を使用しています"},
+    {
+      "name": "settings_reader_tap_zone_menu_only",
+      "value": "メニューのみ"
+    },
+    {
+      "name": "settings_reader_webtoon_width",
+      "value": "縦スクロールの画像幅"
+    },
+    {
+      "name": "settings_reader_webtoon_turn_distance",
+      "value": "縦スクロールの送り幅"
+    },
+    {
+      "name": "reader_super_resolution_session_enabled",
+      "value": "今回の閲覧で超解像を有効にしました"
+    },
+    {
+      "name": "reader_super_resolution_session_disabled",
+      "value": "今回の閲覧で超解像を無効にしました"
+    },
+    {
+      "name": "download_group_expand",
+      "value": "グループを展開"
+    },
+    {
+      "name": "download_group_collapse",
+      "value": "グループを折りたたむ"
+    },
+    {
+      "name": "reader_continuation",
+      "value": "別のデバイスで続きを読む"
+    },
+    {
+      "name": "reader_continuation_hint",
+      "value": "HarmonyOSのアプリ継続で、近くのデバイスに現在のギャラリーとページを開きます。"
+    },
+    {
+      "name": "reader_continuation_requires_ex",
+      "value": "続きを開くには、このデバイスでExHentaiにログインしてください。"
+    },
+    {
+      "name": "reader_continuation_unavailable",
+      "value": "このデバイスではギャラリーを開けませんでした。"
+    }
   ]
 }

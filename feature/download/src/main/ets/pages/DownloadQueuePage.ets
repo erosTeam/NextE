@@ -1421,16 +1421,18 @@ export struct DownloadQueuePage {
         header: this.TaskGroupHeader(group, DownloadViewType.GALLERY),
         space: ThemeConstants.SPACE_SM - 2,
       }) {
-        ForEach(
-          this.galleryTasksForGroup(group),
-          (task: DownloadGalleryTask) => {
-            ListItem() {
-              this.DownloadGalleryTaskCard(task)
-            }
-            .clip(false)
-          },
-          (task: DownloadGalleryTask) => this.galleryRenderKey(task),
-        )
+        if (!this.downloadView.groupFolded(DownloadViewType.GALLERY, group)) {
+          ForEach(
+            this.galleryTasksForGroup(group),
+            (task: DownloadGalleryTask) => {
+              ListItem() {
+                this.DownloadGalleryTaskCard(task)
+              }
+              .clip(false)
+            },
+            (task: DownloadGalleryTask) => this.galleryRenderKey(task),
+          )
+        }
       }
       .clip(false)
     }
@@ -1451,16 +1453,18 @@ export struct DownloadQueuePage {
         header: this.TaskGroupHeader(group, DownloadViewType.ARCHIVER),
         space: ThemeConstants.SPACE_SM - 2,
       }) {
-        ForEach(
-          this.archiverTasksForGroup(group),
-          (task: DownloadArchiverTask) => {
-            ListItem() {
-              this.DownloadArchiverTaskCard(task)
-            }
-            .clip(false)
-          },
-          (task: DownloadArchiverTask) => this.archiverRenderKey(task),
-        )
+        if (!this.downloadView.groupFolded(DownloadViewType.ARCHIVER, group)) {
+          ForEach(
+            this.archiverTasksForGroup(group),
+            (task: DownloadArchiverTask) => {
+              ListItem() {
+                this.DownloadArchiverTaskCard(task)
+              }
+              .clip(false)
+            },
+            (task: DownloadArchiverTask) => this.archiverRenderKey(task),
+          )
+        }
       }
       .clip(false)
     }
@@ -1477,6 +1481,7 @@ export struct DownloadQueuePage {
     DownloadTaskGroupHeader({
       group: group,
       count: this.groupVisibleCount(group, viewType),
+      viewType: viewType,
     })
   }
 
@@ -1980,7 +1985,7 @@ export struct DownloadQueuePage {
       closeAction: () => { this.batchExportSheetShown = false },
     }) {
       ListItem() {
-        GroupedListSection() {
+        GroupedListSection({ inModal: true }) {
           ForEach(this.exportOptions(this.downloadView.viewType === DownloadViewType.ARCHIVER),
             (option: DownloadExportOption, index: number) => {
               if (index > 0) ListRowDivider()

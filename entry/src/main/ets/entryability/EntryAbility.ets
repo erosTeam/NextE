@@ -1,3 +1,4 @@
+import { ReaderContinuation, connectReaderContinuationRuntime } from '../continuation/ReaderContinuation'
 import { AbilityConstant, UIAbility, Want, Configuration, common } from '@kit.AbilityKit'
 import { captureReaderLabWant, updateReaderLabForeground, bindReaderSourceWindow, unbindReaderSourceWindow,
   updateReaderSourceConfiguration } from '@reader-kit/ui'
@@ -48,11 +49,14 @@ export default class EntryAbility extends UIAbility {
   private windowSizeChangeCallback: ((size: window.Size) => void) | null = null
   private keyboardHeightCallback: ((height: number) => void) | null = null
   private mainContentReady: boolean = false
+  private entryWindowStage: window.WindowStage | null = null
+  private deferredReady: boolean = false
+  private continuationSecurityReady: boolean = false
   private abilityForeground: boolean = false
   private startupDownloadResumeInFlight: boolean = false
   private clipboardProbeInFlight: boolean = false
 
-  onCreate(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+  onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     captureReaderLabWant(want, this.context.applicationInfo.debug)
     captureNextEReaderBackendWant(want, this.context.applicationInfo.debug)
     HuaweiCloudSyncScheduler.bindExecutor((context: common.UIAbilityContext, reason: string) => {
@@ -63,7 +67,7 @@ export default class EntryAbility extends UIAbility {
     DiagnosticLogger.initializePersistentSink(this.context)
     DiagnosticLogger.info('app', 'session_start', 'EntryAbility.onCreate')
     ImagePipelineService.initialize(this.context)
-    this.captureIncomingUrl(want)
+    if (!this.receiveContinuation(want, launchParam)) this.captureIncomingUrl(want)
     // Keep the theme signal fresh when the DEVICE flips dark/light in follow-system mode, so cached sub-tab
     // pills recolor immediately (the rest of the UI rebuilds on the config change on its own).
     try {
@@ -78,13 +82,44 @@ export default class EntryAbility extends UIAbility {
     }
   }
 
-  onNewWant(want: Want, _launchParam: AbilityConstant.LaunchParam): void {
+  onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     captureReaderLabWant(want, this.context.applicationInfo.debug)
     captureNextEReaderBackendWant(want, this.context.applicationInfo.debug)
-    this.captureIncomingUrl(want)
+    if (!this.receiveContinuation(want, launchParam)) this.captureIncomingUrl(want)
+  }
+
+  onContinue(wantParam: Record<string, Object>): AbilityConstant.OnContinueResult {
+    return ReaderContinuation.onContinue(wantParam)
+  }
+
+  private receiveContinuation(want: Want, launchParam: AbilityConstant.LaunchParam): boolean {
+    if (launchParam.launchReason !== AbilityConstant.LaunchReason.CONTINUATION) return false
+    ReaderContinuation.receive(want)
+    try {
+      this.context.restoreWindowStage(new LocalStorage())
+    } catch (error) {
+      DiagnosticLogger.warn('continuation', 'restore_window_failed', (error as Error).message)
+      this.syncContinuationReady()
+    }
+    return true
+  }
+
+  onWindowStageRestore(windowStage: window.WindowStage): void {
+    this.onWindowStageCreate(windowStage)
+    this.syncContinuationReady()
+  }
+
+  private syncContinuationReady(): void {
+    connectReaderContinuationRuntime().ready = this.mainContentReady && this.deferredReady &&
+      this.abilityForeground && this.continuationSecurityReady
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
+    if (this.entryWindowStage === windowStage) return
+    this.entryWindowStage = windowStage
+    this.mainContentReady = false
+    this.continuationSecurityReady = false
+    this.syncContinuationReady()
     let win: window.Window | null = null
     try {
       win = windowStage.getMainWindowSync()
@@ -132,6 +167,8 @@ export default class EntryAbility extends UIAbility {
           this.mainContentReady = true
           this.resumePendingDownloadsIfReady()
           SecuritySettings.lockIfNeeded(this.context, 'startup').finally(() => {
+            this.continuationSecurityReady = true
+            this.syncContinuationReady()
             this.probeClipboardLinkIfReady()
           })
           this.scheduleDeferredStartup()
@@ -145,6 +182,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   onDestroy(): void {
+    ReaderContinuation.dispose()
     unbindReaderSourceWindow()
     this.safeAreaUiContext = null
     if (this.mainWindow) {
@@ -157,11 +195,15 @@ export default class EntryAbility extends UIAbility {
   onForeground(): void {
     updateReaderLabForeground(true, this.context.applicationInfo.debug)
     this.abilityForeground = true
+    this.continuationSecurityReady = false
+    this.syncContinuationReady()
     this.resumePendingDownloadsIfReady()
     SyncScheduler.rememberContext(this.context)
     SyncScheduler.requestAfterForeground(this.context, 'foreground')
     ImagePipelineService.reloadOnForeground()
     SecuritySettings.lockIfNeeded(this.context, 'foreground').finally(() => {
+      this.continuationSecurityReady = true
+      this.syncContinuationReady()
       this.probeClipboardLinkIfReady()
     })
   }
@@ -169,6 +211,8 @@ export default class EntryAbility extends UIAbility {
   onBackground(): void {
     updateReaderLabForeground(false, this.context.applicationInfo.debug)
     this.abilityForeground = false
+    this.continuationSecurityReady = false
+    this.syncContinuationReady()
     ImagePipelineService.clearOnBackground()
     SecuritySettings.recordBackground(this.context)
   }
@@ -210,6 +254,8 @@ export default class EntryAbility extends UIAbility {
   private scheduleDeferredStartup(): void {
     setTimeout((): void => {
       SettingsBootstrap.loadDeferred(this.context).finally(() => {
+        this.deferredReady = true
+        this.syncContinuationReady()
         ComicTranslationDebugProbeService.executePending(this.context)
           .catch((error: Error) => {
             DiagnosticLogger.warn(
