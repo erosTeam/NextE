@@ -407,16 +407,6 @@ export struct GalleryCommentsPage {
     this.requestCommentFocus()
   }
 
-  // Tap a comment author → search their uploads (same bus + behavior as the detail page). eros_fe
-  // quotes namespaced searches so a multi-word username matches exactly.
-  private searchUploader(name: string): void {
-    const n: string = name.trim()
-    if (n.length === 0) {
-      return
-    }
-    connectSearchAction().publishQuery(`uploader:"${n}"`)
-  }
-
   private async refreshComments(): Promise<void> {
     if (this.params.gid.length === 0 || this.params.token.length === 0) {
       return
@@ -1187,7 +1177,7 @@ export struct GalleryCommentsPage {
                     parentManagedActions: true,
                     showHeader: false,
                     onAuthor: (author: string) => {
-                      this.searchUploader(author)
+                      connectSearchAction().publishUploader(author)
                     },
                     onVote: (selectedComment: EhGalleryComment, vote: number) => {
                       this.handleCommentVote(selectedComment, vote)

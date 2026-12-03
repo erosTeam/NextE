@@ -28,7 +28,7 @@ import {
   SnackBarOperationType,
   SnackBarStyleOptions,
 } from '@kit.UIDesignKit'
-import { ComponentContent, curves, window } from '@kit.ArkUI'
+import { ColorMetrics, ComponentContent, curves, UIUtils, window } from '@kit.ArkUI'
 import { common } from '@kit.AbilityKit'
 import {
   connectNavStack,
@@ -171,9 +171,14 @@ import { ReaderGestureProbePage } from './ReaderGestureProbePage'
 import { ImagePageRouteErrorPage } from './ImagePageRouteErrorPage'
 import { GalleryWebPage } from './GalleryWebPage'
 
-const GALLERY_DETAIL_TRANSITION_DURATION_MS: number = 350
-const GALLERY_DETAIL_OPEN_CURVE: curves.ICurve = curves.cubicBezierCurve(0.2, 0, 0, 1)
-const GALLERY_DETAIL_CLOSE_CURVE: curves.ICurve = curves.cubicBezierCurve(0.3, 0, 0.2, 1)
+// Koma #359 uses the same spatial handoff in both modes and one curve per direction.
+const GALLERY_DETAIL_OPEN_DURATION_MS: number = 420
+const GALLERY_DETAIL_CLOSE_DURATION_MS: number = 340
+const GALLERY_DETAIL_TRANSITION_TIMEOUT_MS: number = 4200
+const GALLERY_DETAIL_OPEN_CURVE: curves.ICurve = curves.cubicBezierCurve(0.30, 0.45, 0.18, 1)
+const GALLERY_DETAIL_CLOSE_CURVE: curves.ICurve = curves.cubicBezierCurve(0.04, 0.79, 0.44, 1)
+const GALLERY_DETAIL_SOURCE_SCALE: number = 0.94
+const GALLERY_DETAIL_SOURCE_BRIGHTNESS: number = 0.8
 // Crossfade thresholds describe spatial window progress, not elapsed time. Curve changes therefore
 // keep the card/detail handoff at the same visible window size.
 const GALLERY_DETAIL_OPEN_CARD_EXIT_START_PROGRESS: number = 0
@@ -203,6 +208,9 @@ function galleryDetailTimeAtProgress(curve: curves.ICurve, targetProgress: numbe
   return (lower + upper) / 2
 }
 
+const GALLERY_DETAIL_OPEN_DIM_END_TIME: number = galleryDetailTimeAtProgress(GALLERY_DETAIL_OPEN_CURVE, 0.5)
+const GALLERY_DETAIL_CLOSE_UNDIM_START_TIME: number = galleryDetailTimeAtProgress(GALLERY_DETAIL_CLOSE_CURVE, 0.7)
+const GALLERY_DETAIL_CLOSE_UNDIM_END_TIME: number = galleryDetailTimeAtProgress(GALLERY_DETAIL_CLOSE_CURVE, 0.98)
 const GALLERY_DETAIL_OPEN_CARD_EXIT_START_TIME: number = galleryDetailTimeAtProgress(
   GALLERY_DETAIL_OPEN_CURVE,
   GALLERY_DETAIL_OPEN_CARD_EXIT_START_PROGRESS,
@@ -2391,12 +2399,24 @@ struct Index {
     return GalleryDetailTransitionCoordinator.syncDetailCoverTarget(this.getUIContext())
   }
 
-  private coverExpandSurfaceActive(): boolean {
+  private galleryDetailWindowClipActive(): boolean {
     return this.galleryDetailTransition.eligible &&
-      this.galleryDetailTransition.isCoverExpand() &&
       !this.galleryDetailTransition.independentPopSurfaceActive &&
       (this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.OPENING ||
         this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.CLOSING)
+  }
+
+  private galleryDetailBackdropColor(): ResourceColor {
+    const background: Resource = $r('sys.color.ohos_id_color_sub_background')
+    const brightness: number = this.galleryDetailTransition.sourceSurfaceBrightness
+    if (brightness === 1) {
+      return background
+    }
+    try {
+      return ColorMetrics.resourceColor(background).blendColor(ColorMetrics.rgba(0, 0, 0, 1 - brightness)).color
+    } catch {
+      return background
+    }
   }
 
   private sourceCoverLeftInCard(): number {
@@ -2517,7 +2537,15 @@ struct Index {
           x: this.galleryDetailTransition.sourceSnapshotX,
           y: this.galleryDetailTransition.sourceSnapshotY,
         })
+        .scale({
+          x: this.galleryDetailTransition.sourceSurfaceScale,
+          y: this.galleryDetailTransition.sourceSurfaceScale,
+          centerX: this.galleryDetailTransition.rootWidth / 2 - this.galleryDetailTransition.sourceSnapshotX,
+          centerY: this.galleryDetailTransition.rootHeight / 2 - this.galleryDetailTransition.sourceSnapshotY,
+        })
+        .brightness(this.galleryDetailTransition.sourceSurfaceBrightness)
         .zIndex(zIndex)
+        .transition(TransitionEffect.IDENTITY)
         .hitTestBehavior(HitTestMode.None)
     }
   }
@@ -2545,6 +2573,7 @@ struct Index {
     // may push a parent/newer version onto the same stack; those detail-to-detail operations must use
     // the ordinary navigation transition while the original route retains its later list return.
     const isPush: boolean = operation === NavigationOperation.PUSH &&
+      this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.OPENING &&
       this.ownsGalleryDetailTransition(to)
     const isPop: boolean = operation === NavigationOperation.POP &&
       this.ownsGalleryDetailTransition(from)
@@ -2556,9 +2585,14 @@ struct Index {
     }
     this.galleryDetailTransitionSerial += 1
     const transitionSerial: number = this.galleryDetailTransitionSerial
+    const revision: number = this.galleryDetailTransition.revision()
+    const isCurrent = (): boolean => transitionSerial === this.galleryDetailTransitionSerial &&
+      this.galleryDetailTransition.revision() === revision
+    const uiContext: UIContext = this.getUIContext()
     return {
-      timeout: GALLERY_DETAIL_TRANSITION_DURATION_MS * 12,
-      transition: (proxy: NavigationTransitionProxy): void => {
+      timeout: GALLERY_DETAIL_TRANSITION_TIMEOUT_MS,
+      transition: async (proxy: NavigationTransitionProxy): Promise<void> => {
+        const screenRadius: number | BorderRadiuses = GalleryDetailTransitionCoordinator.screenCornerRadii(uiContext)
         if (isPush) {
           if (
             this.galleryDetailTransition.isCoverExpand() &&
@@ -2569,47 +2603,62 @@ struct Index {
               'cover_target_fallback',
               `gid=${this.galleryDetailTransition.galleryId}`,
             )
-            this.galleryDetailTransition.useSeamlessFallback()
+            UIUtils.applySync((): void => { this.galleryDetailTransition.useSeamlessFallback() })
           }
           const coverExpand: boolean = this.galleryDetailTransition.isCoverExpand()
-          this.getUIContext().animateTo({
-            duration: GALLERY_DETAIL_TRANSITION_DURATION_MS,
+          uiContext.animateTo({
+            duration: GALLERY_DETAIL_OPEN_DURATION_MS,
             curve: GALLERY_DETAIL_OPEN_CURVE,
             onFinish: (): void => {
-              if (transitionSerial === this.galleryDetailTransitionSerial) {
-                this.galleryDetailTransition.markPushSettled(true)
-                proxy.finishTransition()
+              if (isCurrent()) {
+                GalleryDetailTransitionCoordinator.afterFrame(uiContext, (): void => {
+                  if (isCurrent()) {
+                    UIUtils.applySync((): void => { this.galleryDetailTransition.markPushSettled(true) })
+                    proxy.finishTransition()
+                  }
+                })
               }
             },
           }, (): void => {
-            this.galleryDetailTransition.expandWindow()
+            UIUtils.applySync((): void => {
+              this.galleryDetailTransition.sourceSurfaceScale = GALLERY_DETAIL_SOURCE_SCALE
+              this.galleryDetailTransition.expandWindow(screenRadius)
+            })
+          })
+          uiContext.animateTo({
+            duration: GALLERY_DETAIL_OPEN_DURATION_MS * GALLERY_DETAIL_OPEN_DIM_END_TIME,
+            curve: Curve.Linear,
+          }, (): void => {
+            UIUtils.applySync((): void => {
+              this.galleryDetailTransition.sourceSurfaceBrightness = GALLERY_DETAIL_SOURCE_BRIGHTNESS
+            })
           })
           if (!coverExpand) {
-            this.getUIContext().animateTo({
-              delay: GALLERY_DETAIL_TRANSITION_DURATION_MS * GALLERY_DETAIL_OPEN_CARD_EXIT_START_TIME,
-              duration: GALLERY_DETAIL_TRANSITION_DURATION_MS * (
+            uiContext.animateTo({
+              delay: GALLERY_DETAIL_OPEN_DURATION_MS * GALLERY_DETAIL_OPEN_CARD_EXIT_START_TIME,
+              duration: GALLERY_DETAIL_OPEN_DURATION_MS * (
                 GALLERY_DETAIL_OPEN_CARD_EXIT_END_TIME - GALLERY_DETAIL_OPEN_CARD_EXIT_START_TIME
               ),
               curve: Curve.Linear,
             }, (): void => {
-              this.galleryDetailTransition.crossfadeToDetail()
+              UIUtils.applySync((): void => { this.galleryDetailTransition.crossfadeToDetail() })
             })
           } else {
-            this.getUIContext().animateTo({
-              delay: GALLERY_DETAIL_TRANSITION_DURATION_MS * GALLERY_DETAIL_COVER_OPEN_CARD_EXIT_START_TIME,
-              duration: GALLERY_DETAIL_TRANSITION_DURATION_MS * (
+            uiContext.animateTo({
+              delay: GALLERY_DETAIL_OPEN_DURATION_MS * GALLERY_DETAIL_COVER_OPEN_CARD_EXIT_START_TIME,
+              duration: GALLERY_DETAIL_OPEN_DURATION_MS * (
                 GALLERY_DETAIL_COVER_OPEN_CARD_EXIT_END_TIME -
                   GALLERY_DETAIL_COVER_OPEN_CARD_EXIT_START_TIME
               ),
               curve: Curve.Linear,
             }, (): void => {
-              this.galleryDetailTransition.hideSourceCard()
+              UIUtils.applySync((): void => { this.galleryDetailTransition.hideSourceCard() })
             })
           }
           return
         }
         const animatePopSurface: (onFinish: () => void) => void = (onFinish: () => void): void => {
-          if (transitionSerial !== this.galleryDetailTransitionSerial) {
+          if (!isCurrent()) {
             return
           }
           if (
@@ -2625,58 +2674,81 @@ struct Index {
             // collapsing into the source card, suppress the stale cover flight, and fade the separately
             // captured source cover in near landing. The hidden source snapshot contains an empty card
             // slot, so the four-slice card remainder cannot restore the cover by itself.
-            this.galleryDetailTransition.useCoverFadePopFallback()
+            UIUtils.applySync((): void => {
+              this.galleryDetailTransition.useCoverFadePopFallback()
+              this.galleryDetailTransition.radius = screenRadius
+            })
           }
+          UIUtils.applySync((): void => {
+            this.galleryDetailTransition.sourceSurfaceScale = GALLERY_DETAIL_SOURCE_SCALE
+            this.galleryDetailTransition.sourceSurfaceBrightness = GALLERY_DETAIL_SOURCE_BRIGHTNESS
+          })
           const coverExpand: boolean = this.galleryDetailTransition.isCoverExpand()
-          this.getUIContext().animateTo({
-            duration: GALLERY_DETAIL_TRANSITION_DURATION_MS,
+          uiContext.animateTo({
+            duration: GALLERY_DETAIL_CLOSE_DURATION_MS,
             curve: GALLERY_DETAIL_CLOSE_CURVE,
             onFinish: (): void => {
-              if (transitionSerial === this.galleryDetailTransitionSerial) {
+              if (isCurrent()) {
                 onFinish()
               }
             },
           }, (): void => {
-            this.galleryDetailTransition.collapseWindow(ThemeConstants.RADIUS_CARD)
+            UIUtils.applySync((): void => {
+              this.galleryDetailTransition.sourceSurfaceScale = 1
+              this.galleryDetailTransition.collapseWindow()
+            })
+          })
+          uiContext.animateTo({
+            delay: GALLERY_DETAIL_CLOSE_DURATION_MS * GALLERY_DETAIL_CLOSE_UNDIM_START_TIME,
+            duration: GALLERY_DETAIL_CLOSE_DURATION_MS * (
+              GALLERY_DETAIL_CLOSE_UNDIM_END_TIME - GALLERY_DETAIL_CLOSE_UNDIM_START_TIME
+            ),
+            curve: Curve.Linear,
+          }, (): void => {
+            UIUtils.applySync((): void => { this.galleryDetailTransition.sourceSurfaceBrightness = 1 })
           })
           if (!coverExpand) {
-            this.getUIContext().animateTo({
-              delay: GALLERY_DETAIL_TRANSITION_DURATION_MS * GALLERY_DETAIL_CLOSE_CARD_ENTRY_START_TIME,
-              duration: GALLERY_DETAIL_TRANSITION_DURATION_MS * (
+            uiContext.animateTo({
+              delay: GALLERY_DETAIL_CLOSE_DURATION_MS * GALLERY_DETAIL_CLOSE_CARD_ENTRY_START_TIME,
+              duration: GALLERY_DETAIL_CLOSE_DURATION_MS * (
                 GALLERY_DETAIL_CLOSE_CARD_ENTRY_END_TIME - GALLERY_DETAIL_CLOSE_CARD_ENTRY_START_TIME
               ),
               curve: Curve.Linear,
             }, (): void => {
-              this.galleryDetailTransition.crossfadeToCard()
+              UIUtils.applySync((): void => { this.galleryDetailTransition.crossfadeToCard() })
             })
           } else {
-            this.getUIContext().animateTo({
-              delay: GALLERY_DETAIL_TRANSITION_DURATION_MS * GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_START_TIME,
-              duration: GALLERY_DETAIL_TRANSITION_DURATION_MS * (
+            uiContext.animateTo({
+              delay: GALLERY_DETAIL_CLOSE_DURATION_MS * GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_START_TIME,
+              duration: GALLERY_DETAIL_CLOSE_DURATION_MS * (
                 GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_END_TIME -
                   GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_START_TIME
               ),
               curve: Curve.Linear,
             }, (): void => {
-              this.galleryDetailTransition.revealSourceCard()
+              UIUtils.applySync((): void => { this.galleryDetailTransition.revealSourceCard() })
             })
           }
         }
         const startPopAnimation: () => void = (): void => {
-          this.galleryDetailTransition.beginPop()
+          UIUtils.applySync((): void => { this.galleryDetailTransition.beginPop(screenRadius) })
           animatePopSurface((): void => {
-            proxy.finishTransition()
+            GalleryDetailTransitionCoordinator.afterFrame(uiContext, (): void => {
+              if (isCurrent()) {
+                proxy.finishTransition()
+              }
+            })
           })
         }
         const startIndependentPopAnimation: () => void = (): void => {
-          this.galleryDetailTransition.beginPop()
+          UIUtils.applySync((): void => { this.galleryDetailTransition.beginPop(screenRadius) })
           GalleryDetailTransitionCoordinator.finishNavigationBeforeIndependentPop(
             this.getUIContext(),
             (): void => {
               proxy.finishTransition()
             },
             (): void => {
-              if (transitionSerial !== this.galleryDetailTransitionSerial) {
+              if (!isCurrent()) {
                 return
               }
               animatePopSurface((): void => {
@@ -2684,7 +2756,7 @@ struct Index {
                   GalleryDetailTransitionCoordinator.finishPostPopHandoff(
                     this.getUIContext(),
                     (): void => {
-                      if (transitionSerial === this.galleryDetailTransitionSerial) {
+                      if (isCurrent()) {
                         this.galleryDetailTransition.finishRouteContext()
                       }
                     },
@@ -2702,9 +2774,15 @@ struct Index {
           const useIndependentPopSurface: boolean = this.galleryDetailTransition.isCoverExpand()
           if (
             useIndependentPopSurface &&
-            !GalleryDetailTransitionCoordinator.prepareIndependentPopSurface(this.getUIContext())
+            !await GalleryDetailTransitionCoordinator.prepareIndependentPopSurface(uiContext)
           ) {
-            this.galleryDetailTransition.finishRouteContext()
+            if (isCurrent()) {
+              this.galleryDetailTransition.finishRouteContext()
+            }
+            proxy.finishTransition()
+            return
+          }
+          if (!isCurrent()) {
             proxy.finishTransition()
             return
           }
@@ -2714,7 +2792,7 @@ struct Index {
           GalleryDetailTransitionCoordinator.refreshSourceGeometryForPop(
             this.getUIContext(),
             (success: boolean): void => {
-              if (transitionSerial !== this.galleryDetailTransitionSerial) {
+              if (!isCurrent()) {
                 return
               }
               if (!success) {
@@ -2734,7 +2812,7 @@ struct Index {
         startPopAnimation()
       },
       onTransitionEnd: (success: boolean): void => {
-        if (transitionSerial !== this.galleryDetailTransitionSerial) {
+        if (!isCurrent()) {
           return
         }
         if (isPush) {
@@ -2747,7 +2825,7 @@ struct Index {
           const handoffStarted: boolean = GalleryDetailTransitionCoordinator.finishPostPopHandoff(
             this.getUIContext(),
             (): void => {
-              if (transitionSerial === this.galleryDetailTransitionSerial) {
+              if (isCurrent()) {
                 this.galleryDetailTransition.finishRouteContext()
               }
             },
@@ -2858,6 +2936,7 @@ struct Index {
             }.tabBar(this.tabIcon($r('app.string.tab_settings'), 4))
           }
         }
+        .id(GalleryDetailTransitionCoordinator.ROOT_TABS_SURFACE_ID)
         .enabled(!this.downloadView.batchBusy)
         .barOverlap(true)
         .barPosition(BarPosition.End)
@@ -2932,18 +3011,18 @@ struct Index {
       })
       .bindToScrollable([this.titleScroller])
       .width(
-        this.coverExpandSurfaceActive()
+        this.galleryDetailWindowClipActive()
           ? Math.max(1, this.galleryDetailTransition.rootWidth)
           : '100%',
       )
       .height(
-        this.coverExpandSurfaceActive()
+        this.galleryDetailWindowClipActive()
           ? Math.max(1, this.galleryDetailTransition.rootHeight)
           : '100%',
       )
       .position({
-        x: this.coverExpandSurfaceActive() ? -this.galleryDetailTransition.clipX : 0,
-        y: this.coverExpandSurfaceActive() ? -this.galleryDetailTransition.clipY : 0,
+        x: this.galleryDetailWindowClipActive() ? -this.galleryDetailTransition.clipX : 0,
+        y: this.galleryDetailWindowClipActive() ? -this.galleryDetailTransition.clipY : 0,
       })
       .backgroundColor(
         this.galleryDetailTransition.eligible
@@ -2953,25 +3032,33 @@ struct Index {
       .id('nexte-root-navigation')
       }
       .width(
-        this.coverExpandSurfaceActive()
+        this.galleryDetailWindowClipActive()
           ? Math.max(1, this.galleryDetailTransition.clipWidth)
           : '100%',
       )
       .height(
-        this.coverExpandSurfaceActive()
+        this.galleryDetailWindowClipActive()
           ? Math.max(1, this.galleryDetailTransition.clipHeight)
           : '100%',
       )
       .position({
-        x: this.coverExpandSurfaceActive() ? this.galleryDetailTransition.clipX : 0,
-        y: this.coverExpandSurfaceActive() ? this.galleryDetailTransition.clipY : 0,
+        x: this.galleryDetailWindowClipActive() ? this.galleryDetailTransition.clipX : 0,
+        y: this.galleryDetailWindowClipActive() ? this.galleryDetailTransition.clipY : 0,
       })
       .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
+      // Independent POP measures the destination before applying the visual transform to the live source.
+      .scale({
+        x: this.galleryDetailTransition.independentPopSurfaceActive ? this.galleryDetailTransition.sourceSurfaceScale : 1,
+        y: this.galleryDetailTransition.independentPopSurfaceActive ? this.galleryDetailTransition.sourceSurfaceScale : 1,
+        centerX: '50%', centerY: '50%',
+      })
+      .brightness(this.galleryDetailTransition.independentPopSurfaceActive
+        ? this.galleryDetailTransition.sourceSurfaceBrightness : 1)
       .shadow(ShadowStyle.OUTER_DEFAULT_MD)
       .borderRadius(
-        this.coverExpandSurfaceActive() ? this.galleryDetailTransition.radius : 0,
+        this.galleryDetailWindowClipActive() ? this.galleryDetailTransition.radius : 0,
       )
-      .clip(this.coverExpandSurfaceActive())
+      .clip(this.galleryDetailWindowClipActive())
       if (this.galleryDetailTransition.independentPopSurfaceVisible()) {
         Stack({ alignContent: Alignment.TopStart }) {
           Image(this.galleryDetailTransition.detailSnapshot)
@@ -3164,6 +3251,7 @@ struct Index {
     }
     .width('100%')
     .height('100%')
+    .backgroundColor(this.galleryDetailBackdropColor())
     .id('nexte-reader-entry-host')
   }
 

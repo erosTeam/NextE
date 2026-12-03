@@ -433,8 +433,8 @@ export struct ViewedHistoryPage {
       }
       .width('100%')
       .height('100%')
-      .id(this.galleryDetailSourceSurfaceId())
     }
+    .id(this.galleryDetailSourceSurfaceId())
     .titleBar(this.titleBar())
     .hideBackButton(this.navStackHolder.isSplitMode && this.isFirstSecondaryDestination)
     .backgroundColor($r('sys.color.ohos_id_color_sub_background'))

@@ -82,7 +82,9 @@ export class GalleryDetailTransitionState {
   @Trace scaleY: number = 1
   @Trace translateX: number = 0
   @Trace translateY: number = 0
-  @Trace radius: number = 0
+  @Trace radius: number | BorderRadiuses = 0
+  @Trace sourceSurfaceScale: number = 1
+  @Trace sourceSurfaceBrightness: number = 1
   @Trace cardOpacity: number = 0
   @Trace contentOpacity: number = 1
   @Trace chromeVisible: boolean = true
@@ -132,6 +134,11 @@ export class GalleryDetailTransitionState {
   private targetCoverRootWidth: number = 0
   private targetCoverRootHeight: number = 0
   private suspendedContexts: SuspendedGalleryDetailTransitionContext[] = []
+  private contextRevision: number = 0
+
+  revision(): number {
+    return this.contextRevision
+  }
 
   /**
    * Opens a new route-owned transition slot. An already-open parent is moved to the suspended stack
@@ -615,12 +622,6 @@ export class GalleryDetailTransitionState {
       // systems at full opacity.
       this.contentOpacity = 0
       this.chromeVisible = true
-      // The rounded surface grows from the whole source card. The cover moves independently inside that
-      // surface, so starting the clip at the cover alone would make the requested card expansion invisible.
-      this.clipX = this.handoffX
-      this.clipY = this.handoffY
-      this.clipWidth = this.handoffWidth
-      this.clipHeight = this.handoffHeight
     } else {
       this.scaleX = scaleX
       this.scaleY = scaleY
@@ -630,11 +631,8 @@ export class GalleryDetailTransitionState {
       this.cardOpacity = 1
       this.contentOpacity = 0
       this.chromeVisible = false
-      this.clipX = 0
-      this.clipY = 0
-      this.clipWidth = rootWidth
-      this.clipHeight = rootHeight
     }
+    this.setCollapsedWindowBounds()
     this.sourceSnapshot = sourceSnapshot
     this.sourceSnapshotX = 0
     this.sourceSnapshotY = 0
@@ -749,10 +747,7 @@ export class GalleryDetailTransitionState {
     this.cardOpacity = 1
     this.contentOpacity = 0
     this.chromeVisible = false
-    this.clipX = 0
-    this.clipY = 0
-    this.clipWidth = this.rootWidth
-    this.clipHeight = this.rootHeight
+    this.setCollapsedWindowBounds()
   }
 
   useCoverFadePopFallback(): void {
@@ -772,15 +767,29 @@ export class GalleryDetailTransitionState {
     this.clipHeight = this.rootHeight
   }
 
-  expandWindow(): void {
+  private setCollapsedWindowBounds(): void {
+    this.radius = this.collapsedRadius
     if (this.isCoverExpand()) {
-      this.clipX = 0
-      this.clipY = 0
-      this.clipWidth = this.rootWidth
-      this.clipHeight = this.rootHeight
-      // Keep the surface visibly rounded throughout the expansion. At full coverage the corners lie
-      // on the viewport edge; markPushSettled removes the radius after the animation completes.
-      this.radius = this.collapsedRadius
+      this.clipX = this.handoffX
+      this.clipY = this.handoffY
+      this.clipWidth = this.handoffWidth
+      this.clipHeight = this.handoffHeight
+      return
+    }
+    // In seamless mode the content keeps its scale. The outer clip keeps the corners round.
+    this.clipWidth = this.rootWidth * this.collapsedScaleX
+    this.clipHeight = this.rootHeight * this.collapsedScaleY
+    this.clipX = this.collapsedTranslateX + (this.rootWidth - this.clipWidth) / 2
+    this.clipY = this.collapsedTranslateY + (this.rootHeight - this.clipHeight) / 2
+  }
+
+  expandWindow(screenRadius: number | BorderRadiuses = 0): void {
+    this.clipX = 0
+    this.clipY = 0
+    this.clipWidth = this.rootWidth
+    this.clipHeight = this.rootHeight
+    this.radius = screenRadius
+    if (this.isCoverExpand()) {
       if (this.targetCoverReady) {
         this.flightCoverX = this.targetCoverX
         this.flightCoverY = this.targetCoverY
@@ -794,7 +803,6 @@ export class GalleryDetailTransitionState {
     this.scaleY = 1
     this.translateX = 0
     this.translateY = 0
-    this.radius = 0
   }
 
   crossfadeToDetail(): void {
@@ -835,13 +843,9 @@ export class GalleryDetailTransitionState {
     this.fallbackCoverOpacity = 0
   }
 
-  collapseWindow(radius: number): void {
+  collapseWindow(): void {
+    this.setCollapsedWindowBounds()
     if (this.isCoverExpand()) {
-      this.clipX = this.handoffX
-      this.clipY = this.handoffY
-      this.clipWidth = this.handoffWidth
-      this.clipHeight = this.handoffHeight
-      this.radius = this.collapsedRadius
       this.flightCoverX = this.sourceCoverX
       this.flightCoverY = this.sourceCoverY
       this.flightCoverWidth = this.sourceCoverWidth
@@ -853,7 +857,6 @@ export class GalleryDetailTransitionState {
     this.scaleY = this.collapsedScaleY
     this.translateX = this.collapsedTranslateX
     this.translateY = this.collapsedTranslateY
-    this.radius = radius
   }
 
   markPushSettled(success: boolean): void {
@@ -865,6 +868,9 @@ export class GalleryDetailTransitionState {
       return
     }
     this.phase = GalleryDetailTransitionPhase.OPEN
+    this.sourceSurfaceScale = 1
+    this.sourceSurfaceBrightness = 1
+    this.radius = 0
     if (this.isCoverExpand()) {
       this.radius = 0
       this.cardOpacity = 0
@@ -873,20 +879,9 @@ export class GalleryDetailTransitionState {
     this.crossfadeToDetail()
   }
 
-  beginPop(): void {
+  beginPop(screenRadius: number | BorderRadiuses = 0): void {
+    this.expandWindow(screenRadius)
     if (this.isCoverExpand()) {
-      this.clipX = 0
-      this.clipY = 0
-      this.clipWidth = this.rootWidth
-      this.clipHeight = this.rootHeight
-      this.radius = 0
-      if (this.targetCoverReady) {
-        this.flightCoverX = this.targetCoverX
-        this.flightCoverY = this.targetCoverY
-        this.flightCoverWidth = this.targetCoverWidth
-        this.flightCoverHeight = this.targetCoverHeight
-        this.flightCoverRadius = this.targetCoverRadius
-      }
       this.cardOpacity = 0
     }
     this.coverPopPrepared = false
@@ -923,6 +918,8 @@ export class GalleryDetailTransitionState {
       return
     }
     this.phase = GalleryDetailTransitionPhase.OPEN
+    this.sourceSurfaceScale = 1
+    this.sourceSurfaceBrightness = 1
     this.coverFadePopFallback = false
     this.fallbackCoverOpacity = 0
     this.expandWindow()
@@ -939,6 +936,7 @@ export class GalleryDetailTransitionState {
   }
 
   private clearCurrentFields(): void {
+    this.contextRevision += 1
     this.eligible = false
     this.phase = GalleryDetailTransitionPhase.IDLE
     this.mode = GalleryDetailTransitionMode.SEAMLESS
@@ -959,6 +957,8 @@ export class GalleryDetailTransitionState {
     this.translateX = 0
     this.translateY = 0
     this.radius = 0
+    this.sourceSurfaceScale = 1
+    this.sourceSurfaceBrightness = 1
     this.cardOpacity = 0
     this.contentOpacity = 1
     this.chromeVisible = true

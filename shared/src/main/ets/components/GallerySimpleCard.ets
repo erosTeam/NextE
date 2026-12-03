@@ -3,6 +3,7 @@ import { EhGallery } from '../model/EhGallery'
 import { EhConstants } from '../constants/EhConstants'
 import { EhThumbnail } from './EhThumbnail'
 import { RatingStars } from './RatingStars'
+import { connectSearchAction } from '../state/SearchActionState'
 
 const SIMPLE_THUMB_W: number = 72
 const SIMPLE_THUMB_H: number = 102
@@ -54,13 +55,15 @@ export struct GallerySimpleCard {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
         // eros_fe's simple item shows the uploader under the title (fills the fixed-height row).
-        if (this.gallery.uploader.length > 0) {
-          Text(this.gallery.uploader)
+        if (this.gallery.displayUploader().length > 0) {
+          Text(this.gallery.displayUploader())
             .fontSize(ThemeConstants.FONT_SIZE_TINY)
             .fontColor($r('sys.color.font_secondary'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
+            .onClick(() => {
+              connectSearchAction().publishUploader(this.gallery.displayUploader())
+            })
         }
         Blank()
         Row({ space: ThemeConstants.SPACE_XS }) {

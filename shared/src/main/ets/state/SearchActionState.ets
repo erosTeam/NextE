@@ -25,6 +25,14 @@ export class SearchActionState {
     this.pendingQuery = `${Date.now()}:${query}`
   }
 
+  /** Keep multi-word names together when starting the current site's global search. */
+  publishUploader(name: string): void {
+    const uploader: string = name.trim()
+    if (uploader.length > 0) {
+      this.publishQuery(`uploader:"${uploader}"`)
+    }
+  }
+
   /**
    * Clear a consumed cross-page request so it does not resurrect on the next fresh search-page open
    * (mirrors V2Next's SearchQueryBus.clearPending). Without this, the search page consumes a stale

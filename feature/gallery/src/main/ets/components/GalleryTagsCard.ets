@@ -1245,7 +1245,7 @@ export struct GalleryTagsCard {
         }
       } else {
         ListItem() {
-          GroupedListSection() {
+          GroupedListSection({ inModal: true }) {
             ForEach(this.tagsetOptions, (tagset: EhMytagSet, index: number) => {
               ConciseListRow({
                 title: tagset.name,
@@ -1282,7 +1282,7 @@ export struct GalleryTagsCard {
       },
     }) {
       ListItem() {
-        GroupedListSection() {
+        GroupedListSection({ inModal: true }) {
           ConciseListRow({
             title: this.editTagDisplay.length > 0
               ? this.editTagDisplay
@@ -1380,7 +1380,7 @@ export struct GalleryTagsCard {
       },
     }) {
       ListItem() {
-        GroupedListSection() {
+        GroupedListSection({ inModal: true }) {
           ConciseListRow({
             title: this.addTagDisplay.length > 0 ? this.addTagDisplay : this.addTagTitle,
             subtitle: this.addTagDisplay.length > 0 && this.addTagDisplay !== this.addTagTitle

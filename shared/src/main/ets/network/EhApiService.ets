@@ -1,4 +1,5 @@
 import { EhHttpClient, EhTextResponse } from './EhHttpClient'
+import { EhApiPhpService } from './EhApiPhpService'
 import { EhCookieStore } from './EhCookieStore'
 import { EhError, EhErrorKind } from './EhError'
 import { EhErrorClassifier } from './EhErrorClassifier'
@@ -93,6 +94,11 @@ export interface FavoritesQuery {
   from: string // last visible gid paired with page paging; '' for first page/cursor fallback
   search: string // f_search within favorites; '' = none
   order: string // inline_set order: 'fs_f' (favorited time) / 'fs_p' (posted time); '' = EH default
+}
+
+@ObservedV2
+class FavoriteUploaderNames {
+  @Trace names: Map<string, string> = new Map()
 }
 
 /** POST body for gallerypopups.php?act=addfav. favcat='favdel' removes the remote favorite. */
@@ -647,7 +653,47 @@ export class EhApiService {
     list.favList = EhFavcatListParser.parse(body)
     // Active sort order from the inline_set dropdown (`<option value="f|p" selected>`).
     list.favOrder = this.favoriteOrderFromBody(body)
-    return this.filterLocalBlocked(list)
+    const visible: GalleryList = this.filterLocalBlocked(list)
+    if (query.isEx === userTagRequest.isEx && UserTagContextService.isCurrentAuthenticated(userTagRequest)) {
+      this.loadFavoriteUploaders(base, visible.gallerys, userTagRequest)
+    }
+    return visible
+  }
+
+  private async loadFavoriteUploaders(base: string, rows: EhGallery[], request: UserTagRequestContext): Promise<void> {
+    const missing: Map<string, EhGallery> = new Map()
+    const result: FavoriteUploaderNames = new FavoriteUploaderNames()
+    rows.forEach((row: EhGallery) => {
+      if (row.uploader.trim().length === 0 && row.gid.length > 0 && row.token.length > 0) {
+        const key: string = `${row.gid}/${row.token}`
+        missing.set(key, row)
+        row.setFavoriteUploaderLookup(() => result.names.get(key) ?? '')
+      }
+    })
+    if (missing.size === 0) {
+      return
+    }
+    const isCurrent: () => boolean = () => UserTagContextService.isCurrentAuthenticated(request)
+    try {
+      const metadata: EhGallery[] = await EhApiPhpService.galleryData(base, Array.from(missing.values()), isCurrent)
+      if (!isCurrent()) {
+        return
+      }
+      const names: Map<string, string> = new Map()
+      metadata.forEach((row: EhGallery) => {
+        const key: string = `${row.gid}/${row.token}`
+        const name: string = row.displayUploader()
+        if (name.length > 0 && missing.has(key)) {
+          names.set(key, name)
+        }
+      })
+      if (names.size > 0) {
+        result.names = names
+      }
+    } catch {
+      // Uploader metadata is optional. The HTML rows, notes and pagination remain usable on failure.
+      DiagnosticLogger.info('eh-api', 'favorite_uploaders_unavailable', `rows=${missing.size}`)
+    }
   }
 
   private favoriteOrderFromBody(body: string): string {

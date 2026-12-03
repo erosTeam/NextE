@@ -475,6 +475,11 @@ content has no child destination color writer and is unaffected.
 
 Current Ed7cdffba/e4a626f5 full original0–574/all16 reviewed (stale0–3 excluded): source4–107/root108+/proxy130–132/original133; icons189 before tools192/hide243; retained body279–281/reverse282–300/same DetailP3 from301. Both actual chrome events and hidden close_layout_ready=true precede restored colors. Current entry cancelled during moving; no current reason log, so only named cancelled-entry handoff accepted, not normal-finished geometry. Current same-HAP no-thumbnail0c1c5719 full0–668/all19 (stale0–2 excluded): source3–74/loading75–136/original137, icons202/tools206/hide279/body324–325/same DetailP3 from326; current07:07 ready14.995 before restored14.997. This accepts only explicit Debug loading/body/chrome/current-root return, not ordinary animation/FPS/unhit branches. Actual source/root/ContinueP3 retained; original timeout30000 read back07:12:51. No further pause tuning, frozen replay or new capability queue. Exact scoped checkpoint and existing-row disposition follow.
 
+## 2026-12-03 Koma 列表转场回移
+
+- 依据为 Koma #359 的进退场节奏、#407 的普通网格封面边界，以及 `dd4ec615`、`75a75277` 中标题栏和底栏的取景调整。NextE 沿用已保存的模式与分屏导航。入场与返场使用异步快照，返回几何发生变化时重新测量该路线的可见来源。
+- 候选签名包 SHA-256 为 `dcd823a3eb864fc8cc11cf511889b1b0399a6a4f84a384a33c99aece7ed49443`，基于 `fef8a367` 工作区。200 HOP-AL10 外屏竖屏 1264×1848，同一 Non-H 网格条目分别完成封面展开和一镜到底。封面展开从标题点击，转场来源节点 [16,382][416,953]，同一网格项为 [16,382][416,1145]。原速录屏逐帧覆盖进入、详情和回到原网格，两种模式都回到原封面位置。
+- 本轮原速录像未覆盖旋转、窗口调整后重取快照、进场中途返回和二级搜索的返场。运行证据位于 `.hvigor/outputs/device200__HOP-AL10/folded/portrait-1264x1848/favorites-motion-20261203/`。
 
 ## 2026-12-03 画廊详情封面背景
 

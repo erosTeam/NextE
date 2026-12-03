@@ -1,5 +1,5 @@
 import { image } from '@kit.ImageKit'
-import { FrameCallback } from '@kit.ArkUI'
+import { display, FrameCallback, UIUtils, window } from '@kit.ArkUI'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import {
   connectGalleryDetailTransition,
@@ -11,6 +11,8 @@ import {
 } from '../state/GalleryDetailTransitionSettingsState'
 import { connectNavStack } from '../state/NavStackHolder'
 import { ThemeConstants } from '../theme/ThemeConstants'
+
+const SOURCE_CAPTURE_TIMEOUT_MS: number = 4500
 
 class GalleryDetailCaptureFrameCallback extends FrameCallback {
   private action: () => void
@@ -33,8 +35,43 @@ class GalleryDetailCaptureFrameCallback extends FrameCallback {
  * identical across Home, Toplist, Favorites, Search and Viewed History.
  */
 export class GalleryDetailTransitionCoordinator {
+  static readonly ROOT_TABS_SURFACE_ID: string = 'nexte-root-tabs-transition-surface'
   private static scopeSeed: number = 0
-  private static opening: boolean = false
+  private static preparationSeed: number = 0
+  private static openingPreparation: number = 0
+
+  static afterFrame(uiContext: UIContext, action: () => void): void {
+    uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback(action))
+  }
+
+  static screenCornerRadii(uiContext: UIContext): number | BorderRadiuses {
+    try {
+      const windowName: string | undefined = uiContext.getWindowName()
+      if (windowName === undefined) {
+        return 0
+      }
+      const properties = window.findWindow(windowName).getWindowProperties()
+      const screen = properties.displayId === undefined
+        ? display.getDefaultDisplaySync()
+        : display.getDisplayByIdSync(properties.displayId)
+      if (properties.windowRect.width !== screen.width || properties.windowRect.height !== screen.height) {
+        return 0
+      }
+      const radii: BorderRadiuses = { topLeft: 0, topRight: 0, bottomLeft: 0, bottomRight: 0 }
+      for (const corner of screen.getRoundedCorner()) {
+        const radius: number = uiContext.px2vp(corner.radius)
+        switch (corner.type) {
+          case display.CornerType.TOP_LEFT: radii.topLeft = radius; break
+          case display.CornerType.TOP_RIGHT: radii.topRight = radius; break
+          case display.CornerType.BOTTOM_LEFT: radii.bottomLeft = radius; break
+          case display.CornerType.BOTTOM_RIGHT: radii.bottomRight = radius; break
+        }
+      }
+      return radii
+    } catch {
+      return 0
+    }
+  }
 
   static syncDetailCoverTarget(uiContext: UIContext): boolean {
     const transition = connectGalleryDetailTransition()
@@ -86,15 +123,27 @@ export class GalleryDetailTransitionCoordinator {
       const rootRect = uiContext.getComponentUtils().getRectangleById('nexte-root-navigation')
       const rootWidth: number = uiContext.px2vp(rootRect.size.width)
       const rootHeight: number = uiContext.px2vp(rootRect.size.height)
-      return Math.abs(rootWidth - transition.rootWidth) > 0.5 ||
-        Math.abs(rootHeight - transition.rootHeight) > 0.5
+      if (Math.abs(rootWidth - transition.rootWidth) > 0.5 ||
+        Math.abs(rootHeight - transition.rootHeight) > 0.5) {
+        return true
+      }
+      const source = uiContext.getComponentUtils().getRectangleById(transition.sourceComponentId)
+      const x: number = uiContext.px2vp(source.windowOffset.x - rootRect.windowOffset.x)
+      const y: number = uiContext.px2vp(source.windowOffset.y - rootRect.windowOffset.y)
+      const width: number = uiContext.px2vp(source.size.width)
+      const height: number = uiContext.px2vp(source.size.height)
+      return width > 0 && height > 0 && (
+        Math.abs(x - transition.handoffX) > 0.5 || Math.abs(y - transition.handoffY) > 0.5 ||
+        Math.abs(width - transition.handoffWidth) > 0.5 || Math.abs(height - transition.handoffHeight) > 0.5
+      )
     } catch (_error) {
       return false
     }
   }
 
-  static prepareIndependentPopSurface(uiContext: UIContext): boolean {
+  static async prepareIndependentPopSurface(uiContext: UIContext): Promise<boolean> {
     const transition = connectGalleryDetailTransition()
+    const revision: number = transition.revision()
     let snapshot: image.PixelMap | undefined = undefined
     try {
       const rootRect = uiContext.getComponentUtils().getRectangleById('nexte-root-navigation')
@@ -103,9 +152,10 @@ export class GalleryDetailTransitionCoordinator {
       if (rootWidth <= 0 || rootHeight <= 0) {
         return false
       }
-      snapshot = uiContext.getComponentSnapshot()
-        .getSync('nexte-root-navigation', { waitUntilRenderFinished: true })
-      if (!transition.prepareIndependentPopSurface(snapshot, rootWidth, rootHeight)) {
+      snapshot = await uiContext.getComponentSnapshot()
+        .get('nexte-root-navigation', { waitUntilRenderFinished: true })
+      if (transition.revision() !== revision ||
+        !transition.prepareIndependentPopSurface(snapshot, rootWidth, rootHeight)) {
         snapshot.release().catch((_error: Error) => {})
         return false
       }
@@ -129,6 +179,9 @@ export class GalleryDetailTransitionCoordinator {
     onComplete: (success: boolean) => void,
   ): void {
     const transition = connectGalleryDetailTransition()
+    const revision: number = transition.revision()
+    const current = (): boolean => transition.revision() === revision &&
+      transition.phase === GalleryDetailTransitionPhase.OPEN
     const componentId: string = transition.beginSourceRecapture()
     if (componentId.length === 0) {
       onComplete(false)
@@ -155,7 +208,7 @@ export class GalleryDetailTransitionCoordinator {
 
     const finishAfterHiddenFrame: (success: boolean) => void = (success: boolean): void => {
       uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback((): void => {
-        onComplete(success)
+        onComplete(success && current())
       }))
     }
     const fail: (reason: string) => void = (reason: string): void => {
@@ -171,7 +224,9 @@ export class GalleryDetailTransitionCoordinator {
         cardSnapshot.release().catch((_releaseError: Error) => {})
         cardSnapshot = undefined
       }
-      transition.cancelSourceRecapture(componentId)
+      if (current()) {
+        transition.cancelSourceRecapture(componentId)
+      }
       DiagnosticLogger.info(
         'gallery-detail-transition',
         'source_recapture_failed',
@@ -179,7 +234,7 @@ export class GalleryDetailTransitionCoordinator {
       )
       finishAfterHiddenFrame(false)
     }
-    const captureSourceSurface: () => void = (): void => {
+    const captureSourceSurface = async (): Promise<void> => {
       if (
         transition.independentPopSurfaceActive ||
         transition.sourceSurfaceComponentId.length === 0 ||
@@ -200,8 +255,8 @@ export class GalleryDetailTransitionCoordinator {
           sourceSurfaceRect.windowOffset.y - rootRect.windowOffset.y,
         )
         if (sourceSurfaceWidth > 0 && sourceSurfaceHeight > 0) {
-          currentSourceSnapshot = uiContext.getComponentSnapshot()
-            .getSync(transition.sourceSurfaceComponentId, { waitUntilRenderFinished: true })
+          currentSourceSnapshot = await uiContext.getComponentSnapshot()
+            .get(transition.sourceSurfaceComponentId, { waitUntilRenderFinished: true })
         }
       } catch (surfaceError) {
         DiagnosticLogger.info(
@@ -212,11 +267,15 @@ export class GalleryDetailTransitionCoordinator {
         )
       }
     }
-    const completeAfterSourceHidden: () => void = (): void => {
+    const completeAfterSourceHidden = async (): Promise<void> => {
       try {
-        captureSourceSurface()
+        if (!current()) {
+          fail('route_cancelled')
+          return
+        }
+        await captureSourceSurface()
         if (
-          cardSnapshot === undefined ||
+          !current() || cardSnapshot === undefined ||
           (!transition.independentPopSurfaceActive &&
             (currentSourceSnapshot === undefined ||
               sourceSurfaceWidth <= 0 ||
@@ -274,11 +333,19 @@ export class GalleryDetailTransitionCoordinator {
         fail(`${error}`)
       }
     }
-    const captureCard: () => void = (): void => {
+    const captureCard = async (): Promise<void> => {
       try {
-        cardSnapshot = uiContext.getComponentSnapshot()
-          .getSync(componentId, { waitUntilRenderFinished: true })
-        if (!transition.hideSourceForSurfaceCapture(componentId)) {
+        if (!current()) {
+          fail('route_cancelled')
+          return
+        }
+        cardSnapshot = await uiContext.getComponentSnapshot()
+          .get(componentId, { waitUntilRenderFinished: true })
+        let hidden: boolean = false
+        if (current()) {
+          UIUtils.applySync((): void => { hidden = transition.hideSourceForSurfaceCapture(componentId) })
+        }
+        if (!hidden) {
           fail('source_hide_before_surface_capture_failed')
           return
         }
@@ -298,8 +365,12 @@ export class GalleryDetailTransitionCoordinator {
     // Rendering the retained source behind the still-opaque detail page gives ComponentUtils and
     // ComponentSnapshot the actual post-rotation card. No coordinate rotation or cached portrait
     // aspect is inferred here.
-    uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback((): void => {
+    uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback(async (): Promise<void> => {
       try {
+        if (!current()) {
+          fail('route_cancelled')
+          return
+        }
         const rootRect = uiContext.getComponentUtils().getRectangleById('nexte-root-navigation')
         const sourceRect = uiContext.getComponentUtils().getRectangleById(componentId)
         rootWidth = uiContext.px2vp(rootRect.size.width)
@@ -308,7 +379,9 @@ export class GalleryDetailTransitionCoordinator {
         sourceHeight = uiContext.px2vp(sourceRect.size.height)
         sourceX = uiContext.px2vp(sourceRect.windowOffset.x - rootRect.windowOffset.x)
         sourceY = uiContext.px2vp(sourceRect.windowOffset.y - rootRect.windowOffset.y)
-        if (rootWidth <= 0 || rootHeight <= 0 || sourceWidth <= 0 || sourceHeight <= 0) {
+        if (rootWidth <= 0 || rootHeight <= 0 || sourceWidth <= 0 || sourceHeight <= 0 ||
+          sourceX >= rootWidth || sourceY >= rootHeight ||
+          sourceX + sourceWidth <= 0 || sourceY + sourceHeight <= 0) {
           fail('invalid_current_geometry')
           return
         }
@@ -328,14 +401,18 @@ export class GalleryDetailTransitionCoordinator {
             fail('invalid_current_cover_geometry')
             return
           }
-          coverSnapshot = uiContext.getComponentSnapshot()
-            .getSync(transition.sourceCoverComponentId, { waitUntilRenderFinished: true })
+          coverSnapshot = await uiContext.getComponentSnapshot()
+            .get(transition.sourceCoverComponentId, { waitUntilRenderFinished: true })
         }
 
         if (transition.isCoverExpand() && transition.preserveSourceCoverBackground) {
           uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback((): void => {
             uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback((): void => {
-              transition.hideSourceCoverForRecapture()
+              if (!current()) {
+                fail('route_cancelled')
+                return
+              }
+              UIUtils.applySync((): void => { transition.hideSourceCoverForRecapture() })
               uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback(captureCard))
             }))
           }))
@@ -416,7 +493,7 @@ export class GalleryDetailTransitionCoordinator {
     return `${scope}-${mode}-surface`
   }
 
-  static open(
+  static async open(
     uiContext: UIContext,
     componentId: string,
     galleryId: string,
@@ -424,183 +501,168 @@ export class GalleryDetailTransitionCoordinator {
     sourceCoverComponentId: string = '',
     coverUrl: string = '',
     sourceSurfaceComponentId: string = '',
-  ): void {
-    if (GalleryDetailTransitionCoordinator.opening) {
+    sourceRadius: number = ThemeConstants.RADIUS_CARD,
+  ): Promise<void> {
+    if (GalleryDetailTransitionCoordinator.openingPreparation !== 0) {
       return
     }
+    const navStack = connectNavStack()
     const transition = connectGalleryDetailTransition()
     const selectedMode: string = connectGalleryDetailTransitionSettings().mode
-    if (selectedMode === GalleryDetailTransitionMode.SYSTEM || connectNavStack().isSplitMode) {
-      openDetail()
-      return
-    }
-    if (!transition.beginRouteContext()) {
+    if (selectedMode === GalleryDetailTransitionMode.SYSTEM || navStack.isSplitMode ||
+      !transition.beginRouteContext()) {
       openDetail()
       return
     }
 
-    GalleryDetailTransitionCoordinator.opening = true
-    let transitionMode: string = selectedMode
-    let cardSnapshot: image.PixelMap | undefined = undefined
-    let coverSnapshot: image.PixelMap | undefined = undefined
-    try {
-      const rect = uiContext.getComponentUtils().getRectangleById(componentId)
-      const rootRect = uiContext.getComponentUtils().getRectangleById('nexte-root-navigation')
-      const targetWidth: number = uiContext.px2vp(rootRect.size.width)
-      const targetHeight: number = uiContext.px2vp(rootRect.size.height)
-      const sourceWidth: number = uiContext.px2vp(rect.size.width)
-      const sourceHeight: number = uiContext.px2vp(rect.size.height)
-      const sourceX: number = uiContext.px2vp(rect.windowOffset.x - rootRect.windowOffset.x)
-      const sourceY: number = uiContext.px2vp(rect.windowOffset.y - rootRect.windowOffset.y)
-      let coverX: number = sourceX
-      let coverY: number = sourceY
-      let coverWidth: number = sourceWidth
-      let coverHeight: number = sourceHeight
-      let preserveSourceCoverBackground: boolean = false
-      if (targetWidth <= 0 || targetHeight <= 0 || sourceWidth <= 0 || sourceHeight <= 0) {
-        GalleryDetailTransitionCoordinator.opening = false
-        transition.finishRouteContext()
+    const preparation: number = ++GalleryDetailTransitionCoordinator.preparationSeed
+    GalleryDetailTransitionCoordinator.openingPreparation = preparation
+    const revision: number = transition.revision()
+    const navigationRevision: number = navStack.navigationRevision
+    const ownsPreparation = (): boolean => transition.revision() === revision &&
+      GalleryDetailTransitionCoordinator.openingPreparation === preparation
+    const sourceIsCurrent = (): boolean => navStack.navigationRevision === navigationRevision
+    const current = (): boolean => ownsPreparation() && sourceIsCurrent() && !navStack.isSplitMode
+    const snapshot = uiContext.getComponentSnapshot()
+    const frame = (): Promise<void> => new Promise<void>((resolve): void => {
+      GalleryDetailTransitionCoordinator.afterFrame(uiContext, resolve)
+    })
+    const fallback = (): void => {
+      if (!ownsPreparation()) {
+        return
+      }
+      UIUtils.applySync((): void => { transition.finishRouteContext() })
+      GalleryDetailTransitionCoordinator.openingPreparation = 0
+      if (sourceIsCurrent()) {
         openDetail()
+      }
+    }
+    const timeout: number = setTimeout(fallback, SOURCE_CAPTURE_TIMEOUT_MS)
+    let card: image.PixelMap | undefined = undefined
+    let cover: image.PixelMap | undefined = undefined
+    let source: image.PixelMap | undefined = undefined
+
+    try {
+      const geometry = uiContext.getComponentUtils()
+      const root = geometry.getRectangleById('nexte-root-navigation')
+      const rect = geometry.getRectangleById(componentId)
+      const rootWidth: number = uiContext.px2vp(root.size.width)
+      const rootHeight: number = uiContext.px2vp(root.size.height)
+      const width: number = uiContext.px2vp(rect.size.width)
+      const height: number = uiContext.px2vp(rect.size.height)
+      const x: number = uiContext.px2vp(rect.windowOffset.x - root.windowOffset.x)
+      const y: number = uiContext.px2vp(rect.windowOffset.y - root.windowOffset.y)
+      if (rootWidth <= 0 || rootHeight <= 0 || width <= 0 || height <= 0) {
+        fallback()
         return
       }
 
-      if (
-        transitionMode === GalleryDetailTransitionMode.COVER_EXPAND &&
-        sourceCoverComponentId.length > 0
-      ) {
+      let mode: string = selectedMode
+      let coverX: number = x
+      let coverY: number = y
+      let coverWidth: number = width
+      let coverHeight: number = height
+      let preserveBackground: boolean = false
+      if (mode === GalleryDetailTransitionMode.COVER_EXPAND) {
         try {
-          const coverRect = uiContext.getComponentUtils().getRectangleById(sourceCoverComponentId)
+          const coverRect = geometry.getRectangleById(sourceCoverComponentId)
           coverWidth = uiContext.px2vp(coverRect.size.width)
           coverHeight = uiContext.px2vp(coverRect.size.height)
-          coverX = uiContext.px2vp(coverRect.windowOffset.x - rootRect.windowOffset.x)
-          coverY = uiContext.px2vp(coverRect.windowOffset.y - rootRect.windowOffset.y)
+          coverX = uiContext.px2vp(coverRect.windowOffset.x - root.windowOffset.x)
+          coverY = uiContext.px2vp(coverRect.windowOffset.y - root.windowOffset.y)
           if (coverWidth <= 0 || coverHeight <= 0) {
-            transitionMode = GalleryDetailTransitionMode.SEAMLESS
-          } else {
-            coverSnapshot = uiContext.getComponentSnapshot()
-              .getSync(sourceCoverComponentId, { waitUntilRenderFinished: true })
-            try {
-              const coverBackgroundComponentId: string = `${sourceCoverComponentId}-background`
-              const coverBackgroundRect = uiContext.getComponentUtils()
-                .getRectangleById(coverBackgroundComponentId)
-              preserveSourceCoverBackground = coverBackgroundRect.size.width > 0 &&
-                coverBackgroundRect.size.height > 0
-            } catch (_backgroundError) {
-              preserveSourceCoverBackground = false
-            }
+            throw new Error('cover_not_rendered')
           }
-        } catch (error) {
-          DiagnosticLogger.info(
-            'gallery-detail-transition',
-            'cover_snapshot_fallback',
-            `gid=${galleryId} source=${sourceCoverComponentId} error=${error}`,
-          )
-          transitionMode = GalleryDetailTransitionMode.SEAMLESS
+          cover = await snapshot.get(sourceCoverComponentId, { waitUntilRenderFinished: true })
+          try {
+            const background = geometry.getRectangleById(`${sourceCoverComponentId}-background`)
+            preserveBackground = background.size.width > 0 && background.size.height > 0
+          } catch {
+            // A cover without a separate letterbox layer uses the card remainder.
+          }
+        } catch {
+          mode = GalleryDetailTransitionMode.SEAMLESS
         }
-      } else if (transitionMode === GalleryDetailTransitionMode.COVER_EXPAND) {
-        transitionMode = GalleryDetailTransitionMode.SEAMLESS
+      }
+      if (!current()) {
+        fallback()
+        return
+      }
+      card = await snapshot.get(componentId, { waitUntilRenderFinished: true })
+      if (!current()) {
+        fallback()
+        return
+      }
+      const capturedCard: image.PixelMap = card
+      UIUtils.applySync((): void => {
+        transition.beginSourceHandoff(mode, componentId, sourceCoverComponentId, sourceSurfaceComponentId,
+          preserveBackground, `${componentId}-detail-cover`, x, y, width, height, capturedCard, coverX, coverY,
+          coverWidth, coverHeight, ThemeConstants.THUMB_RADIUS, cover, coverUrl)
+      })
+      card = undefined
+      cover = undefined
+      if (preserveBackground) {
+        let replacement: image.PixelMap | undefined = undefined
+        try {
+          replacement = await snapshot.get(componentId, { waitUntilRenderFinished: true })
+        } catch {
+          // The original card remains available to protect the handoff.
+        }
+        if (!current()) {
+          replacement?.release().catch((_error: Error) => {})
+          fallback()
+          return
+        }
+        UIUtils.applySync((): void => {
+          transition.completePreservedSourceCardSnapshot(componentId, replacement)
+        })
       }
 
-      cardSnapshot = uiContext.getComponentSnapshot()
-        .getSync(componentId, { waitUntilRenderFinished: true })
-      transition.beginSourceHandoff(
-        transitionMode,
-        componentId,
-        sourceCoverComponentId,
-        sourceSurfaceComponentId,
-        preserveSourceCoverBackground,
-        `${componentId}-detail-cover`,
-        sourceX,
-        sourceY,
-        sourceWidth,
-        sourceHeight,
-        cardSnapshot,
-        coverX,
-        coverY,
-        coverWidth,
-        coverHeight,
-        ThemeConstants.THUMB_RADIUS,
-        coverSnapshot,
-        coverUrl,
-      )
-      cardSnapshot = undefined
-      coverSnapshot = undefined
-      const captureRootAndOpen: () => void = (): void => {
-        let sourceSnapshot: image.PixelMap | undefined = undefined
-        try {
-          sourceSnapshot = uiContext.getComponentSnapshot()
-            .getSync('nexte-root-navigation', { waitUntilRenderFinished: true })
-          transition.prepare(
-            galleryId,
-            Math.max(0.08, Math.min(1, sourceWidth / targetWidth)),
-            Math.max(0.08, Math.min(1, sourceHeight / targetHeight)),
-            sourceX + sourceWidth / 2 - targetWidth / 2,
-            sourceY + sourceHeight / 2 - targetHeight / 2,
-            ThemeConstants.RADIUS_CARD,
-            targetWidth,
-            targetHeight,
-            sourceSnapshot,
-          )
-          sourceSnapshot = undefined
-          DiagnosticLogger.info(
-            'gallery-detail-transition',
-            'snapshots_ready',
-            `gid=${galleryId} source=${componentId}`,
-          )
-        } catch (error) {
-          if (sourceSnapshot !== undefined) {
-            sourceSnapshot.release().catch((_releaseError: Error) => {})
-          }
-          DiagnosticLogger.info(
-            'gallery-detail-transition',
-            'source_snapshot_failed',
-            `gid=${galleryId} source=${componentId} error=${error}`,
-          )
+      await frame()
+      if (!current()) {
+        fallback()
+        return
+      }
+      source = await snapshot.get('nexte-root-navigation', { waitUntilRenderFinished: true })
+      if (!current()) {
+        fallback()
+        return
+      }
+      const currentRoot = geometry.getRectangleById('nexte-root-navigation')
+      const currentCard = geometry.getRectangleById(componentId)
+      if (root.size.width !== currentRoot.size.width || root.size.height !== currentRoot.size.height ||
+        rect.windowOffset.x !== currentCard.windowOffset.x || rect.windowOffset.y !== currentCard.windowOffset.y ||
+        rect.size.width !== currentCard.size.width || rect.size.height !== currentCard.size.height) {
+        fallback()
+        return
+      }
+      const capturedSource: image.PixelMap = source
+      UIUtils.applySync((): void => {
+        transition.prepare(galleryId,
+          Math.max(0.08, Math.min(1, width / rootWidth)), Math.max(0.08, Math.min(1, height / rootHeight)),
+          x + width / 2 - rootWidth / 2, y + height / 2 - rootHeight / 2, sourceRadius, rootWidth, rootHeight,
+          capturedSource)
+      })
+      source = undefined
+      GalleryDetailTransitionCoordinator.openingPreparation = 0
+      openDetail()
+      setTimeout((): void => {
+        if (transition.revision() === revision && transition.phase === GalleryDetailTransitionPhase.OPENING &&
+          transition.routeDestinationId.length === 0) {
           transition.finishRouteContext()
         }
-        GalleryDetailTransitionCoordinator.opening = false
-        openDetail()
-      }
-      if (preserveSourceCoverBackground) {
-        uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback((): void => {
-          let backgroundCardSnapshot: image.PixelMap | undefined = undefined
-          try {
-            backgroundCardSnapshot = uiContext.getComponentSnapshot()
-              .getSync(componentId, { waitUntilRenderFinished: true })
-            transition.completePreservedSourceCardSnapshot(componentId, backgroundCardSnapshot)
-            backgroundCardSnapshot = undefined
-          } catch (error) {
-            if (backgroundCardSnapshot !== undefined) {
-              backgroundCardSnapshot.release().catch((_releaseError: Error) => {})
-            }
-            DiagnosticLogger.info(
-              'gallery-detail-transition',
-              'background_card_snapshot_fallback',
-              `gid=${galleryId} source=${componentId} error=${error}`,
-            )
-            transition.completePreservedSourceCardSnapshot(componentId, undefined)
-          }
-          uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback(captureRootAndOpen))
-        }))
-      } else {
-        uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback(captureRootAndOpen))
-      }
-      return
+      }, SOURCE_CAPTURE_TIMEOUT_MS)
     } catch (error) {
-      if (cardSnapshot !== undefined) {
-        cardSnapshot.release().catch((_releaseError: Error) => {})
+      DiagnosticLogger.info('gallery-detail-transition', 'snapshot_failed', `gid=${galleryId} error=${error}`)
+      fallback()
+    } finally {
+      clearTimeout(timeout)
+      card?.release().catch((_error: Error) => {})
+      cover?.release().catch((_error: Error) => {})
+      source?.release().catch((_error: Error) => {})
+      if (GalleryDetailTransitionCoordinator.openingPreparation === preparation) {
+        GalleryDetailTransitionCoordinator.openingPreparation = 0
       }
-      if (coverSnapshot !== undefined) {
-        coverSnapshot.release().catch((_releaseError: Error) => {})
-      }
-      DiagnosticLogger.info(
-        'gallery-detail-transition',
-        'snapshot_failed',
-        `gid=${galleryId} source=${componentId} error=${error}`,
-      )
-      GalleryDetailTransitionCoordinator.opening = false
-      transition.finishRouteContext()
     }
-    openDetail()
   }
 }

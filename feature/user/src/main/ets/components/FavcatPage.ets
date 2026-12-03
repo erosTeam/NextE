@@ -560,13 +560,6 @@ export struct FavcatPage {
     )
   }
 
-  private galleryDetailSourceSurfaceId(): string {
-    return GalleryDetailTransitionCoordinator.sourceSurfaceId(
-      this.galleryDetailTransitionScope,
-      this.listMode.mode,
-    )
-  }
-
   private openGalleryDetail(g: EhGallery): void {
     GalleryDetailTransitionCoordinator.open(
       this.getUIContext(),
@@ -577,7 +570,8 @@ export struct FavcatPage {
       },
       this.galleryDetailSourceCoverId(g),
       g.thumbUrl,
-      this.galleryDetailSourceSurfaceId(),
+      GalleryDetailTransitionCoordinator.ROOT_TABS_SURFACE_ID,
+      this.listMode.mode === ListMode.GRID ? ThemeConstants.THUMB_RADIUS : ThemeConstants.RADIUS_CARD,
     )
   }
 
@@ -672,18 +666,14 @@ export struct FavcatPage {
             this.vm.dataSource,
             (g: EhGallery, index: number) => {
               GridItem() {
-                GalleryDetailTransitionSourceSlot({
-                  sourceComponentId: this.galleryDetailSourceId(g),
-                }) {
-                  GalleryGridCard({
-                    gallery: g,
-                    selected: this.isGallerySelected(g),
-                    transitionCoverId: this.galleryDetailSourceCoverId(g),
-                  })
-                    .reuse({ reuseId: () => galleryGridReuseId(g) })
-                }
+                GalleryGridCard({
+                  gallery: g,
+                  selected: this.isGallerySelected(g),
+                  transitionSourceId: this.galleryDetailSourceId(g),
+                  transitionCoverId: this.galleryDetailSourceCoverId(g),
+                })
+                  .reuse({ reuseId: () => galleryGridReuseId(g) })
               }
-              .id(this.galleryDetailSourceId(g))
               .onAppear(() => {
                 this.loadMoreIfTailAppeared(index)
               })
@@ -1020,7 +1010,6 @@ export struct FavcatPage {
     }
     .width('100%')
     .height('100%')
-    .id(this.galleryDetailSourceSurfaceId())
     .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
   }
 }

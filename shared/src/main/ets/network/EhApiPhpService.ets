@@ -500,7 +500,7 @@ export class EhApiPhpService {
    * merges all `gmetadata` results. Used to enrich a sparse seed (URL paste / deep link) before the
    * heavier detail page parse. Throws on a non-200 so the caller can fall back to the detail fetch.
    */
-  static async galleryData(base: string, items: EhGallery[]): Promise<EhGallery[]> {
+  static async galleryData(base: string, items: EhGallery[], isCurrent: () => boolean = () => true): Promise<EhGallery[]> {
     const pairs: string[][] = []
     items.forEach((it: EhGallery) => {
       if (it.gid.length > 0 && it.token.length > 0) {
@@ -512,6 +512,9 @@ export class EhApiPhpService {
     }
     const out: EhGallery[] = []
     for (let i: number = 0; i < pairs.length; i += GDATA_BATCH) {
+      if (!isCurrent()) {
+        return []
+      }
       const group: string[][] = pairs.slice(i, i + GDATA_BATCH)
       const req: GDataRequest = new GDataRequest()
       req.gidlist = group

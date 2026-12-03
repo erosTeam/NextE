@@ -486,6 +486,7 @@ export struct GallerySearchPage {
       this.galleryDetailSourceCoverId(g),
       g.thumbUrl,
       this.galleryDetailSourceSurfaceId(),
+      this.listMode.mode === ListMode.GRID ? ThemeConstants.THUMB_RADIUS : ThemeConstants.RADIUS_CARD,
     )
   }
 
@@ -1062,17 +1063,13 @@ export struct GallerySearchPage {
                 this.vm.dataSource,
                 (g: EhGallery, index: number) => {
                   GridItem() {
-                    GalleryDetailTransitionSourceSlot({
-                      sourceComponentId: this.galleryDetailSourceId(g),
-                    }) {
-                      GalleryGridCard({
-                        gallery: g,
-                        transitionCoverId: this.galleryDetailSourceCoverId(g),
-                      })
-                        .reuse({ reuseId: () => galleryGridReuseId(g) })
-                    }
+                    GalleryGridCard({
+                      gallery: g,
+                      transitionSourceId: this.galleryDetailSourceId(g),
+                      transitionCoverId: this.galleryDetailSourceCoverId(g),
+                    })
+                      .reuse({ reuseId: () => galleryGridReuseId(g) })
                   }
-                  .id(this.galleryDetailSourceId(g))
                   .onAppear(() => {
                     this.loadMoreIfTailAppeared(index)
                   })
@@ -1370,7 +1367,6 @@ export struct GallerySearchPage {
         }
         .width('100%')
         .height('100%')
-        .id(this.galleryDetailSourceSurfaceId())
       }
       .width('100%')
       .height('100%')
@@ -1382,6 +1378,7 @@ export struct GallerySearchPage {
         showClose: false,
       }))
     }
+    .id(this.galleryDetailSourceSurfaceId())
     .titleBar(this.searchTitleBar())
     .dynamicHideTitleBar({
       hideTitleArea: true,

@@ -2,6 +2,7 @@ import { EhGallery } from '../model/EhGallery'
 import { EhConstants } from '../constants/EhConstants'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhThumbnail } from './EhThumbnail'
+import { GalleryDetailTransitionSourceSlot } from './GalleryDetailTransitionSourceSlot'
 import {
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
@@ -48,6 +49,7 @@ export struct GalleryGridCard {
   @Require @Param gallery: EhGallery;
   @Param selected: boolean = false;
   @Param transitionCoverId: string = '';
+  @Param transitionSourceId: string = '';
 
   private metaText(): string {
     if (this.gallery.postTime.length > 0) {
@@ -111,6 +113,7 @@ export struct GalleryGridCard {
     .width('100%')
     .borderRadius(ThemeConstants.THUMB_RADIUS)
     .clip(true)
+    .id(this.transitionSourceId)
   }
 
   @Builder
@@ -144,7 +147,10 @@ export struct GalleryGridCard {
 
   build() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      this.Cover()
+      // The caption remains part of the list background, even when it initiated the transition.
+      GalleryDetailTransitionSourceSlot({ sourceComponentId: this.transitionSourceId }) {
+        this.Cover()
+      }
       this.Info()
     }
     .width('100%')

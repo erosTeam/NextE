@@ -99,10 +99,25 @@ export class EhGallery {
   // mutations replace the EhGallery object, so each immutable row instance can memoize its key.
   // copy()/merge()/parser revival intentionally create a new instance and therefore a fresh cache.
   private renderKeyCache: string = ''
+  // Cloud favorites can resolve a missing name after their rows are displayed. Copies used for
+  // tag translation share the same lookup. The function is omitted from serialized page caches.
+  private favoriteUploaderLookup?: () => string
 
   constructor(gid: string = '', token: string = '') {
     this.gid = gid
     this.token = token
+  }
+
+  setFavoriteUploaderLookup(lookup: () => string): void {
+    this.favoriteUploaderLookup = lookup
+  }
+
+  displayUploader(): string {
+    const name: string = this.uploader.trim()
+    if (name.length > 0) {
+      return name === '(Disowned)' ? '' : name
+    }
+    return this.favoriteUploaderLookup?.() ?? ''
   }
 
   /** Title to render: English primary, Japanese fallback (caller may invert per setting). */
@@ -242,6 +257,7 @@ export class EhGallery {
     g.japaneseTitle = this.japaneseTitle
     g.category = this.category
     g.uploader = this.uploader
+    g.favoriteUploaderLookup = this.favoriteUploaderLookup
     g.posted = this.posted
     g.postTime = this.postTime
     g.language = this.language

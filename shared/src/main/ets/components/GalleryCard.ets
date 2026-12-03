@@ -214,24 +214,29 @@ export struct GalleryCard {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
 
-        // Uploader sits right under the title (eros_fe placement). A fav note (favorites scope) replaces
-        // the uploader when there is no uploader, emphasized.
-        Text(
-          this.gallery.uploader.length > 0
-            ? this.gallery.uploader
-            : this.gallery.favNote.length > 0
-              ? $r('app.string.gallery_fav_note', this.gallery.favNote)
-              : '',
-        )
-          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-          .fontColor(
-            this.gallery.uploader.length === 0 && this.gallery.favNote.length > 0
-              ? $r('sys.color.font_emphasize')
-              : $r('sys.color.font_secondary'),
-          )
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
+        if (this.gallery.displayUploader().length > 0) {
+          Text(this.gallery.displayUploader())
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .onClick(() => {
+              connectSearchAction().publishUploader(this.gallery.displayUploader())
+            })
+        } else if (this.gallery.favNote.length === 0) {
+          Text('')
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .width('100%')
+        }
+        // The name can arrive after the card is visible. Keep the user's note visible in either state.
+        if (this.gallery.favNote.length > 0) {
+          Text($r('app.string.gallery_fav_note', this.gallery.favNote))
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .fontColor($r('sys.color.font_emphasize'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .width('100%')
+        }
 
         // Middle (tags). FIXED: the tag block fills the uniform row's slack and CLIPS overflow so the row
         // stays one cover height with the meta foot-anchored (eros_fe's fixed-height tag waterfall truncates

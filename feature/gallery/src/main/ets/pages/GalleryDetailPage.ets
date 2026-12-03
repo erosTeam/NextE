@@ -3038,7 +3038,7 @@ export struct GalleryDetailPage {
               }
             },
             onUploader: (name: string) => {
-              this.searchUploader(name)
+              connectSearchAction().publishUploader(name)
             },
           })
         }
@@ -3077,7 +3077,7 @@ export struct GalleryDetailPage {
                 this.openComments()
               },
               onAuthor: (name: string) => {
-                this.searchUploader(name)
+                connectSearchAction().publishUploader(name)
               },
             })
           }
@@ -3255,6 +3255,7 @@ export struct GalleryDetailPage {
             .objectFit(ImageFit.Fill)
             .syncLoad(true)
             .opacity(this.galleryDetailTransition.cardOpacity)
+            .transition(TransitionEffect.IDENTITY)
             .hitTestBehavior(HitTestMode.None)
         }
         Stack() {
@@ -3355,8 +3356,6 @@ export struct GalleryDetailPage {
       x: this.galleryDetailTransition.isCoverExpand() ? 0 : this.galleryDetailTransition.translateX,
       y: this.galleryDetailTransition.isCoverExpand() ? 0 : this.galleryDetailTransition.translateY,
     })
-    .borderRadius(this.galleryDetailTransition.isCoverExpand() ? 0 : this.galleryDetailTransition.radius)
-    .clip(this.galleryDetailTransition.eligible && !this.galleryDetailTransition.isCoverExpand())
     .onDisAppear(() => {
       this.releaseGalleryDetailBackToTopWorkspace()
     })
@@ -3402,17 +3401,6 @@ export struct GalleryDetailPage {
       return
     }
     connectSearchAction().publishQuery(`title:"${short}"`)
-  }
-
-  // Tap an uploader / comment author → search their uploads. eros_fe QUOTES namespaced searches
-  // (goSearchPageWithParam → `uploader:"name"`), so a multi-word username matches exactly instead of
-  // tokenizing into separate terms. Same bus; consistent with openSimilar's quoted title.
-  private searchUploader(name: string): void {
-    const n: string = name.trim()
-    if (n.length === 0) {
-      return
-    }
-    connectSearchAction().publishQuery(`uploader:"${n}"`)
   }
 
   @Builder

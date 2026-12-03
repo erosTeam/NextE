@@ -27,6 +27,7 @@ function actual(relative) {
 }
 const { EhConstants } = actual('shared/src/main/ets/constants/EhConstants.ets')
 const { EhGalleryListParser } = actual('shared/src/main/ets/parser/EhGalleryListParser.ets')
+const { EhGallery } = actual('shared/src/main/ets/model/EhGallery.ets')
 const errors = actual('shared/src/main/ets/network/EhError.ets')
 const classifier = actual('shared/src/main/ets/network/EhErrorClassifier.ets')
 const favcats = actual('shared/src/main/ets/parser/EhFavcatListParser.ets')
@@ -53,7 +54,7 @@ const query = { isEx: true, source: '', next: '', prev: '', seek: '', tl: 11, pa
   requireTorrent: false, showExpunged: false, disableLanguageFilter: false,
   disableUploaderFilter: false, disableTagFilter: false, applyToplistHiddenUserTags: false }
 const favorites = { isEx: true, favcat: 'a', next: '', prev: '', seek: '', page: -1, from: '', search: '', order: '' }
-function fixture(reply, profileReady = true) {
+function fixture(reply, profileReady = true, galleryData = null) {
   const calls = []
   let currentScope = true
   const get = async (url, once) => {
@@ -61,32 +62,82 @@ function fixture(reply, profileReady = true) {
     const response = await reply(url, calls.length, { expireScope: () => { currentScope = false } })
     return typeof response === 'string' ? { statusCode: 200, body: response } : response
   }
-  const context = { exports: {}, require: name => {
+  const context = { exports: {}, ObservedV2() {}, Trace() {}, require: name => {
     if (name === './EhHttpClient') return { EhHttpClient: { getInstance: () => ({
       getText: url => get(url, false), getTextOnce: url => get(url, true),
     }) } }
     if (name === '../services/EhAppProfileService') return { EhAppProfileService: { ensureSelected: async () => profileReady, listFailure: () => new errors.EhError(errors.EhErrorKind.RateLimited, 'fixture profile rate limit') } }
     if (name === './EhError') return errors
+    if (name === './EhApiPhpService') return { EhApiPhpService: { galleryData } }
     if (name === './EhErrorClassifier') return classifier
     if (name === '../constants/EhConstants') return { EhConstants }
     if (name === '../parser/EhGalleryListParser') return { EhGalleryListParser }
     if (name === '../parser/EhGalleryListParseTask') return { EhGalleryListParseTask: { parse: async html => EhGalleryListParser.parse(html) } }
     if (name === '../parser/EhFavcatListParser') return favcats
     if (name === '../services/UserTagContextService') return { UserTagContextService: {
-      captureActiveRequest: () => ({}), isCurrentScope: () => currentScope,
+      captureActiveRequest: () => ({ isEx: true }),
+      isCurrentScope: () => currentScope,
+      isCurrentAuthenticated: () => currentScope && galleryData !== null,
     } }
+    if (name === '../diagnostics/DiagnosticLogger') return { DiagnosticLogger: { info() {} } }
     return {}
   } }
   vm.runInNewContext(ts.transpileModule(apiSource, { compilerOptions: {
-    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+    module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, experimentalDecorators: true,
   } }).outputText, context)
   const api = context.exports.EhApiService.getInstance()
   // Isolate transport/layout parsing from independent local filtering and tag-color caches.
   api.filterHidden = list => list
   api.filterLocalBlocked = list => list
   api.registerInlineTagColors = list => list
-  return { api, calls }
+  return { api, calls, expireScope: () => { currentScope = false } }
 }
+
+test('cloud favorites display before gdata and preserve notes and the uploader read from HTML', async () => {
+  let complete
+  const pendingMetadata = new Promise(resolve => { complete = resolve })
+  const html = compact.replace(
+    'Neutral fixture 111</div></a></td>',
+    'Neutral fixture 111</div></a><div class="glfnote">Note: keep me</div>' +
+      '<a href="https://exhentai.org/uploader/known">known</a></td>',
+  )
+  const { api } = fixture(() => html, true, async (_base, missing) => {
+    assert.deepEqual(Array.from(missing, row => row.gid), ['222'])
+    return pendingMetadata
+  })
+  const list = await api.getFavoritesList(favorites)
+  const translatedCopy = list.gallerys[1].copy()
+  assert.equal(list.gallerys[0].displayUploader(), 'known')
+  assert.equal(list.gallerys[0].favNote, 'keep me')
+  assert.equal(translatedCopy.displayUploader(), '')
+  const match = new EhGallery('222', 'a1b2')
+  match.uploader = 'person with spaces'
+  const differentToken = new EhGallery('222', 'other')
+  differentToken.uploader = 'wrong person'
+  complete([match, differentToken])
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(list.gallerys[1].displayUploader(), match.uploader)
+  assert.equal(translatedCopy.displayUploader(), match.uploader)
+  assert.equal(JSON.parse(JSON.stringify(translatedCopy)).uploader, '')
+})
+
+test('late, failed and disowned gdata responses leave the favorites page usable', async () => {
+  for (const outcome of ['late', 'fail', 'disowned']) {
+    let complete
+    let fail
+    const metadata = new Promise((resolve, reject) => { complete = resolve; fail = reject })
+    const { api, expireScope } = fixture(() => compact, true, () => metadata)
+    const list = await api.getFavoritesList(favorites)
+    const match = new EhGallery('111', 'a1b2')
+    match.uploader = outcome === 'disowned' ? '(Disowned)' : 'old account result'
+    if (outcome === 'late') expireScope()
+    if (outcome === 'fail') fail(new Error('fixture metadata failure'))
+    else complete([match])
+    await new Promise(resolve => setImmediate(resolve))
+    assertTwoCovers(list)
+    assert.equal(list.gallerys[0].displayUploader(), '')
+  }
+})
 function assertTwoCovers(list) {
   assert.deepEqual(Array.from(list.gallerys, gallery => gallery.gid), ['111', '222'])
   assert.deepEqual(Array.from(list.gallerys, gallery => gallery.thumbUrl), [imageUrl(111), imageUrl(222)])

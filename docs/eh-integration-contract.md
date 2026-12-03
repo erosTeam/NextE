@@ -39,6 +39,8 @@ NextE 通过 **Cookie 鉴权 + HTML/JSON 抓取**对接 E-Hentai / ExHentai(无 
 
 ## parser 清单(每页型 → model)
 
+- 云收藏优先用 HTML 中的上传者，首屏与分页可以先呈现。只读 `gdata` 按页补查缺失字段，使用同一账号、站点和完整 `gid + token` 对应结果。补查只更新卡片显示的名字，收藏备注与分页仍由收藏 HTML 提供。普通卡和简洁卡的名字沿详情页的 `uploader:"名字"` 入口发起当前站点的全站搜索。
+
 `EhGalleryListParser`→`GalleryList`;`EhGalleryDetailParser`→`EhGallery`(header);`EhGalleryCommentParser`→`EhComment[]`;`EhGalleryTagsParser`→`TagGroup[]`;`EhGalleryImageParser`→`EhGalleryImage[]`(**3 种缩略图布局**:`#gdt>div.gdtm` sprite / `#gdt>div.gdtl` / `#gdt>a`,全支持);`EhImagePageParser`(paraImage + paraShowPageJson);`EhApiJsonParser`(gmetadata/showpage/imagedispatch);`EhUconfigParser`→`EhSettings`;`EhMyTagsParser`;`EhFavoritesParser`;`EhArchiverParser`;`EhTorrentParser`;`EhUserProfileParser`;`EhAdvanceSearchParser`(URL query 解码)。
 
 **必须原样照抄并 verify-live 的魔法常量**:评分 `(80-x)/16 - (y==21?0.5:0)`;详情 favcat `(pos-2)/19`;列表 favcat 按边框色对照 `favCat` 映射。重解析走 TaskPool worker(只传可序列化数据)。
