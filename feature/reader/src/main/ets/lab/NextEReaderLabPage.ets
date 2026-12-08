@@ -377,8 +377,10 @@ export struct NextEReaderLabPage {
   }
 
   private canToggleSessionSuperResolution(): boolean {
-    return this.request.preferencesReadWrite && this.installedSessionModel.length > 0 &&
-      this.readMode.superResolutionModel === this.installedSessionModel
+    // A saved off setting hides the HD indicator entirely. A saved on setting keeps it visible while
+    // a session long-press turns it off, so the user can toggle the same session back on.
+    return this.readMode.superResolutionEnabled && this.request.preferencesReadWrite &&
+      this.installedSessionModel.length > 0 && this.readMode.superResolutionModel === this.installedSessionModel
   }
 
   private toggleSessionSuperResolution(): void {
