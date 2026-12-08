@@ -638,6 +638,5 @@ struct TabSelectRow {
         (option: SelectOption) => option.value,
       )
     }
-    .backgroundColor($r('app.color.card_background'))
   }
 }

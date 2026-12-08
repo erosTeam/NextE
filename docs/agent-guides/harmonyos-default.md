@@ -50,6 +50,8 @@
 - 系统沉浸材质半模态里的公共分组卡片沿用 Koma 的 50% 不透明度，仅作用于卡片填充。浅色和深色分别使用 NextE 自己的卡片底色。页面内联 builder 若跨组件边界则显式传入半模态场景，旧系统、普通页面和显式指定的底色使用原色。依据 [Koma 半模态卡片](https://github.com/honjow/Koma/commit/d97125d6) 与 [阅读分组场景](https://github.com/honjow/Koma/commit/8e6d8b72)。
 - 一个 ArkUI 触发节点只拥有一个 `bindMenu` 或 `bindSheet`；弹层必须绑定到实际触发按钮，不用
   脱离触发节点的代理容器。
+- 原生菜单默认保留系统背板，不得在 `Menu` 容器或菜单选项中自作主张设置背景色、背景图或额外背景层；
+  不透明背景会遮挡系统效果。只有用户明确允许改变菜单外观时才可覆盖。现有系统材质配置不因此变更。
 - 原生动画由状态变化驱动；复杂子树可用 `renderGroup(true)`。动画期间避免频繁改变 width、
   height、padding、margin 等布局属性。
 

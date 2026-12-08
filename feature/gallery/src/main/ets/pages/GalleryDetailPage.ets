@@ -3475,7 +3475,6 @@ export struct GalleryDetailPage {
       this.DownloadVariantMenuItem(false)
       this.DownloadVariantMenuItem(true)
     }
-    .backgroundColor($r('app.color.card_background'))
   }
 
   @Builder

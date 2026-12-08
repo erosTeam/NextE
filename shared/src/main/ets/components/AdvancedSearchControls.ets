@@ -179,7 +179,6 @@ export struct AdvancedSearchControls {
         (opt: RatingOption) => `${opt.value}`,
       )
     }
-    .backgroundColor($r('app.color.card_background'))
   }
 
   @Builder

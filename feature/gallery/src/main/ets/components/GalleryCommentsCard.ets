@@ -2247,7 +2247,6 @@ export struct GalleryCommentsCard {
           this.publishBlock(c, COMMENT_BLOCK_ACTION_CONTENT)
         })
     }
-    .backgroundColor($r('app.color.card_background'))
   }
 
   @Builder

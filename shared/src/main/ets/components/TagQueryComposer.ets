@@ -448,6 +448,5 @@ export struct TagRow {
         },
       })
     }
-    .backgroundColor($r('app.color.card_background'))
   }
 }
