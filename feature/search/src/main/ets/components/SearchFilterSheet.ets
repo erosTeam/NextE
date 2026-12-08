@@ -17,16 +17,14 @@ import {
   SEARCH_SCOPE_FAVORITE,
   SEARCH_SCOPE_GALLERY,
   SEARCH_SCOPE_WATCHED,
-  SegmentButtonTheme,
+  NextESegmentedControl,
   ThemeDisplayState,
   connectThemeDisplay,
 } from 'shared'
 import { common } from '@kit.AbilityKit'
-import { LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI'
 import { SearchSessionState } from '../state/SearchSessionState'
 
 const SEGMENT_HEIGHT: number = 44
-const SEGMENT_PADDING_V: number = 8
 const FORM_FONT_SIZE: number = ThemeConstants.FONT_SIZE_TITLE
 
 /**
@@ -41,13 +39,14 @@ export struct SearchFilterSheet {
   @Local fav: FavSelectionState = connectFavSelection();
   @Local private themeDisplay: ThemeDisplayState = connectThemeDisplay();
   @Param session: SearchSessionState = new SearchSessionState();
-  @Local private scopeItems: SegmentButtonV2Items = new SegmentButtonV2Items([{ text: '' }, { text: '' }, { text: '' }]);
   @Event onClose: () => void = () => {};
 
-  aboutToAppear(): void {
-    this.scopeItems[0].text = AppStrings.get('search_scope_gallery')
-    this.scopeItems[1].text = AppStrings.get('search_scope_watched')
-    this.scopeItems[2].text = AppStrings.get('search_scope_favorite')
+  private scopeLabels(): string[] {
+    return [
+      AppStrings.get('search_scope_gallery'),
+      AppStrings.get('search_scope_watched'),
+      AppStrings.get('search_scope_favorite'),
+    ]
   }
 
   private bumpApplySeq(): void {
@@ -181,31 +180,15 @@ export struct SearchFilterSheet {
     }) {
       ListItem() {
         Column({ space: ThemeConstants.SPACE_MD }) {
-          TabSegmentButtonV2({
-            items: this.scopeItems,
+          NextESegmentedControl({
+            labels: this.scopeLabels(),
             selectedIndex: this.scopeIndex(),
-            enableStateAnimation: true,
-            itemFontSize: LengthMetrics.vp(FORM_FONT_SIZE),
-            itemSelectedFontSize: LengthMetrics.vp(FORM_FONT_SIZE),
-            itemFontWeight: FontWeight.Medium,
-            itemSelectedFontWeight: FontWeight.Bold,
-            buttonBackgroundColor: SegmentButtonTheme.tabButtonBackground(this.themeDisplay.effectiveDark),
-            itemSelectedBackgroundColor:
-              SegmentButtonTheme.tabSelectedItemBackground(this.themeDisplay.effectiveDark),
-            itemFontColor: SegmentButtonTheme.itemFont(this.themeDisplay.effectiveDark),
-            itemSelectedFontColor: SegmentButtonTheme.tabSelectedItemFont(this.themeDisplay.effectiveDark),
-            onItemClicked: (index: number) => {
+            controlHeight: SEGMENT_HEIGHT,
+            effectiveDark: this.themeDisplay.effectiveDark,
+            select: (index: number): void => {
               this.setScope(this.scopeForIndex(index))
             },
-            itemPadding: {
-              top: LengthMetrics.vp(SEGMENT_PADDING_V),
-              bottom: LengthMetrics.vp(SEGMENT_PADDING_V),
-              start: LengthMetrics.vp(8),
-              end: LengthMetrics.vp(8),
-            },
           })
-            .width('100%')
-            .constraintSize({ minHeight: SEGMENT_HEIGHT })
           if (this.session.scope === SEARCH_SCOPE_FAVORITE) {
             Text($r('app.string.filter_favorite_scope_hint'))
               .fontSize(ThemeConstants.FONT_SIZE_CAPTION)

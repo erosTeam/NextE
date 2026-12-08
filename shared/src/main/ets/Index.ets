@@ -4,6 +4,7 @@
 // theme
 export { ThemeConstants } from './theme/ThemeConstants'
 export { SegmentButtonTheme } from './theme/SegmentButtonTheme'
+export { NextESegmentedControl } from './components/NextESegmentedControl'
 
 // constants
 export { StorageKeys } from './constants/StorageKeys'

@@ -1,10 +1,9 @@
 import { common } from '@kit.AbilityKit'
-import { LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI'
 import { AppStrings } from '../i18n/AppStrings'
 import { AppColorFavoritesSettings } from '../settings/AppColorFavoritesSettings'
 import { AppColorFavoritesState, connectAppColorFavorites } from '../state/AppColorFavoritesState'
 import { connectThemeDisplay, ThemeDisplayState } from '../state/AppearanceState'
-import { SegmentButtonTheme } from '../theme/SegmentButtonTheme'
+import { NextESegmentedControl } from './NextESegmentedControl'
 import { ThemeConstants } from '../theme/ThemeConstants'
 
 const COLOR_PICKER_MODE_GRID: number = 0
@@ -27,7 +26,6 @@ export struct AppColorPicker {
   @Param disabled: boolean = false
   @Event colorChange?: (color: string) => void
   @Local private mode: number = COLOR_PICKER_MODE_GRID
-  @Local private modeItems: SegmentButtonV2Items = new SegmentButtonV2Items([{ text: '' }, { text: '' }]);
   @Local private draftHue: number = 210;
   @Local private draftSaturation: number = 80;
   @Local private draftBrightness: number = 100;
@@ -38,8 +36,11 @@ export struct AppColorPicker {
   @Local private themeDisplay: ThemeDisplayState = connectThemeDisplay();
 
   aboutToAppear(): void {
-    this.syncModeLabels()
     this.syncDraftFromExternalColor()
+  }
+
+  private modeLabels(): string[] {
+    return [AppStrings.get('color_picker_grid'), AppStrings.get('color_picker_sliders')]
   }
 
   @Monitor('color')
@@ -72,26 +73,14 @@ export struct AppColorPicker {
       }
       .width('100%')
 
-      TabSegmentButtonV2({
-        items: this.modeItems,
+      NextESegmentedControl({
+        labels: this.modeLabels(),
         selectedIndex: this.mode,
-        enableStateAnimation: true,
-        buttonBackgroundColor: SegmentButtonTheme.tabButtonBackground(this.themeDisplay.effectiveDark),
-        itemSelectedBackgroundColor:
-          SegmentButtonTheme.tabSelectedItemBackground(this.themeDisplay.effectiveDark),
-        itemFontColor: SegmentButtonTheme.itemFont(this.themeDisplay.effectiveDark),
-        itemSelectedFontColor: SegmentButtonTheme.tabSelectedItemFont(this.themeDisplay.effectiveDark),
-        onItemClicked: (index: number) => {
+        effectiveDark: this.themeDisplay.effectiveDark,
+        select: (index: number): void => {
           this.mode = index
         },
-        itemPadding: {
-          top: LengthMetrics.vp(6),
-          bottom: LengthMetrics.vp(6),
-          start: LengthMetrics.vp(8),
-          end: LengthMetrics.vp(8),
-        },
       })
-        .width('100%')
 
       if (this.mode === COLOR_PICKER_MODE_GRID) {
         this.ColorGrid()
@@ -371,11 +360,6 @@ export struct AppColorPicker {
         })
     }
     .width('100%')
-  }
-
-  private syncModeLabels(): void {
-    this.modeItems[0].text = AppStrings.get('color_picker_grid')
-    this.modeItems[1].text = AppStrings.get('color_picker_sliders')
   }
 
   private emitColor(color: string): void {

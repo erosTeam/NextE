@@ -1,7 +1,7 @@
 import { appMenuOptions } from 'shared'
 import { HdsNavDestination } from '@kit.UIDesignKit'
 import { common } from '@kit.AbilityKit'
-import { KeyboardAvoidMode, LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI'
+import { KeyboardAvoidMode } from '@kit.ArkUI'
 import {
   ThemeConstants,
   ListRowDivider,
@@ -41,7 +41,7 @@ import {
   PROFILE_TYPE_WATCHED,
   PROFILE_TYPE_TOPLIST,
   PROFILE_TYPE_FAVORITE,
-  SegmentButtonTheme,
+  NextESegmentedControl,
   ThemeDisplayState,
   connectThemeDisplay,
 } from 'shared'
@@ -109,22 +109,21 @@ export struct TabEditPage {
   @Local private themeDisplay: ThemeDisplayState = connectThemeDisplay();
   // ns:text -> translated display name for the added tag rows (resolved async as searchText changes).
   @Local private trans: Map<string, string> = new Map<string, string>();
-  @Local private periodItems: SegmentButtonV2Items = new SegmentButtonV2Items([
-    { text: '' },
-    { text: '' },
-    { text: '' },
-    { text: '' },
-  ]);
 
   private ctx(): common.UIAbilityContext {
     return this.getUIContext().getHostContext() as common.UIAbilityContext
   }
 
+  private periodLabels(): string[] {
+    return [
+      AppStrings.get('toplist_all'),
+      AppStrings.get('toplist_year'),
+      AppStrings.get('toplist_month'),
+      AppStrings.get('toplist_yesterday'),
+    ]
+  }
+
   aboutToAppear(): void {
-    this.periodItems[0].text = AppStrings.get('toplist_all')
-    this.periodItems[1].text = AppStrings.get('toplist_year')
-    this.periodItems[2].text = AppStrings.get('toplist_month')
-    this.periodItems[3].text = AppStrings.get('toplist_yesterday')
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.RESIZE)
   }
 
@@ -495,31 +494,14 @@ export struct TabEditPage {
               Column() {
                 SectionHeader({ title: $r('app.string.tab_toplist_period') })
                 GroupedListSection() {
-                  TabSegmentButtonV2({
-                    items: this.periodItems,
+                  NextESegmentedControl({
+                    labels: this.periodLabels(),
                     selectedIndex: this.periodIndex(),
-                    enableStateAnimation: true,
-                    itemFontSize: LengthMetrics.vp(ThemeConstants.FONT_SIZE_BODY),
-                    itemSelectedFontSize: LengthMetrics.vp(ThemeConstants.FONT_SIZE_BODY),
-                    buttonBackgroundColor:
-                      SegmentButtonTheme.tabButtonBackground(this.themeDisplay.effectiveDark),
-                    itemSelectedBackgroundColor:
-                      SegmentButtonTheme.tabSelectedItemBackground(this.themeDisplay.effectiveDark),
-                    itemFontColor: SegmentButtonTheme.itemFont(this.themeDisplay.effectiveDark),
-                    itemSelectedFontColor:
-                      SegmentButtonTheme.tabSelectedItemFont(this.themeDisplay.effectiveDark),
-                    onItemClicked: (index: number) => {
+                    effectiveDark: this.themeDisplay.effectiveDark,
+                    select: (index: number): void => {
                       this.toplistTl = this.periodForIndex(index)
                     },
                   })
-                    .width('100%')
-                    .constraintSize({ minHeight: 44 })
-                    .padding({
-                      left: ThemeConstants.SPACE_SM,
-                      right: ThemeConstants.SPACE_SM,
-                      top: ThemeConstants.SPACE_SM,
-                      bottom: ThemeConstants.SPACE_SM,
-                    })
                 }
               }
               .alignItems(HorizontalAlign.Start)

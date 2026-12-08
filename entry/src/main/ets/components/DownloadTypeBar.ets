@@ -5,13 +5,12 @@ import {
   DownloadViewState,
   DownloadViewType,
   DOWNLOAD_SELECTOR_BAR_HEIGHT,
-  SegmentButtonTheme,
+  NextESegmentedControl,
   ThemeDisplayState,
   ThemeConstants,
   connectDownloadView,
   connectThemeDisplay,
 } from 'shared'
-import { LengthMetrics, SegmentButtonV2Items, TabSegmentButtonV2 } from '@kit.ArkUI'
 import { DownloadPinnedTaskGroupHeader } from 'download'
 
 /**
@@ -22,7 +21,6 @@ import { DownloadPinnedTaskGroupHeader } from 'download'
 export struct DownloadTypeBar {
   @Local private downloadView: DownloadViewState = connectDownloadView();
   @Local private themeDisplay: ThemeDisplayState = connectThemeDisplay();
-  @Local private items: SegmentButtonV2Items = new SegmentButtonV2Items([{ text: '' }, { text: '' }]);
 
   private updateHdsSelectorBoundary(area: Area): void {
     this.downloadView.hdsSelectorBottomY = (area.globalPosition.y as number) + (area.height as number)
@@ -60,31 +58,20 @@ export struct DownloadTypeBar {
       })
     } else {
       Row() {
-        TabSegmentButtonV2({
-          items: this.segmentItems(),
+        NextESegmentedControl({
+          labels: this.segmentLabels(),
           selectedIndex: this.selectedIndex(),
-          enableStateAnimation: true,
-          itemFontSize: LengthMetrics.vp(ThemeConstants.FONT_SIZE_BODY),
-          itemSelectedFontSize: LengthMetrics.vp(ThemeConstants.FONT_SIZE_BODY),
-          itemFontWeight: FontWeight.Medium,
-          itemSelectedFontWeight: FontWeight.Bold,
-          buttonBackgroundColor: SegmentButtonTheme.tabButtonBackground(this.themeDisplay.effectiveDark),
-          itemSelectedBackgroundColor:
-            SegmentButtonTheme.tabSelectedItemBackground(this.themeDisplay.effectiveDark),
-          itemFontColor: SegmentButtonTheme.itemFont(this.themeDisplay.effectiveDark),
-          itemSelectedFontColor: SegmentButtonTheme.tabSelectedItemFont(this.themeDisplay.effectiveDark),
-          itemPadding: {
-            top: LengthMetrics.vp(ThemeConstants.SPACE_XS),
-            bottom: LengthMetrics.vp(ThemeConstants.SPACE_XS),
-            start: LengthMetrics.vp(ThemeConstants.SPACE_MD),
-            end: LengthMetrics.vp(ThemeConstants.SPACE_MD),
-          },
-          onItemClicked: (index: number) => {
+          controlHeight: DOWNLOAD_SELECTOR_BAR_HEIGHT - 2 * ThemeConstants.SPACE_XS,
+          controlWidth: ThemeConstants.COMPACT_SEGMENT_BUTTON_WIDTH,
+          effectiveDark: this.themeDisplay.effectiveDark,
+          // Same fixed HDS title slot Koma puts its immersive segments in: the switcher stays
+          // above the scrolling queue and the system supplies the title material.
+          immersiveTitle: true,
+          select: (index: number): void => {
             this.setSelectedIndex(index)
           },
         })
           .enabled(!this.downloadView.batchBusy)
-          .width(ThemeConstants.COMPACT_SEGMENT_BUTTON_WIDTH)
       }
       .width('100%')
       .height('100%')
@@ -106,12 +93,8 @@ export struct DownloadTypeBar {
     return this.downloadView.viewType === DownloadViewType.ARCHIVER ? 1 : 0
   }
 
-  private segmentItems(): SegmentButtonV2Items {
-    this.items = new SegmentButtonV2Items([
-      { text: AppStrings.get('tab_gallery') },
-      { text: AppStrings.get('download_archiver') },
-    ])
-    return this.items
+  private segmentLabels(): string[] {
+    return [AppStrings.get('tab_gallery'), AppStrings.get('download_archiver')]
   }
 
   private setSelectedIndex(index: number): void {
