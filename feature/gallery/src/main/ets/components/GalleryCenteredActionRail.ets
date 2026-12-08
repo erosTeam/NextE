@@ -1,3 +1,4 @@
+import { UIUtils } from '@kit.ArkUI'
 import {
   ActionHandEdgeState,
   connectActionHandEdge,
@@ -183,14 +184,17 @@ struct GalleryCenteredActionRail {
       onFinish: () => {
         if (this.disposed || this.revision !== revision) return
         // Both endpoints are fully outside the clipped viewport. The hop has no visible screen path.
-        this.getUIContext().animateTo({ duration: 0 }, () => {
+        UIUtils.applySync(() => {
           this.visibleEdge = this.actionEdge.edge
           this.flightOffset = this.outsideX(this.visibleEdge) - this.restX(this.visibleEdge)
         })
         this.enterEdge(revision)
       },
     }, () => {
-      this.flightOffset = this.outsideX(this.visibleEdge) - this.restX(this.visibleEdge)
+      // V2 monitors defer UI updates; commit the end position inside animateTo so the exit animates.
+      UIUtils.applySync(() => {
+        this.flightOffset = this.outsideX(this.visibleEdge) - this.restX(this.visibleEdge)
+      })
     })
   }
 
