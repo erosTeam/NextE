@@ -3,7 +3,9 @@ import { preferences } from '@kit.ArkData'
 import { AppStorageV2 } from '@kit.ArkUI'
 import { ReaderImageEffects } from '@reader-kit/ui'
 import { ReaderDisplaySettings, normalizeReaderDisplaySettings, parseReaderDisplaySettings,
-  ReaderFilterBlendMode, readerDisplayDimOpacity } from '../model/ReaderDisplaySettings'
+  ReaderFilterBlendMode, readerDisplayDimOpacity, ReaderPaperTexturePreset,
+  READER_PAPER_TEXTURE_MAX_STRENGTH } from '../model/ReaderDisplaySettings'
+import { READER_PAPER_TEXTURES, ReaderPaperTextureOption } from '../model/ReaderPaperTextures'
 
 const STORE_NAME: string = 'nexte_settings'
 const KEY_DISPLAY_SETTINGS: string = 'reader.displaySettings'
@@ -81,6 +83,8 @@ export class ReaderDisplayState {
     next.grayscale = store.getSync(key + 'grayscale', next.grayscale) as boolean
     next.inverted = store.getSync(key + 'inverted', next.inverted) as boolean
     next.hdrBrightness = store.getSync(key + 'hdrBrightness', next.hdrBrightness) as boolean
+    next.paperTexture = store.getSync(key + 'paperTexture', next.paperTexture) as ReaderPaperTexturePreset
+    next.paperTextureStrength = store.getSync(key + 'paperTextureStrength', next.paperTextureStrength) as number
     return normalizeReaderDisplaySettings(next)
   }
 
@@ -133,6 +137,14 @@ export class ReaderDisplayState {
       store.putSync(key + 'hdrBrightness', next.hdrBrightness)
       changed = true
     }
+    if (previous.paperTexture !== next.paperTexture) {
+      store.putSync(key + 'paperTexture', next.paperTexture)
+      changed = true
+    }
+    if (previous.paperTextureStrength !== next.paperTextureStrength) {
+      store.putSync(key + 'paperTextureStrength', next.paperTextureStrength)
+      changed = true
+    }
     return changed
   }
 
@@ -160,5 +172,22 @@ export function readerImageEffects(settings: ReaderDisplaySettings): ReaderImage
       settings.blendMode === 'lighten' ? BlendMode.LIGHTEN : settings.blendMode === 'darken' ? BlendMode.DARKEN :
         BlendMode.SRC_OVER
   effects.dimOpacity = readerDisplayDimOpacity(settings)
+  const paper: ReaderPaperTextureOption | undefined =
+    READER_PAPER_TEXTURES.find((option: ReaderPaperTextureOption): boolean => option.preset === settings.paperTexture)
+  const strength: number = settings.paperTextureStrength / READER_PAPER_TEXTURE_MAX_STRENGTH
+  effects.paperTexture = paper?.texture
+  effects.paperTextureOpacity = strength
+  if (paper?.tone !== undefined && strength > 0) {
+    // Multiplying each channel makes white read as paper without adding light to ink.
+    const red: number = 1 - strength * (1 - paper.tone[0] / 255)
+    const green: number = 1 - strength * (1 - paper.tone[1] / 255)
+    const blue: number = 1 - strength * (1 - paper.tone[2] / 255)
+    effects.paperColorFilter = new ColorFilter([
+      red, 0, 0, 0, 0,
+      0, green, 0, 0, 0,
+      0, 0, blue, 0, 0,
+      0, 0, 0, 1, 0,
+    ])
+  }
   return effects
 }

@@ -1,7 +1,9 @@
 import { SymbolGlyphModifier } from '@kit.ArkUI'
 import { common } from '@kit.AbilityKit'
 import { readerHdrBrightnessAvailable } from '@reader-kit/ui'
-import { ReaderDisplaySettings, ReaderFilterBlendMode, normalizeReaderDisplaySettings } from '../model/ReaderDisplaySettings'
+import { ReaderDisplaySettings, ReaderFilterBlendMode, normalizeReaderDisplaySettings,
+  ReaderPaperTexturePreset, READER_PAPER_TEXTURE_MAX_STRENGTH } from '../model/ReaderDisplaySettings'
+import { READER_PAPER_TEXTURES, ReaderPaperTextureOption } from '../model/ReaderPaperTextures'
 import { connectReaderDisplay, ReaderDisplayState } from '../state/ReaderDisplayState'
 import { AppStrings } from '../i18n/AppStrings'
 import { ThemeConstants } from '../theme/ThemeConstants'
@@ -9,6 +11,13 @@ import { ConciseListRow } from './ConciseListRow'
 import { GroupedListSection } from './GroupedListSection'
 import { ReaderSettingOption } from './ReaderSettingOption'
 import { ListRowDivider } from './ListRowDivider'
+
+const PAPER_TEXTURE_PREVIEW_HEIGHT: number = 64
+const PAPER_TEXTURE_COLUMNS: number = 2
+const PAPER_TEXTURE_ROWS: ReaderPaperTextureOption[][] = []
+for (let start = 0; start < READER_PAPER_TEXTURES.length; start += PAPER_TEXTURE_COLUMNS) {
+  PAPER_TEXTURE_ROWS.push(READER_PAPER_TEXTURES.slice(start, start + PAPER_TEXTURE_COLUMNS))
+}
 
 @ComponentV2
 export struct ReaderDisplaySettingsContent {
@@ -41,7 +50,8 @@ export struct ReaderDisplaySettingsContent {
       else if (field === 'red') next.red = value
       else if (field === 'green') next.green = value
       else if (field === 'blue') next.blue = value
-      else next.alpha = value
+      else if (field === 'alpha') next.alpha = value
+      else if (field === 'paper_strength') next.paperTextureStrength = value
     }, mode === SliderChangeMode.End || mode === SliderChangeMode.Click)
   }
 
@@ -62,9 +72,76 @@ export struct ReaderDisplaySettingsContent {
 
   private hasVisibleFavorite(): boolean {
     return this.shown('brightnessEnabled') || (this.display.effective().brightnessEnabled && this.shown('brightness')) ||
+      this.shown('paperTexture') || (this.display.effective().paperTexture !== ReaderPaperTexturePreset.Off &&
+        this.shown('paper_strength')) ||
       this.shown('filterEnabled') || (this.display.effective().filterEnabled &&
         ['red', 'green', 'blue', 'alpha', 'blendMode'].some((key: string): boolean => this.shown(key))) ||
       this.shown('grayscale') || this.shown('inverted') || (this.hdrAvailable && this.shown('hdrBrightness'))
+  }
+
+  @Builder
+  private PaperOption(option: ReaderPaperTextureOption) {
+    Button({ type: ButtonType.Normal, stateEffect: true }) {
+      Column({ space: ThemeConstants.SPACE_XS }) {
+        Stack({ alignContent: Alignment.TopEnd }) {
+          Image(option.preview).width('100%').height(PAPER_TEXTURE_PREVIEW_HEIGHT).objectFit(ImageFit.Cover)
+          if (this.display.effective().paperTexture === option.preset) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+              .fontColor([Color.White])
+              .fontWeight(FontWeight.Bold)
+              .padding(ThemeConstants.SPACE_XS)
+              .backgroundColor(ThemeConstants.BRAND_PRIMARY)
+              .borderRadius(ThemeConstants.RADIUS_ROUND)
+              .margin(ThemeConstants.SPACE_XS)
+          }
+        }.width('100%').borderRadius(ThemeConstants.THUMB_RADIUS).clip(true)
+        Text(AppStrings.get(option.label)).fontSize(ThemeConstants.FONT_SIZE_BODY)
+          .fontColor(ThemeConstants.TEXT_PRIMARY).textAlign(TextAlign.Center)
+      }.width('100%')
+    }
+    .layoutWeight(1)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .id('reader-paper-' + option.preset)
+    .accessibilityText(AppStrings.get(option.label))
+    .accessibilitySelected(this.display.effective().paperTexture === option.preset)
+    .onClick((): void => {
+      if (this.display.effective().paperTexture !== option.preset) {
+        this.change((next): void => { next.paperTexture = option.preset })
+      }
+    })
+  }
+
+  @Builder
+  private PaperTextureControls() {
+    if (this.shown('paperTexture') ||
+      (this.display.effective().paperTexture !== ReaderPaperTexturePreset.Off && this.shown('paper_strength'))) {
+      GroupedListSection({ inModal: this.inModal }) {
+        if (this.shown('paperTexture')) {
+          ReaderSettingOption({ settingKey: 'filter-paperTexture', favoriteList: this.favoriteKeys !== null,
+            longPressEnabled: this.favoritesEnabled, onFavorite: this.onFavorite }) {
+            ConciseListRow({ title: AppStrings.get('reader_display_paper_texture'), showChevron: false })
+          }
+          Column({ space: ThemeConstants.SPACE_SM }) {
+            ForEach(PAPER_TEXTURE_ROWS, (row: ReaderPaperTextureOption[]) => {
+              Row({ space: ThemeConstants.SPACE_SM }) {
+                ForEach(row, (option: ReaderPaperTextureOption) => { this.PaperOption(option) },
+                  (option: ReaderPaperTextureOption): string => option.preset)
+                if (row.length < PAPER_TEXTURE_COLUMNS) {
+                  Blank().layoutWeight(PAPER_TEXTURE_COLUMNS - row.length)
+                }
+              }.width('100%')
+            }, (row: ReaderPaperTextureOption[]): string => row[0].preset)
+          }.width('100%').padding({ left: ThemeConstants.SPACE_LG, right: ThemeConstants.SPACE_LG,
+            bottom: ThemeConstants.SPACE_SM })
+        }
+        if (this.display.effective().paperTexture !== ReaderPaperTexturePreset.Off) {
+          this.SliderOption('paper_strength', this.display.effective().paperTextureStrength, 0,
+            READER_PAPER_TEXTURE_MAX_STRENGTH)
+        }
+      }
+    }
   }
 
   @Builder
@@ -97,6 +174,7 @@ export struct ReaderDisplaySettingsContent {
             }
           }
         }
+        this.PaperTextureControls()
         if (this.shown('filterEnabled') || (this.display.effective().filterEnabled &&
           ['red', 'green', 'blue', 'alpha', 'blendMode'].some((key: string): boolean => this.shown(key)))) {
           GroupedListSection({ inModal: this.inModal }) {

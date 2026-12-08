@@ -1,6 +1,20 @@
 /** Display-only settings, with optional per-gallery overrides. Never enter image preparation or export. */
 export type ReaderFilterBlendMode = 'default' | 'multiply' | 'screen' | 'overlay' | 'lighten' | 'darken'
 
+export enum ReaderPaperTexturePreset {
+  Off = 'off',
+  Fine = 'fine',
+  Fiber = 'fiber',
+  Newsprint = 'newsprint',
+  Cotton = 'cotton',
+  Bamboo = 'bamboo',
+  Aged = 'aged',
+}
+
+export const READER_PAPER_TEXTURE_MAX_STRENGTH: number = 100
+const DEFAULT_PAPER_TEXTURE_STRENGTH: number = 40
+const PAPER_TEXTURE_PRESET_IDS: Set<string> = new Set<string>(Object.values(ReaderPaperTexturePreset))
+
 export class ReaderDisplaySettings {
   brightnessEnabled: boolean = false
   brightness: number = 0
@@ -14,6 +28,9 @@ export class ReaderDisplaySettings {
   inverted: boolean = false
   /** Shared-reader kit auto HDR brightening (opt-in, paged/continuous leaves). */
   hdrBrightness: boolean = false
+  /** Shared-reader kit paper texture (opt-in, repeats over decoded page pixels). */
+  paperTexture: ReaderPaperTexturePreset = ReaderPaperTexturePreset.Off
+  paperTextureStrength: number = DEFAULT_PAPER_TEXTURE_STRENGTH
 }
 
 function bounded(value: number, min: number, max: number): number {
@@ -35,6 +52,12 @@ export function normalizeReaderDisplaySettings(value?: ReaderDisplaySettings): R
   next.grayscale = value.grayscale === true
   next.inverted = value.inverted === true
   next.hdrBrightness = value.hdrBrightness === true
+  if (PAPER_TEXTURE_PRESET_IDS.has(value.paperTexture)) {
+    next.paperTexture = value.paperTexture
+  }
+  if (Number.isFinite(value.paperTextureStrength)) {
+    next.paperTextureStrength = bounded(value.paperTextureStrength, 0, READER_PAPER_TEXTURE_MAX_STRENGTH)
+  }
   return next
 }
 
