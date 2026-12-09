@@ -549,27 +549,10 @@ const ok = (name, cond) => {
     join(ROOT, 'feature/reader/src/main/ets/viewmodel/ReaderViewModel.ets'),
     'utf8',
   )
-  const readerPageSrc = readFileSync(
-    join(ROOT, 'feature/reader/src/main/ets/pages/ReaderPage.ets'),
-    'utf8',
-  )
   const readerTransitionCoordinatorSrc = readFileSync(
     join(ROOT, 'shared/src/main/ets/navigation/ReaderThumbnailTransitionCoordinator.ets'),
     'utf8',
   )
-  const loadingStageSrc = readerPageSrc.match(
-    /struct ReaderLoadingStage \{[\s\S]*?\n}\n\n@ComponentV2\nstruct ReaderImageBlockedOverlay/,
-  )?.[0] ?? ''
-  ok('transition loading background stays inside the existing ReaderLoadingStage',
-    /@Param showTransitionBackground: boolean = false/.test(loadingStageSrc) &&
-    /Text\(this\.hasProgress\(\) \? this\.progressPercent\(\) : this\.label\)/.test(loadingStageSrc) &&
-    /backgroundBlurStyle\(BlurStyle\.BACKGROUND_THIN\)/.test(loadingStageSrc) &&
-    /borderRadius\(ThemeConstants\.RADIUS_CARD\)/.test(loadingStageSrc) &&
-    !/READER_TRANSITION_LOADING_PANEL_HEIGHT/.test(loadingStageSrc) &&
-    !/this\.hasProgress\(\) \? this\.progressPercent\(\) : '0%'/.test(loadingStageSrc))
-  ok('opening transition entry and image-level loading calls opt into the optional background',
-    (readerPageSrc.match(/showTransitionBackground: this\.readerThumbnailTransition\.readerOpeningProxyVisible\(\)/g) ?? [])
-      .length === 4)
   ok('the root-owned shared route atomically transfers an already composed image while legacy keeps its fade',
     /if \(transition\.closeProxyOwnedByRoot\(\)\) \{[\s\S]*?postFrameCallback\([\s\S]*?transition\.startOpeningHandoff\(\)[\s\S]*?transition\.finishOpeningHandoff\(\)/.test(
       readerTransitionCoordinatorSrc,
@@ -580,9 +563,6 @@ const ok = (name, cond) => {
     (readerTransitionCoordinatorSrc.match(
       /ReaderThumbnailTransitionCoordinator\.startOpeningHandoff\(uiContext, transition\)/g,
     ) ?? []).length === 2)
-  ok('all Reader image surfaces use the transition-owned image opacity above the opening proxy',
-    (readerPageSrc.match(/this\.imageLoaded \? this\.readerThumbnailTransition\.readerImageOpacity\(this\.image\.page\) : 0/g) ?? [])
-      .length === 3)
   const readerTransitionStateSrc = readFileSync(
     join(ROOT, 'shared/src/main/ets/state/ReaderThumbnailTransitionState.ets'),
     'utf8',
@@ -638,18 +618,8 @@ const ok = (name, cond) => {
     join(ROOT, 'shared/src/main/ets/state/ReaderOverlayNavigationState.ets'),
     'utf8',
   )
-  const sessionMethod = readerPageSrc.match(/private startReaderSession\([\s\S]*?\n  }\n\n  private requestReaderKeyFocus/)?.[0] ?? ''
-  const presentationMethod = readerPageSrc.match(/onReaderPresentationSettled\(\): void \{[\s\S]*?\n  }\n\n  @Monitor\('vm\.currentIndex'/)?.[0] ?? ''
-  const pageChangedMethod = readerPageSrc.match(/onPageChanged\(\): void \{[\s\S]*?\n  }\n\n  @Monitor\('readMode\.superResolutionEnabled'/)?.[0] ?? ''
-  ok('reader session defers page 1 and every selected initial page until presentation settles',
-    /this\.readerReady = true[\s\S]*?presentationSettledFor\(p\.gid\)[\s\S]*?this\.publishReaderProgress\(targetIndex\)/.test(sessionMethod))
-  ok('presentation-settled monitor publishes the initialized page in the middle interval',
-    /@Monitor\('readerThumbnailTransition\.presentationEpoch'\)/.test(readerPageSrc) &&
-    /this\.readerReady[\s\S]*?this\.readerRouteVisible[\s\S]*?!this\.readerClosing[\s\S]*?presentationSettledFor\(this\.params\.gid\)[\s\S]*?publishReaderProgress\(this\.vm\.currentIndex\)/.test(presentationMethod))
-  ok('reader page changes persist only after presentation settles',
-    /presentationSettledFor\(this\.params\.gid\)[\s\S]*?this\.publishReaderProgress\(this\.vm\.currentIndex\)/.test(pageChangedMethod))
-  ok('reader de-duplicates only identical consecutive progress writes',
-    /private publishReaderProgress\(index: number\): void \{[\s\S]*?this\.lastPublishedProgressIndex === index[\s\S]*?this\.lastPublishedProgressIndex = index[\s\S]*?GalleryReadProgressSettings\.setIndex/.test(readerPageSrc))
+  // The shared host's observation cadence and exit flush are exercised by
+  // test_reader_runtime_preferences.mjs.
   // Hard timing bans: the writer may publish only after Reader has stably covered Detail and before
   // close begins. Detail can safely read the reactive state directly because the publisher owns the
   // timing gate; moving that gate to click/start or close/return previously regressed behavior.
@@ -664,8 +634,6 @@ const ok = (name, cond) => {
   ok('page-index persistence starts immediately instead of waiting for the metadata debounce',
     /static setIndex\([\s\S]*?markDirty\(state, gid\)[\s\S]*?requestImmediatePersist\(context\)/.test(settingsSrc) &&
     /private static async drainImmediatePersists\([\s\S]*?while \(GalleryReadProgressSettings\.immediatePersistRequested\)[\s\S]*?await GalleryReadProgressSettings\.persist/.test(settingsSrc))
-  ok('reader disappearance still drains the final dirty snapshot',
-    /aboutToDisappear\(\): void \{[\s\S]*?GalleryReadProgressSettings\.flush\(this\.hostContext\(\)\)/.test(readerPageSrc))
   ok('reader init clamps the start index', /const total: number = this\.totalPages\(\)[\s\S]*this\.currentIndex = total > 0 \? Math\.min\(startIndex, total - 1\) : 0/.test(vmSrc))
 }
 

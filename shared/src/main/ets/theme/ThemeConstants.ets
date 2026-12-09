@@ -177,6 +177,10 @@ export class ThemeConstants {
     ThemeConstants.DOWNLOAD_TASK_ACTION_SIZE - ThemeConstants.SPACE_XS
   static readonly DOWNLOAD_TASK_PROGRESS_HEIGHT: number = 4
   static readonly ARCHIVER_BALANCE_BADGE_SIZE: number = 18
+  // Segment plate height for the shared NextESegmentedControl, copied from Koma's ThemeConstants.
+  // Koma's BUTTON_HEIGHT (40) is what its segment uses; NextE's BUTTON_HEIGHT (46) is reserved for
+  // primary action buttons, so the segment keeps its own named height.
+  static readonly SEGMENT_CONTROL_HEIGHT: number = 40
   // Compact width for two-item segmented controls hosted in title bars, matching the V2Next HDS pattern.
   static readonly COMPACT_SEGMENT_BUTTON_WIDTH: number = 216
   // HDS defaults its split navigation bar to 240vp, which is too narrow for NextE's gallery cards,

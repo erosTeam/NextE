@@ -24,9 +24,6 @@ import {
 import { common } from '@kit.AbilityKit'
 import { SearchSessionState } from '../state/SearchSessionState'
 
-const SEGMENT_HEIGHT: number = 44
-const FORM_FONT_SIZE: number = ThemeConstants.FONT_SIZE_TITLE
-
 /**
  * Search filter sheet content (hosted via the search page's bindSheet). Scope and favorite folder are
  * page-session state; persisted category/advanced values remain in SearchFilterState. Every change
@@ -183,7 +180,6 @@ export struct SearchFilterSheet {
           NextESegmentedControl({
             labels: this.scopeLabels(),
             selectedIndex: this.scopeIndex(),
-            controlHeight: SEGMENT_HEIGHT,
             effectiveDark: this.themeDisplay.effectiveDark,
             select: (index: number): void => {
               this.setScope(this.scopeForIndex(index))

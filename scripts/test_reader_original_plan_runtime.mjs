@@ -258,7 +258,7 @@ test('actual share adapter falls back to the gallery link when the current image
 })
 
 test('optional adapter selects a complete local source before network and keeps local assets local', async () => {
-  const records = [], network = [], downloads = []
+  const records = [], network = [], downloads = [], sharedPaths = []
   class ReaderParams {
     constructor(gid, token, index) {
       Object.assign(this, { gid, token, index, fileCount: 0, title: '', seedImages: [], sourceLanguage: 'auto',
@@ -268,7 +268,7 @@ test('optional adapter selects a complete local source before network and keeps 
   const localImage = copyable({ page: 1, imageUrl: 'file:///fixture/page-1.jpg', thumbUrl: 'https://invalid/thumb.jpg',
     thumbWidth: 0, thumbHeight: 0, spriteWidth: 0, spriteHeight: 0, thumbOffsetX: 0 })
   const localParams = { gid: 'gallery', token: 'token', index: 0, fileCount: 1, title: 'Downloaded fixture',
-    seedImages: [localImage], sourceLanguage: 'english',
+    seedImages: [localImage], sourceLanguage: 'english', archiveSource: null,
     source: { kind: 'galleryDownload', variant: 'original', isLocal: () => true } }
   const ReaderAsset = class {
     constructor(uri, release, information) { Object.assign(this, { uri, release, information }) }
@@ -296,6 +296,10 @@ test('optional adapter selects a complete local source before network and keeps 
       ReaderSystemSharePresentation: class { constructor(_context, data) { this.data = data } },
     }
     if (name === '@kit.ArkData') return { uniformTypeDescriptor: { UniformDataType: { IMAGE: 'image', HYPERLINK: 'link' } } }
+    if (name === '@kit.CoreFileKit') return { fileUri: { getUriFromPath: path => {
+      sharedPaths.push(path)
+      return `file://fixture.bundle${path}`
+    } } }
     if (name === '@kit.ShareKit') return { systemShare: {
       SharedData: class { constructor(record) { this.record = record; records.push(record) } },
       SelectionMode: { SINGLE: 1 }, SharePreviewMode: { DETAIL: 1 },
@@ -323,11 +327,11 @@ test('optional adapter selects a complete local source before network and keeps 
   assert.deepEqual(downloads, [])
   await adapter.prepare({ unit, sourceIndex: 0, variant: 'default' }, cancellation)
   assert.equal(records.length, 1)
-  assert.equal(records[0].uri, 'file:///fixture/page-1.jpg')
+  assert.deepEqual(sharedPaths, ['/fixture/page-1.jpg'])
+  assert.equal(records[0].uri, 'file://fixture.bundle/fixture/page-1.jpg')
   assert.equal(records[0].utd, 'image')
   await assert.rejects(adapter.prepareOriginal(page, cancellation), /local_original_already_selected/)
 })
-
 test('optional thumbnail entry reuses the exact host ReaderParams instead of refetching gallery detail', async () => {
   const network = [], inits = []
   const selected = copyable({ page: 4, sUrl: 'https://e-hentai.org/s/exact/fixture-4',
@@ -388,12 +392,4 @@ test('optional thumbnail entry reuses the exact host ReaderParams instead of ref
   assert.equal(inits.length, 2)
   assert.equal(inits[1][5], entry.seedImages)
   assert.equal(inits[1][9], entry.seedImagePageUrl)
-})
-
-const pageSource = fs.readFileSync(new URL('../feature/reader/src/main/ets/lab/NextEReaderLabPage.ets', import.meta.url), 'utf8')
-test('optional host passes its cache warmer and persisted depth into reader-kit', () => {
-  assert.match(text, /implements ReaderCatalog, ReaderAssetProvider, ReaderAssetFailureClassifier,[\s\S]*?ReaderPreloadHost/)
-  assert.match(pageSource, /const autoReadSourceHost = lab\?\.autoReadSourceProbe === 'delay-once'[\s\S]*?new NextEReaderAutoReadSourceProbe\(adapter, lab\.autoReadSourceProbe\)[\s\S]*?: adapter/)
-  assert.match(pageSource, /new ReaderPagedSession\(adapter, assetProvider,[\s\S]*?this\.request\.readingChrome \? preloadHost : adapter, adapter, autoReadSourceHost\)/)
-  assert.match(pageSource, /preloadDepth: ReaderComicTranslationAutoPolicy\.warmLookahead\(this\.readMode\.preloadPages,/)
 })

@@ -122,7 +122,6 @@ export struct ReaderSettingsTabs {
         NextESegmentedControl({
           labels: this.tabLabels(),
           selectedIndex: this.selected,
-          controlHeight: 48,
           effectiveDark: this.themeDisplay.effectiveDark,
           // The segment sits in the modal title slot above the scrolling lists, exactly where Koma
           // mounts its immersive title segments.

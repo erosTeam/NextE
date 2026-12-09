@@ -2,33 +2,23 @@ import { ColorMetrics, LengthMetrics, SegmentButtonV2ItemOptions, SegmentButtonV
   uiMaterial } from '@kit.ArkUI'
 import { deviceInfo } from '@kit.BasicServicesKit'
 import { ThemeConstants } from '../theme/ThemeConstants'
-import { SegmentButtonTheme } from '../theme/SegmentButtonTheme'
 
-/** Default backplate height for NextE segmented controls; items settle 4 vp inside it. */
-export const NEXT_E_SEGMENT_CONTROL_HEIGHT: number = 44
-
-export function nexteSegmentItemMinHeight(controlHeight: number): number {
-  // Budget the 4 vp inset inside the control height and still allow larger text to grow.
-  return controlHeight - 2 * ThemeConstants.SPACE_XS
-}
-
-/** Settled selection contrast (Koma): a soft fill under the label instead of the native solid token. */
-export function nexteSegmentSelectedBackground(effectiveDark: boolean): ColorMetrics {
-  return effectiveDark ? ColorMetrics.rgba(255, 255, 255, 31 / 255) : ColorMetrics.rgba(0, 0, 0, 31 / 255)
-}
+// Budget Koma's slider inset within the single-line backplate height, so the extra
+// inset doesn't make the backplate taller. Larger text can still grow.
+const SEGMENT_ITEM_MIN_HEIGHT: number = ThemeConstants.SEGMENT_CONTROL_HEIGHT - 2 * ThemeConstants.SPACE_XS
 
 /**
- * The shared segmented control for all sheet/list/title-bar switchers. Callers pass
- * ThemeDisplayState.effectiveDark so the build depends on the current theme and every ColorMetrics here
- * re-resolves after a dark/light switch (SegmentButtonTheme's tracked pattern). immersiveTitle mounts the
- * native immersive material with the interactive touch highlight when the control sits in an HDS title slot.
+ * Shared segmented control for NextE switchers, copied from Koma's KomaSegmentedControl:
+ * settled selection fill (Koma's koma_segment_selected alphas), brand selected label, native
+ * tokens elsewhere, theme re-resolution, and in immersive title slots the native immersive
+ * material with interactive touch highlight. Title-slot placement belongs to the caller.
  */
 @ComponentV2
 export struct NextESegmentedControl {
   @Param labels: string[] = []
   @Param selectedIndex: number = 0
-  @Param controlHeight: number = NEXT_E_SEGMENT_CONTROL_HEIGHT
   @Param controlWidth: number | ResourceStr = '100%'
+  @Param outerPadding: number = ThemeConstants.SPACE_XS
   @Param effectiveDark: boolean = false
   @Param immersiveTitle: boolean = false
   @Event select: (index: number) => void = (_index: number) => {}
@@ -58,7 +48,8 @@ export struct NextESegmentedControl {
     return new SegmentButtonV2Items(itemOptions)
   }
 
-  build() {
+  @Builder
+  private Segment() {
     TabSegmentButtonV2({
       items: this.items(),
       selectedIndex: this.selectedIndex,
@@ -68,12 +59,10 @@ export struct NextESegmentedControl {
       itemSelectedFontSize: LengthMetrics.vp(ThemeConstants.FONT_SIZE_BODY),
       itemFontWeight: FontWeight.Medium,
       itemSelectedFontWeight: FontWeight.Medium,
-      itemFontColor: SegmentButtonTheme.itemFont(this.effectiveDark),
       itemSelectedFontColor: ColorMetrics.resourceColor(ThemeConstants.BRAND_PRIMARY),
-      buttonBackgroundColor: SegmentButtonTheme.tabButtonBackground(this.effectiveDark),
       itemSelectedBackgroundColor: nexteSegmentSelectedBackground(this.effectiveDark),
       buttonPadding: LengthMetrics.vp(ThemeConstants.SPACE_XS),
-      itemMinHeight: LengthMetrics.vp(nexteSegmentItemMinHeight(this.controlHeight)),
+      itemMinHeight: LengthMetrics.vp(SEGMENT_ITEM_MIN_HEIGHT),
       itemPadding: {
         top: LengthMetrics.vp(ThemeConstants.SPACE_XS),
         bottom: LengthMetrics.vp(ThemeConstants.SPACE_XS),
@@ -87,12 +76,28 @@ export struct NextESegmentedControl {
       backgroundSystemMaterial: this.titleMaterial,
     })
       .width(this.controlWidth)
-      .constraintSize({ minHeight: this.controlHeight })
-      .padding({
-        left: ThemeConstants.SPACE_XS,
-        right: ThemeConstants.SPACE_XS,
-        top: ThemeConstants.SPACE_XS,
-        bottom: ThemeConstants.SPACE_XS,
-      })
+      .constraintSize({ minHeight: ThemeConstants.SEGMENT_CONTROL_HEIGHT })
+      .padding(this.outerPadding)
   }
+
+  build() {
+    // HDS can keep a title slot mounted across theme changes while the native control caches its
+    // ColorMetrics. Recreate only the segment so the new palette lands, same as Koma's control.
+    ForEach([this.effectiveDark], (_dark: boolean): void => {
+      this.Segment()
+    }, (dark: boolean): string => dark.toString())
+  }
+}
+
+// Koma's koma_segment_selected resource alphas (#10000000 light, #14FFFFFF dark). NextE dark mode
+// is app-state driven (effectiveDark) and the shared HAR has no dark-qualified color resources, so
+// the same values are resolved from the effective app theme.
+const SEGMENT_SELECTED_ALPHA_LIGHT: number = 0x10 / 255
+const SEGMENT_SELECTED_ALPHA_DARK: number = 0x14 / 255
+
+/** Settled selection contrast copied from Koma's koma_segment_selected resource. */
+export function nexteSegmentSelectedBackground(effectiveDark: boolean): ColorMetrics {
+  return effectiveDark
+    ? ColorMetrics.rgba(255, 255, 255, SEGMENT_SELECTED_ALPHA_DARK)
+    : ColorMetrics.rgba(0, 0, 0, SEGMENT_SELECTED_ALPHA_LIGHT)
 }

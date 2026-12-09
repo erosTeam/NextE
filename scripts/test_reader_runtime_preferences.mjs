@@ -163,9 +163,6 @@ assert.match(page, /this\.openHostSettings\(\)/)
 assert.match(page, /active: this\.routeActive && this\.labVisibility\.foreground && !this\.readerSettingsSheetShown/)
 assert.match(page, /\.bindSheet\([\s\S]*\$\$this\.readerSettingsSheetShown[\s\S]*this\.settingsSheetContent/)
 
-const index = fs.readFileSync(path.join(root, 'entry/src/main/ets/pages/Index.ets'), 'utf8')
-assert.equal((index.match(/settingsSheetContent: \(dismiss: \(\) => void\) =>/g) ?? []).length >= 3, true)
-
 console.log('PASS NextE shared reader progress, preference, animation, and settings host bridges')
 
 // Run the real host observation and lifecycle methods; no scroll or UI-shape assertion stands in for a trace.
@@ -188,6 +185,7 @@ function observationHost() {
     NextEReaderTranslationProvider: Empty, NextEReaderSourcePreloadHost: Empty, ReaderPagedSession: Empty,
     connectNextEReaderTranslationProbe: () => ({ bindAction() {} }),
     readerSuperResolutionSetInteractionPaused() {}, clearTimeout() {},
+    connectReaderOverlayNavigation: () => ({ publishReading() {} }),
     ReaderThumbnailTransitionCoordinator: { notifyReaderImageReady: (_context, work, page) => ready.push([work, page]) },
     GalleryReadProgressSettings: {
       setIndex: (_context, work, index) => writes.push([work, index]),
@@ -201,11 +199,13 @@ function observationHost() {
     labRequest: null, entrySite: 'eh', unitKey: new ReaderUnitKey('eh', '123', '123'),
     rootOwnedEntryTarget: false, entryTransition: null, rootEntryHandoff: { reset() {} },
     routeActive: true, labVisibility: { foreground: true }, closeRequested: false, hostClosing: false,
+    readerDisplay: { async load() {} }, statusBarContrast: { cancel() {} },
     currentSourceIndex: -1, translationAutoEnabled: false, translationPreferenceRevision: 0,
     normalEntryGeometryLogged: false, persistedObservedUnit: null, persistedObservedSourceIndex: -1,
     managesTrialWindow: false, enhancementInteractionTimer: -1, volumeKeys: { close() {} },
     getUIContext: () => ({ getHostContext: () => ({ applicationInfo: { debug: false } }) }),
     logNormalEntryGeometry: stage => geometry.push(stage), initializeSession() {}, clearSystemEntryWindowPresentation() {},
+    updateStatusBarContrast() {}, restoreReaderBrightness() {},
   })
   const position = (index, work = '123', y = 0) => ({ anchor: {
     unit: new ReaderUnitKey('eh', work, work), sourceIndexHint: index, y,

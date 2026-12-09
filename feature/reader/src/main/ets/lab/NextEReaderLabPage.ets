@@ -50,9 +50,10 @@ import {
 import { NextEReaderHostRequest } from './NextEReaderHostRequest'
 import { NextEReaderSourcePreloadHost } from './NextEReaderSourcePreloadHost'
 
-// Match ReaderPage and NextN's source-window protection for a system entry.
+// Match NextN's source-window protection for a system entry.
 // A custom thumbnail entry still uses its root proxy's actual handoff.
 const READER_ENTRY_STATUS_BAR_HIDE_DELAY_MS: number = 500
+const READER_FILTER_PREVIEW_MAX_HEIGHT_RATIO: number = 0.55
 
 class NextERootEntryHandoffHost implements ReaderRootEntryHandoffHost {
   private authorize: (entry: ReaderEntryTransition) => boolean
@@ -1070,8 +1071,12 @@ export struct NextEReaderLabPage {
   }
 
   private filterSheetDetent(): number | SheetSize {
-    return this.filterPreviewActive() && this.readerDisplay.filterSheetHeight > 0
-      ? this.readerDisplay.filterSheetHeight : SheetSize.MEDIUM
+    if (!this.filterPreviewActive() || this.readerDisplay.filterSheetHeight <= 0) return SheetSize.MEDIUM
+    const windowHeight = this.getUIContext().px2vp(this.safeArea.mainWindowHeightPx)
+    const maxHeight = Math.floor(windowHeight * READER_FILTER_PREVIEW_MAX_HEIGHT_RATIO)
+    if (maxHeight <= 0) return SheetSize.MEDIUM
+    // Keep the page visible while previewing swatches. The sheet can still scroll or expand.
+    return Math.min(this.readerDisplay.filterSheetHeight, maxHeight)
   }
 
   @Monitor('readerDisplay.settings', 'readerDisplay.preview', 'routeActive', 'labVisibility.foreground', 'closeRequested', 'hostClosing')
