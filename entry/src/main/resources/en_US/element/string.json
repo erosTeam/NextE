@@ -2873,18 +2873,6 @@
       "value": "Replacement rehearsal"
     },
     {
-      "name": "settings_reader_backend",
-      "value": "Reader implementation"
-    },
-    {
-      "name": "settings_reader_backend_legacy",
-      "value": "Legacy reader"
-    },
-    {
-      "name": "settings_reader_backend_shared",
-      "value": "New reader (default)"
-    },
-    {
       "name": "settings_reader_group_layout",
       "value": "Reading mode"
     },
@@ -5383,10 +5371,6 @@
     {
       "name": "comment_translation_prompt_profile_hint",
       "value": "Shared for comments and titles; AI path only"
-    },
-    {
-      "name": "settings_reader_group_implementation",
-      "value": "Reader implementation"
     },
     {
       "name": "settings_subtab_style",

@@ -6,11 +6,8 @@ import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { AppStrings, connectNavStack, connectReadMode, connectReaderThumbnailTransition, GalleryDetailParams, connectReaderOverlayNavigation,
   ReadMode, ReadColumnMode, ReadSpreadLayout, ReadModeSettings, StorageKeys, ReaderParams,
-  ReaderTrialEntryProbe, ReaderTrialEntryRelay, ReaderTrialEntrySite,
-  connectNextEReaderBackendSelection, NextEReaderBackend } from 'shared'
+  ReaderTrialEntryProbe, ReaderTrialEntryRelay, ReaderTrialEntrySite } from 'shared'
 import { connectNextEReaderLabContextProbe } from 'reader'
-import { leaveBackendSettings, openBackendSettings, selectBackend }
-  from './ReaderLocalSourceTrial.test'
 
 const FIRST_THUMBNAIL: string = '^reader-thumb-gallery-detail-[0-9]+-page-0$'
 const FIRST_GRID_THUMBNAIL: string = '^reader-thumb-all-thumbnails-[0-9]+-page-0$'
@@ -1498,54 +1495,26 @@ async function waitProductionGridClosed(driver: Driver, sourceId: string): Promi
   throw new Error('Production shared Reader did not return to the same standalone AllThumbnails source')
 }
 
-/**
- * In-app variant: the backend is chosen through the existing Debug Settings
- * selector inside one process instead of a `nexte_reader_backend` Want, because
- * any ordinary launch resets the process selector to Legacy.
- */
-async function selectBackendInAppThenOpenDetail(
-  driver: Driver, work: string, unit: string, backend: NextEReaderBackend): Promise<common.UIAbilityContext> {
+/** Launch the ordinary root and open the gallery detail used by the production thumbnail entry trial. */
+async function productionSharedReaderContext(
+  driver: Driver, work: string, unit: string): Promise<common.UIAbilityContext> {
   const delegator = abilityDelegatorRegistry.getAbilityDelegator()
   await delegator.startAbility({ bundleName: 'com.erosteam.nexte', abilityName: 'EntryAbility' })
-  // A plain launch restores whatever route the previous case left behind, so the
-  // selector row may not be reachable yet. Return to the retained root first.
+  // A plain launch restores whatever route the previous case left behind, so
+  // return to the retained root first.
   for (let attempt: number = 0; attempt < 80; attempt++) {
     if (await driver.findComponent(ON.id('nexte-root-tab-4')) !== null) break
     if (attempt === 20) connectNavStack().stack.clear(false)
-    if (attempt === 79) throw new Error('Normal NextE root was not ready for the in-app entry rehearsal')
+    if (attempt === 79) throw new Error('Normal NextE root was not ready for the production thumbnail entry trial')
     await driver.delayMs(250)
   }
-  expect(connectNextEReaderBackendSelection().current()).assertEqual(NextEReaderBackend.LEGACY)
-  await openBackendSettings(driver)
-  await selectBackend(driver, backend)
-  await leaveBackendSettings(driver)
-  expect(connectNextEReaderBackendSelection().current()).assertEqual(backend)
-  const ability = await delegator.getCurrentTopAbility()
   connectNavStack().stack.pushPathByName('GalleryDetail', new GalleryDetailParams(work, unit))
+  const ability = await delegator.getCurrentTopAbility()
   return ability.context
 }
 
-/** Original Debug-Want launch path, retained so both sources stay comparable. */
-async function sharedBackendWantContext(
-  delegator: object, driver: Driver): Promise<common.UIAbilityContext> {
-  await abilityDelegatorRegistry.getAbilityDelegator().startAbility({
-    bundleName: 'com.erosteam.nexte', abilityName: 'EntryAbility',
-    parameters: { nexte_reader_backend: 'shared' },
-  })
-  for (let attempt: number = 0; attempt < 60; attempt++) {
-    if (await driver.findComponent(ON.id('nexte-root-navigation')) !== null) break
-    if (attempt === 59) throw new Error('Normal NextE root was not ready')
-    await driver.delayMs(250)
-  }
-  expect(connectNextEReaderBackendSelection().current()).assertEqual(NextEReaderBackend.SHARED)
-  const ability = await abilityDelegatorRegistry.getAbilityDelegator().getCurrentTopAbility()
-  return ability.context
-}
-
-function readerProductionSharedThumbnailEntryTrial(work: string, unit: string, inAppBackend: boolean): void {
-  describe(inAppBackend
-    ? 'ReaderProductionInAppThumbnailEntryTrial'
-    : 'ReaderProductionSharedThumbnailEntryTrial', (): void => {
+function readerProductionSharedThumbnailEntryTrial(work: string, unit: string): void {
+  describe('ReaderProductionSharedThumbnailEntryTrial', (): void => {
     it('normalDetailThumbnailUsesSharedForwardAndReturnTransition', 0, async (): Promise<void> => {
       clearEntryCaptures(['production-shared-source', 'production-shared-reader',
         'production-shared-closed', 'production-shared-exception'])
@@ -1558,9 +1527,7 @@ function readerProductionSharedThumbnailEntryTrial(work: string, unit: string, i
       let originalCrop: boolean = false
       let settingsSaved: boolean = false
       try {
-        context = inAppBackend
-          ? await selectBackendInAppThenOpenDetail(driver, work, unit, NextEReaderBackend.SHARED)
-          : await sharedBackendWantContext(delegator, driver)
+        context = await productionSharedReaderContext(driver, work, unit)
         const mode = connectReadMode()
         originalMode = mode.mode
         originalDoublePage = mode.doublePageEnabled
@@ -1571,7 +1538,6 @@ function readerProductionSharedThumbnailEntryTrial(work: string, unit: string, i
         await ReadModeSettings.setDoublePageEnabled(context, true)
         await ReadModeSettings.setSpreadLayoutMode(context, ReadSpreadLayout.JOINED)
         await ReadModeSettings.setCropBordersPaged(context, false)
-        if (!inAppBackend) connectNavStack().stack.pushPathByName('GalleryDetail', new GalleryDetailParams(work, unit))
         const source = await findFirstDetailThumbnail(driver)
         const sourceId = await source.getId()
         const site = ReaderTrialEntryRelay.currentSite()
@@ -1601,7 +1567,6 @@ function readerProductionSharedThumbnailEntryTrial(work: string, unit: string, i
         try { await captureEntry(driver, 'production-shared-exception') } catch (_) {}
         throw error as Error
       } finally {
-        connectNextEReaderBackendSelection().selectForRehearsal(NextEReaderBackend.LEGACY, true)
         if (settingsSaved && context !== null) {
           await ReadModeSettings.setMode(context, originalMode)
           await ReadModeSettings.setDoublePageEnabled(context, originalDoublePage)
@@ -1623,13 +1588,7 @@ function readerProductionSharedThumbnailEntryTrial(work: string, unit: string, i
       let originalCrop: boolean = false
       let settingsSaved: boolean = false
       try {
-        context = inAppBackend
-          ? await selectBackendInAppThenOpenDetail(driver, work, unit, NextEReaderBackend.SHARED)
-          : await sharedBackendWantContext(delegator, driver)
-        if (!inAppBackend) {
-          connectNavStack().stack.clear(false)
-          await driver.delayMs(300)
-        }
+        context = await productionSharedReaderContext(driver, work, unit)
         const mode = connectReadMode()
         originalMode = mode.mode
         originalDoublePage = mode.doublePageEnabled
@@ -1640,7 +1599,6 @@ function readerProductionSharedThumbnailEntryTrial(work: string, unit: string, i
         await ReadModeSettings.setDoublePageEnabled(context, true)
         await ReadModeSettings.setSpreadLayoutMode(context, ReadSpreadLayout.JOINED)
         await ReadModeSettings.setCropBordersPaged(context, false)
-        if (!inAppBackend) connectNavStack().stack.pushPathByName('GalleryDetail', new GalleryDetailParams(work, unit))
         const source = await openFirstGridThumbnail(driver)
         const sourceId = await source.getId()
         expect(new RegExp(FIRST_GRID_THUMBNAIL).test(sourceId)).assertTrue()
@@ -1663,7 +1621,6 @@ function readerProductionSharedThumbnailEntryTrial(work: string, unit: string, i
         try { await captureEntry(driver, 'production-shared-grid-exception') } catch (_) {}
         throw error as Error
       } finally {
-        connectNextEReaderBackendSelection().selectForRehearsal(NextEReaderBackend.LEGACY, true)
         if (settingsSaved && context !== null) {
           await ReadModeSettings.setMode(context, originalMode)
           await ReadModeSettings.setDoublePageEnabled(context, originalDoublePage)
@@ -1692,12 +1649,7 @@ export default function readerThumbnailEntryTest(): void {
   const direction = args['-s readerLabEntryDirection'] === 'rtl' ? 'rtl' : 'ltr'
   if (args['-s class'] === 'ReaderProductionSharedThumbnailEntryTrial' && typeof work === 'string' &&
     work.length > 0 && typeof unit === 'string' && unit.length > 0) {
-    readerProductionSharedThumbnailEntryTrial(work, unit, false)
-    return
-  }
-  if (args['-s class'] === 'ReaderProductionInAppThumbnailEntryTrial' && typeof work === 'string' &&
-    work.length > 0 && typeof unit === 'string' && unit.length > 0) {
-    readerProductionSharedThumbnailEntryTrial(work, unit, true)
+    readerProductionSharedThumbnailEntryTrial(work, unit)
     return
   }
   if ((args['-s class'] === 'ReaderProductionCropTrial' || args['-s class'] === 'ReaderProductionCropSpreadTrial' ||

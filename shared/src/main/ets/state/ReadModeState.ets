@@ -20,12 +20,6 @@ export function isContinuousReadMode(mode: string): boolean {
   return mode === ReadMode.VERTICAL || isHorizontalContinuousReadMode(mode)
 }
 
-/** Which reader implementation opens the ordinary production Reader route. */
-export enum ReaderImplementation {
-  SHARED = 'shared',
-  LEGACY = 'legacy',
-}
-
 export enum ReadColumnMode {
   SINGLE = 'single',
   ODD_LEFT = 'oddLeft',
@@ -124,16 +118,8 @@ export class ReadModeState {
   @Trace superResolutionMaxHeight: number = READER_SUPER_RESOLUTION_MAX_SOURCE_HEIGHT
   @Trace showPageNumber: boolean = true
   @Trace fullscreen: boolean = true
-  @Trace readerImplementation: ReaderImplementation = ReaderImplementation.SHARED
   @Trace keepScreenOn: boolean = true
   @Trace pageTurnAnimation: boolean = true
-
-  /** Legacy projects horizontal continuous to matching pagination without replacing the saved choice. */
-  get legacyMode(): string {
-    if (this.mode === ReadMode.HORIZONTAL_CONTINUOUS_LTR) return ReadMode.LTR
-    if (this.mode === ReadMode.HORIZONTAL_CONTINUOUS_RTL) return ReadMode.RTL
-    return this.mode
-  }
 }
 
 const READ_MODE_KEY: string = 'v2_readMode'

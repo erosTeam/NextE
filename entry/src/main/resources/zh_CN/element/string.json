@@ -2873,18 +2873,6 @@
       "value": "替换演练"
     },
     {
-      "name": "settings_reader_backend",
-      "value": "阅读器实现"
-    },
-    {
-      "name": "settings_reader_backend_legacy",
-      "value": "旧版阅读器"
-    },
-    {
-      "name": "settings_reader_backend_shared",
-      "value": "新阅读器（默认）"
-    },
-    {
       "name": "settings_reader_group_layout",
       "value": "阅读模式"
     },
@@ -5383,10 +5371,6 @@
     {
       "name": "comment_translation_prompt_profile_hint",
       "value": "评论与标题共用；仅 AI 路径生效"
-    },
-    {
-      "name": "settings_reader_group_implementation",
-      "value": "阅读器实现"
     },
     {
       "name": "settings_subtab_style",

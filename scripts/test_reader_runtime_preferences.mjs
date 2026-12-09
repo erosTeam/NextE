@@ -131,7 +131,6 @@ for (const [mode, direction] of [
   const opened = initial.NextEReaderInitialPolicy.resolve(stored, modes.ReadColumnMode.EVEN_LEFT)
   assert.deepEqual([opened.layout, opened.continuousAxis, opened.direction], ['continuous', 'horizontal', direction])
   assert.equal(initial.NextEReaderInitialPolicy.modeForPolicy(opened), mode)
-  assert.equal(stored.legacyMode, direction)
   assert.equal(stored.mode, mode)
   initial.NextEReaderInitialPolicy.applyMode(opened, modes.ReadMode.VERTICAL, true)
   assert.deepEqual([opened.layout, opened.continuousAxis, opened.direction], ['continuous', 'vertical', 'ltr'])

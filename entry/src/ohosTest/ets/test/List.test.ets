@@ -94,7 +94,6 @@ import comicLocalExternalReplayTest from './ComicLocalExternalReplay.test'
 import customProfileNameVerifyTrialTest from './CustomProfileNameRepair.test'
 import readerProgressDurabilityTest from './ReaderProgressDurability.test'
 import readerLocalSourceTrialTest from './ReaderLocalSourceTrial.test'
-import readerBackendSelectionTest from './ReaderBackendSelection.test'
 import nextERuntimeContinuityTest from './ReaderRuntimeContinuity.test'
 import readerLegacyEnhancementCrashTrialTest from './ReaderLegacyEnhancementCrashTrial.test' 
 import bingTranslationIntegrationTest from './BingTranslationIntegration.test'
@@ -198,7 +197,6 @@ export default function testsuite(): void {
   customProfileNameVerifyTrialTest()
   readerProgressDurabilityTest()
   readerLocalSourceTrialTest()
-  readerBackendSelectionTest()
   nextERuntimeContinuityTest()
   readerLegacyEnhancementCrashTrialTest() 
   bingTranslationIntegrationTest()

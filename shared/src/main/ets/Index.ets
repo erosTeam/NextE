@@ -962,13 +962,6 @@ export {
   connectReaderOverlayNavigation,
 } from './state/ReaderOverlayNavigationState'
 export {
-  NextEReaderBackend,
-  NextEReaderBackendSelectionState,
-  captureNextEReaderBackendWant,
-  connectNextEReaderBackendSelection,
-  resolveNextEReaderBackendSelection,
-} from './state/NextEReaderBackendSelectionState'
-export {
   ReaderThumbnailTransitionPhase,
   ReaderThumbnailTransitionState,
   connectReaderThumbnailTransition,
@@ -997,7 +990,6 @@ export { UserTagSignal, connectUserTagSignal } from './state/UserTagSignal'
 export { ListMode, ListModeState, connectListMode } from './state/ListModeState'
 export { GalleryTitleState, connectGalleryTitle } from './state/GalleryTitleState'
 export {
-  ReaderImplementation,
   ReadMode,
   ReadColumnMode,
   ReadSpreadLayout,

@@ -90,8 +90,6 @@ import {
   ListMode,
   ReaderOverlayNavigationState,
   ReaderOverlayRoute,
-  NextEReaderBackend,
-  resolveNextEReaderBackendSelection,
   connectReaderOverlayNavigation,
   TabletLayoutSettings,
   TabletLayoutState,
@@ -161,7 +159,6 @@ import {
   GalleryAllThumbnailsPage,
   GalleryCommentsPage,
 } from 'gallery'
-import { ReaderPage } from 'reader'
 import { DownloadQueuePage, DOWNLOAD_PINNED_TASK_GROUP_HEADER_HEIGHT } from 'download'
 import { EhLoginWebPage } from './EhLoginWebPage'
 import { EhCookieImportPage } from './EhCookieImportPage'
@@ -796,19 +793,17 @@ struct Index {
   }
 
   private productionReaderEntryMatches(route: ReaderOverlayRoute): boolean {
-    return route.backend === NextEReaderBackend.SHARED && this.productionReaderEntryTransition !== null &&
+    return this.productionReaderEntryTransition !== null &&
       this.productionReaderEntryGalleryId === route.params.gid &&
       this.productionReaderEntryPageIndex === route.params.index
   }
 
   private tryOpenProductionThumbnail(source: ReaderTrialEntrySource): boolean {
-    // Production thumbnail entry is a release capability: admission follows the
-    // durable user backend authority (rehearsal override only when explicitly
-    // set), never the process-local default alone. All lifecycle guards below
-    // and the root-snapshot failure fallback chain stay unchanged.
-    const accepted = resolveNextEReaderBackendSelection() === NextEReaderBackend.SHARED &&
-      this.readerTrialHostAlive && this.readerEntryVisibility.foreground && !this.securitySettings.locked &&
-      !this.safeMode.restricted() && !this.readerOverlay.visible && this.readerTrialRequest === null &&
+    // Production thumbnail entry is a release capability. All lifecycle guards
+    // below and the root-snapshot failure fallback chain stay unchanged.
+    const accepted = this.readerTrialHostAlive && this.readerEntryVisibility.foreground &&
+      !this.securitySettings.locked && !this.safeMode.restricted() &&
+      !this.readerOverlay.visible && this.readerTrialRequest === null &&
       this.readerTrialClosing === null && this.readerEntryClaim === null && source.isCurrent()
     if (!accepted) return false
     if (this.productionReaderEntryActive()) return true
@@ -2321,13 +2316,6 @@ struct Index {
     } else if (name === 'ReaderOverlayBackdrop') {
       IndexReaderOverlayBackdropRoute(this.readerSourceSystemBarStyle(),
         (): boolean => this.cancelPendingReaderPresentation())
-    } else if (name === 'Reader') {
-      ReaderPage({
-        gallerySettings: (param as ReaderParams).readerSettings,
-        settingsSheetContent: () => {
-          this.ReaderSettingsSheet((param as ReaderParams).readerSettings)
-        },
-      })
     } else if (name === 'ReaderShared') {
       NextEReaderLabPage({
         request: new NextEProductionReaderRequest((param as ReaderOverlayRoute).params),

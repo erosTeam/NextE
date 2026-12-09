@@ -22,12 +22,7 @@ import { abilityDelegatorRegistry, Component, Driver, MatchPattern, ON } from '@
 import { common } from '@kit.AbilityKit'
 import { relationalStore } from '@kit.ArkData'
 import { fileIo } from '@kit.CoreFileKit'
-import {
-  AppStrings,
-  connectNextEReaderBackendSelection,
-  NextEReaderBackend,
-} from 'shared'
-import { leaveBackendSettings, openBackendSettings, selectBackend } from './ReaderLocalSourceTrial.test'
+import { AppStrings } from 'shared'
 
 const RECORD_FILE: string = 'nexte-reader-runtime-continuity.json'
 const CAPTURE_PREFIX: string = 'nexte-runtime-continuity'
@@ -247,14 +242,6 @@ export default function nextERuntimeContinuityTest(): void {
       const context = await entryContext(driver)
       const database = await progressStore(context)
 
-      // A cold start must still be Legacy: continuity may not be bought by
-      // silently making Shared the persisted default.
-      expect(connectNextEReaderBackendSelection().current()).assertEqual(NextEReaderBackend.LEGACY)
-
-      await openBackendSettings(driver)
-      await selectBackend(driver, NextEReaderBackend.SHARED)
-      await leaveBackendSettings(driver)
-
       let gid: string = ''
       if (writing) {
         gid = await openNewestHistoryDetail(driver)
@@ -357,16 +344,8 @@ export default function nextERuntimeContinuityTest(): void {
         await driver.pressBack()
         await driver.delayMs(600)
       }
-      // The rehearsal selector is process-local: closing the reader does not
-      // reset it, and only a normal launch returns the process to Legacy (that
-      // cold-start behavior is asserted at the top of this trial). Put it back
-      // explicitly so this run cannot leak Shared into a later session.
-      await openBackendSettings(driver)
-      await selectBackend(driver, NextEReaderBackend.LEGACY)
-      await leaveBackendSettings(driver)
-      expect(connectNextEReaderBackendSelection().current()).assertEqual(NextEReaderBackend.LEGACY)
       console.info(`[NextERuntimeContinuityVerifyTrial] gid=${gid} resumed=${resumed} ` +
-        `expected=${expected.pageIndex} coldStart=legacy reset=legacy`)
+        `expected=${expected.pageIndex}`)
     })
   })
 }

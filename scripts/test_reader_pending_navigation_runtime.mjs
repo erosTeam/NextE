@@ -29,15 +29,11 @@ function compile(source, dependencies = {}, globals = {}) {
 
 // Execute the actual route owner. Native Navigation is the host boundary;
 // these checks prove cancellation state only, not animation or device acceptance.
-let selected = 'shared'
 const routes = compile(fs.readFileSync(path.join(root,
   'shared/src/main/ets/state/ReaderOverlayNavigationState.ets'), 'utf8'), {
   '@kit.ArkUI': { AppStorageV2: { connect: (_type, _key, create) => create() } },
   '../model/RouteParams': {},
-  './NextEReaderBackendSelectionState': {
-    NextEReaderBackend: { SHARED: 'shared', LEGACY: 'legacy' },
-    resolveNextEReaderBackendSelection: () => selected,
-  },
+  '../settings/ReaderGallerySettings': { ReaderGallerySettings: class ReaderGallerySettings {} },
   './ReaderThumbnailTransitionState': { connectReaderThumbnailTransition: () => ({ reset() {} }) },
 }, { ObservedV2: value => value, Trace() {}, NavPathStack: class {
   paths = []
@@ -47,21 +43,18 @@ const routes = compile(fs.readFileSync(path.join(root,
   pop() { this.paths.pop() }
 } }).ReaderOverlayNavigationState
 
-for (const backend of ['shared', 'legacy']) {
-  selected = backend
-  const navigation = new routes()
-  navigation.open({ gid: 'safe', index: 2 }, false)
-  assert.equal(navigation.cancelPendingReader(), true)
-  assert.equal(navigation.visible, false)
-  navigation.presentPendingReader() // Delayed onAppear of the retired root.
-  assert.equal(navigation.stack.paths.length, 0)
-  navigation.open({ gid: 'safe', index: 2 }, false)
-  navigation.presentPendingReader()
-  assert.equal(navigation.stack.paths[1][0], backend === 'shared' ? 'ReaderShared' : 'Reader')
-  assert.equal(navigation.cancelPendingReader(), false)
-  assert.equal(navigation.visible, true)
-  navigation.close(false)
-  navigation.finishClose()
-  assert.equal(navigation.visible, false)
-}
+const navigation = new routes()
+navigation.open({ gid: 'safe', index: 2 }, false)
+assert.equal(navigation.cancelPendingReader(), true)
+assert.equal(navigation.visible, false)
+navigation.presentPendingReader() // Delayed onAppear of the retired root.
+assert.equal(navigation.stack.paths.length, 0)
+navigation.open({ gid: 'safe', index: 2 }, false)
+navigation.presentPendingReader()
+assert.equal(navigation.stack.paths[1][0], 'ReaderShared')
+assert.equal(navigation.cancelPendingReader(), false)
+assert.equal(navigation.visible, true)
+navigation.close(false)
+navigation.finishClose()
+assert.equal(navigation.visible, false)
 console.log('PASS pending Reader cancellation and active route preservation')

@@ -14,7 +14,6 @@ import {
   readerModeLabel,
   readerModeSymbol,
   ReaderBackgroundMode,
-  ReaderImplementation,
   ReaderImageScalingQuality,
   ReaderPageCropStrength,
   READER_SUPER_RESOLUTION_MAX_SOURCE_HEIGHT,
@@ -36,10 +35,6 @@ import {
   AppModalScaffold,
   SectionHeader,
   SettingsCheckedMenuItem,
-  NextEReaderBackend,
-  NextEReaderBackendSelectionState,
-  connectNextEReaderBackendSelection,
-  resolveNextEReaderBackendSelection,
 } from 'shared'
 
 const PAGED_MODE_SETTING_KEYS: string[] = [
@@ -108,13 +103,10 @@ export struct ReaderSettingsPage {
   @Local sheetPanelWidth: number = 0;
   @Local navStackHolder: NavStackHolder = connectNavStack();
   @Local isFirstSecondaryDestination: boolean = false;
-  @Local readerBackendSelection: NextEReaderBackendSelectionState = connectNextEReaderBackendSelection();
-  @Local readerBackendRehearsalAvailable: boolean = false;
   private stack: NavPathStack = connectNavStack().stack;
   private scroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
-    this.readerBackendRehearsalAvailable = this.context().applicationInfo.debug
     if (this.gallerySettings !== null) {
       this.readMode = this.gallerySettings.mode
       void this.gallerySettings.loadFavorites(this.context()).catch((): void => {})
@@ -298,12 +290,8 @@ export struct ReaderSettingsPage {
     void ReadModeSettings.setPageTurnAnimation(ctx, enabled, this.gallerySettings).catch((): void => { this.settingsSaveFailed() })
   }
 
-  private supportsHorizontalContinuous(): boolean {
-    return resolveNextEReaderBackendSelection() === NextEReaderBackend.SHARED
-  }
-
   private selectedMode(): string {
-    return this.supportsHorizontalContinuous() ? this.readMode.mode : this.readMode.legacyMode
+    return this.readMode.mode
   }
 
   private modeIconFor(mode: string): Resource {
@@ -496,24 +484,22 @@ export struct ReaderSettingsPage {
           })
         },
       })
-      if (this.supportsHorizontalContinuous()) {
-        SettingsCheckedMenuItem({
-          label: $r('app.string.read_mode_horizontal_continuous_ltr'),
-          selected: this.readMode.mode === ReadMode.HORIZONTAL_CONTINUOUS_LTR,
-          symbolStartIcon: new SymbolGlyphModifier(this.modeIconFor(ReadMode.HORIZONTAL_CONTINUOUS_LTR)),
-          selectAction: () => {
-            select(() => { this.setMode(ReadMode.HORIZONTAL_CONTINUOUS_LTR) })
-          },
-        })
-        SettingsCheckedMenuItem({
-          label: $r('app.string.read_mode_horizontal_continuous_rtl'),
-          selected: this.readMode.mode === ReadMode.HORIZONTAL_CONTINUOUS_RTL,
-          symbolStartIcon: new SymbolGlyphModifier(this.modeIconFor(ReadMode.HORIZONTAL_CONTINUOUS_RTL)),
-          selectAction: () => {
-            select(() => { this.setMode(ReadMode.HORIZONTAL_CONTINUOUS_RTL) })
-          },
-        })
-      }
+      SettingsCheckedMenuItem({
+        label: $r('app.string.read_mode_horizontal_continuous_ltr'),
+        selected: this.readMode.mode === ReadMode.HORIZONTAL_CONTINUOUS_LTR,
+        symbolStartIcon: new SymbolGlyphModifier(this.modeIconFor(ReadMode.HORIZONTAL_CONTINUOUS_LTR)),
+        selectAction: () => {
+          select(() => { this.setMode(ReadMode.HORIZONTAL_CONTINUOUS_LTR) })
+        },
+      })
+      SettingsCheckedMenuItem({
+        label: $r('app.string.read_mode_horizontal_continuous_rtl'),
+        selected: this.readMode.mode === ReadMode.HORIZONTAL_CONTINUOUS_RTL,
+        symbolStartIcon: new SymbolGlyphModifier(this.modeIconFor(ReadMode.HORIZONTAL_CONTINUOUS_RTL)),
+        selectAction: () => {
+          select(() => { this.setMode(ReadMode.HORIZONTAL_CONTINUOUS_RTL) })
+        },
+      })
     }
   }
 
@@ -909,43 +895,6 @@ export struct ReaderSettingsPage {
     this.isFirstSecondaryDestination = pathNames.length === 1 && pathNames[0] === 'ReaderSettings'
   }
 
-  private selectReaderBackend(backend: NextEReaderBackend): void {
-    this.readerBackendSelection.selectForRehearsal(backend, this.readerBackendRehearsalAvailable)
-    const ctx: common.UIAbilityContext =
-      this.getUIContext().getHostContext() as common.UIAbilityContext
-    ReadModeSettings.setReaderImplementation(ctx,
-      backend === NextEReaderBackend.LEGACY
-        ? ReaderImplementation.LEGACY
-        : ReaderImplementation.SHARED)
-  }
-
-  @Builder
-  private ReaderImplementationGroup() {
-    ListItem() {
-      Column({ space: ThemeConstants.SPACE_XS }) {
-        SectionHeader({ title: $r('app.string.settings_reader_group_implementation') })
-        GroupedListSection({ inModal: this.sheetPresentation }) {
-          SettingsChoiceRow({
-            title: $r('app.string.settings_reader_backend'),
-            value: connectReadMode().readerImplementation,
-            options: [
-              { value: ReaderImplementation.LEGACY, label: $r('app.string.settings_reader_backend_legacy') },
-              { value: ReaderImplementation.SHARED, label: $r('app.string.settings_reader_backend_shared') },
-            ],
-            selectAction: (value: string): void => {
-              if (value === ReaderImplementation.LEGACY) {
-                this.selectReaderBackend(NextEReaderBackend.LEGACY)
-              } else if (value === ReaderImplementation.SHARED) {
-                this.selectReaderBackend(NextEReaderBackend.SHARED)
-              }
-            },
-            accessibilityId: 'nexte-reader-implementation-row',
-          })
-        }
-      }
-    }
-  }
-
   @Builder
   private PagedModeSettingsGroup(favoritesOnly: boolean = false) {
     if (!favoritesOnly || this.hasFavorite(PAGED_MODE_SETTING_KEYS)) {
@@ -1160,10 +1109,8 @@ export struct ReaderSettingsPage {
                 })
               }
             }
-            if (this.readMode.readerImplementation === ReaderImplementation.SHARED) {
-              this.WebtoonOption(true, favoritesOnly)
-              this.WebtoonOption(false, favoritesOnly)
-            }
+            this.WebtoonOption(true, favoritesOnly)
+            this.WebtoonOption(false, favoritesOnly)
           }
         }
       }
@@ -1476,7 +1423,6 @@ export struct ReaderSettingsPage {
         }
       }
     }
-    if (!favoritesOnly) this.ReaderImplementationGroup()
   }
 
   private settingShown(key: string, favoritesOnly: boolean): boolean {

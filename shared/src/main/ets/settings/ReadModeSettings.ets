@@ -6,7 +6,6 @@ import {
   ReadMode,
   isContinuousReadMode,
   ReaderBackgroundMode,
-  ReaderImplementation,
   ReaderImageScalingQuality,
   ReaderSuperResolutionBackend,
   ReaderSuperResolutionModel,
@@ -217,10 +216,6 @@ export class ReadModeSettings {
         StorageKeys.READING_PAGE_TURN_ANIMATION,
         true,
       ) as boolean
-      const readerImplementation: string = read(
-        StorageKeys.READER_IMPLEMENTATION,
-        ReaderImplementation.SHARED,
-      ) as string
       state.mode = mode
       state.doublePageEnabled = ReadModeSettings.restoreDoublePageEnabled(rawDoublePage)
       if (scope === null) state.columnMode = ReadColumnMode.ODD_LEFT
@@ -255,9 +250,6 @@ export class ReadModeSettings {
       state.fullscreen = fullscreen
       state.keepScreenOn = keepScreenOn
       state.pageTurnAnimation = pageTurnAnimation
-      state.readerImplementation = readerImplementation === ReaderImplementation.LEGACY
-        ? ReaderImplementation.LEGACY
-        : ReaderImplementation.SHARED
       state.hadSuccessfulRestore = true
       state.restoreResult = 'applied'
       scope?.inspectOverrides(store)
@@ -745,26 +737,6 @@ export class ReadModeSettings {
       store.flushSync()
     } catch (error) {
       DiagnosticLogger.warn('settings', 'read_fullscreen_save_failed', (error as Error).message)
-    }
-  }
-
-  static async setReaderImplementation(
-    context: common.UIAbilityContext,
-    implementation: ReaderImplementation,
-  ): Promise<void> {
-    const normalized = implementation === ReaderImplementation.LEGACY
-      ? ReaderImplementation.LEGACY
-      : ReaderImplementation.SHARED
-    connectReadMode().readerImplementation = normalized
-    try {
-      const store: preferences.Preferences = await preferences.getPreferences(
-        context,
-        StorageKeys.STORE_SETTINGS,
-      )
-      store.putSync(StorageKeys.READER_IMPLEMENTATION, normalized)
-      store.flushSync()
-    } catch (error) {
-      DiagnosticLogger.warn('settings', 'reader_implementation_save_failed', (error as Error).message)
     }
   }
 

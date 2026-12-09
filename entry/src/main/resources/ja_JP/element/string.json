@@ -2873,18 +2873,6 @@
       "value": "置換リハーサル"
     },
     {
-      "name": "settings_reader_backend",
-      "value": "リーダー実装"
-    },
-    {
-      "name": "settings_reader_backend_legacy",
-      "value": "従来のリーダー"
-    },
-    {
-      "name": "settings_reader_backend_shared",
-      "value": "新しいリーダー（デフォルト）"
-    },
-    {
       "name": "settings_reader_group_layout",
       "value": "閲覧モード"
     },
@@ -5383,10 +5371,6 @@
     {
       "name": "comment_translation_prompt_profile_hint",
       "value": "コメントとタイトルで共有；AIパスでのみ有効"
-    },
-    {
-      "name": "settings_reader_group_implementation",
-      "value": "リーダー実装"
     },
     {
       "name": "settings_subtab_style",

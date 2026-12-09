@@ -27,7 +27,6 @@ import {
   connectSecuritySettings,
   connectSafeMode,
   SyncScheduler,
-  captureNextEReaderBackendWant,
 } from 'shared'
 
 const TRANSPARENT_COLOR: string = '#00FFFFFF'
@@ -58,7 +57,6 @@ export default class EntryAbility extends UIAbility {
 
   onCreate(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     captureReaderLabWant(want, this.context.applicationInfo.debug)
-    captureNextEReaderBackendWant(want, this.context.applicationInfo.debug)
     HuaweiCloudSyncScheduler.bindExecutor((context: common.UIAbilityContext, reason: string) => {
       return HuaweiCloudSyncService.runScheduledSync(context, reason)
     })
@@ -84,7 +82,6 @@ export default class EntryAbility extends UIAbility {
 
   onNewWant(want: Want, launchParam: AbilityConstant.LaunchParam): void {
     captureReaderLabWant(want, this.context.applicationInfo.debug)
-    captureNextEReaderBackendWant(want, this.context.applicationInfo.debug)
     if (!this.receiveContinuation(want, launchParam)) this.captureIncomingUrl(want)
   }
 
