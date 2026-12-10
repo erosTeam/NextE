@@ -1,6 +1,6 @@
 {
   "name": "entry",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "NextE entry module - navigation shell & cross-feature pages",
   "dependencies": {
     "@reader-kit/core": "file:../third_party/reader-kit/reader-core",

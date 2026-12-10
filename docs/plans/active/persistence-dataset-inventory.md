@@ -80,6 +80,9 @@ Allowed `Sync` values:
 | StorageKeys.READING_TAP_ZONE_INVERT_CONTINUOUS | setting | plaintext | excluded | Continuous-reader tap-zone inversion |
 | StorageKeys.READING_BACKGROUND_MODE | setting | plaintext | excluded | Reader background color mode |
 | StorageKeys.READING_SHOW_PAGE_NUMBER | setting | plaintext | excluded | Reader page-number visibility |
+| StorageKeys.READING_SHOW_ENHANCEMENT_INDICATOR | setting | plaintext | excluded | Reader enhancement-indicator visibility |
+| StorageKeys.READING_SHOW_READER_CLOCK | setting | plaintext | excluded | Reader immersive clock visibility |
+| StorageKeys.READING_SHOW_READER_BATTERY | setting | plaintext | excluded | Reader immersive battery visibility |
 | StorageKeys.READING_FULLSCREEN | setting | plaintext | excluded | Reader fullscreen preference |
 | StorageKeys.READING_KEEP_SCREEN_ON | setting | plaintext | excluded | Reader keep-screen-on preference |
 | StorageKeys.READING_PAGE_TURN_ANIMATION | setting | plaintext | excluded | Reader page-turn animation preference |
