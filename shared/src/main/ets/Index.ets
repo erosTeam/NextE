@@ -1010,6 +1010,14 @@ export {
   ReaderTapZoneRegion,
   ReaderTapZoneResolver,
 } from './utils/ReaderTapZoneResolver'
+export { screenCornerRadii, bottomRightCornerClearance } from './utils/ScreenCorners'
+export {
+  CutoutRect,
+  WindowCutoutLayout,
+  ContentSidePadding,
+  contentSidePadding,
+  CUTOUT_BOUNDARY_TOLERANCE_PX,
+} from './utils/ContentCutout'
 export {
   ArchiveBotType,
   DownloadOriginalMode,
@@ -1214,6 +1222,8 @@ export { GalleryTitleSettings } from './settings/GalleryTitleSettings'
 export { ReaderContinuationSettings, ReaderContinuationSettingsState, connectReaderContinuationSettings }
   from './settings/ReaderContinuationSettings'
 export { ReadModeSettings } from './settings/ReadModeSettings'
+export { ReaderIndicatorOption, ReaderIndicatorValues, READER_INDICATOR_OPTIONS }
+  from './settings/ReaderIndicatorSettings'
 export { ReaderImageCacheSettings } from './settings/ReaderImageCacheSettings'
 export { ReadButtonStyleSettings, ReadButtonStyleOption } from './settings/ReadButtonStyleSettings'
 export { FabLayoutStyleSettings, FabLayoutStyleOption } from './settings/FabLayoutStyleSettings'

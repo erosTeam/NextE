@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@ohos/hypium'
 import { abilityDelegatorRegistry, Component, Driver, ON } from '@kit.TestKit'
 import { window } from '@kit.ArkUI'
-import { connectReadMode, connectGalleryReadProgress, connectSiteMode, ReadMode, ReadModeSettings } from 'shared'
+import { connectReadMode, connectGalleryReadProgress, connectSiteMode, ReadMode, ReadModeSettings,
+  ReaderIndicatorOption, READER_INDICATOR_OPTIONS } from 'shared'
 import { common } from '@kit.AbilityKit'
 
 async function waitId(d: Driver, id: string): Promise<Component> {
@@ -114,17 +115,19 @@ export default function readerPageNumberTest(): void {
         const ability = await a.getCurrentTopAbility()
         const context: common.UIAbilityContext = ability.context
         const original: boolean = connectReadMode().showPageNumber
+        const pageNumber: ReaderIndicatorOption = READER_INDICATOR_OPTIONS.find(
+          (option: ReaderIndicatorOption): boolean => option.rowKey === 'settings_reader_show_page_number')!
         let restored: boolean = false
         let failed: boolean = false
         try {
           // The optional flag already inherits the canonical host preference, so
           // exercise it directly through the existing settings owner instead of
           // writing a fixture preference row.
-          await ReadModeSettings.setShowPageNumber(context, false)
+          await ReadModeSettings.setIndicator(context, pageNumber, false)
           expect(connectReadMode().showPageNumber).assertFalse()
           await exercise(d, false, connectReadMode().mode === ReadMode.RTL, 'pref-off')
           await closeTrial(d)
-          await ReadModeSettings.setShowPageNumber(context, true)
+          await ReadModeSettings.setIndicator(context, pageNumber, true)
           expect(connectReadMode().showPageNumber).assertTrue()
           await exercise(d, true, connectReadMode().mode === ReadMode.RTL, 'pref-on')
           await closeTrial(d)
@@ -134,7 +137,7 @@ export default function readerPageNumberTest(): void {
           try { await capture(d, 'toggle-exception') } catch (_) {}
           throw error as Error
         } finally {
-          await ReadModeSettings.setShowPageNumber(context, original)
+          await ReadModeSettings.setIndicator(context, pageNumber, original)
           expect(connectReadMode().showPageNumber).assertEqual(original)
           restored = true
           try {

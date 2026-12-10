@@ -96,6 +96,7 @@ import {
   connectTabletLayout,
   LayoutSafeAreaState,
   connectLayoutSafeArea,
+  screenCornerRadii,
   GalleryDetailTransitionState,
   GalleryDetailTransitionPhase,
   connectGalleryDetailTransition,
@@ -2580,7 +2581,7 @@ struct Index {
     return {
       timeout: GALLERY_DETAIL_TRANSITION_TIMEOUT_MS,
       transition: async (proxy: NavigationTransitionProxy): Promise<void> => {
-        const screenRadius: number | BorderRadiuses = GalleryDetailTransitionCoordinator.screenCornerRadii(uiContext)
+        const screenRadius: number | BorderRadiuses = screenCornerRadii(uiContext)
         if (isPush) {
           if (
             this.galleryDetailTransition.isCoverExpand() &&

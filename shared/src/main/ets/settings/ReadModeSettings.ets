@@ -14,6 +14,7 @@ import {
   ReadSpreadLayout,
 } from '../state/ReadModeState'
 import { ReaderGallerySettings } from './ReaderGallerySettings'
+import { ReaderIndicatorOption } from './ReaderIndicatorSettings'
 import { StorageKeys } from '../constants/StorageKeys'
 import { ReaderSuperResolutionModelRegistry } from '../services/ReaderSuperResolutionModelRegistry'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
@@ -210,6 +211,18 @@ export class ReadModeSettings {
         StorageKeys.READING_SHOW_PAGE_NUMBER,
         true,
       ) as boolean
+      const showEnhancementIndicator: boolean = read(
+        StorageKeys.READING_SHOW_ENHANCEMENT_INDICATOR,
+        true,
+      ) as boolean
+      const showReaderClock: boolean = read(
+        StorageKeys.READING_SHOW_READER_CLOCK,
+        false,
+      ) as boolean
+      const showReaderBattery: boolean = read(
+        StorageKeys.READING_SHOW_READER_BATTERY,
+        false,
+      ) as boolean
       const fullscreen: boolean = read(StorageKeys.READING_FULLSCREEN, true) as boolean
       const keepScreenOn: boolean = read(StorageKeys.READING_KEEP_SCREEN_ON, true) as boolean
       const pageTurnAnimation: boolean = read(
@@ -247,6 +260,9 @@ export class ReadModeSettings {
       state.superResolutionInputPercent = readerSuperResolutionInputPercent(
         read(StorageKeys.READING_SUPER_RESOLUTION_INPUT_PERCENT, -1) as number)
       state.showPageNumber = showPageNumber
+      state.showEnhancementIndicator = showEnhancementIndicator
+      state.showReaderClock = showReaderClock
+      state.showReaderBattery = showReaderBattery
       state.fullscreen = fullscreen
       state.keepScreenOn = keepScreenOn
       state.pageTurnAnimation = pageTurnAnimation
@@ -702,22 +718,27 @@ export class ReadModeSettings {
     connectReadMode().superResolutionInputPercent = normalized
   }
 
-  static async setShowPageNumber(context: common.UIAbilityContext, enabled: boolean, scope: ReaderGallerySettings | null = null): Promise<void> {
+  /**
+   * Persists one reading indicator. Koma routes every indicator row through a single option-driven
+   * save; NextE keeps that shape with the option's own storage key because its store persists by key.
+   */
+  static async setIndicator(context: common.UIAbilityContext, option: ReaderIndicatorOption, enabled: boolean,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
     if (scope !== null) {
-      await scope.write(context, StorageKeys.READING_SHOW_PAGE_NUMBER, enabled)
-      scope.mode.showPageNumber = enabled
+      await scope.write(context, option.storageKey, enabled)
+      option.write(scope.mode, enabled)
       return
     }
-    connectReadMode().showPageNumber = enabled
+    option.write(connectReadMode(), enabled)
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
         StorageKeys.STORE_SETTINGS,
       )
-      store.putSync(StorageKeys.READING_SHOW_PAGE_NUMBER, enabled)
+      store.putSync(option.storageKey, enabled)
       store.flushSync()
     } catch (error) {
-      DiagnosticLogger.warn('settings', 'read_show_page_number_save_failed', (error as Error).message)
+      DiagnosticLogger.warn('settings', 'read_indicator_save_failed', (error as Error).message)
     }
   }
 

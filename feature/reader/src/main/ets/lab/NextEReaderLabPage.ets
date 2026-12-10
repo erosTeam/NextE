@@ -1,4 +1,5 @@
 import { NextEReaderStatusBarContrast, sampleReaderStatusBarLightIcons } from './NextEReaderStatusBarContrast'
+import { NextEReaderStatusFontSize, NextEReaderStatusHeightVp, ReaderCornerIndicators } from './ReaderCornerIndicators'
 import { NextEReaderSuperResolutionViewport } from './NextEReaderSuperResolutionViewport'
 import { ReadModeSettings, ReaderSuperResolutionModelRegistry, ReaderSuperResolutionModelService } from 'shared'
 import { connectReaderDisplay, ReaderDisplayState, readerImageEffects, ReaderBrightnessController } from 'shared'
@@ -853,6 +854,17 @@ export struct NextEReaderLabPage {
     else this.statusBarContrast.cancel()
   }
 
+  /** Corner labels appear only in the fully immersive production reading state. */
+  private showsCornerIndicators(): boolean {
+    return this.request.productionSources === true && this.request.readingChrome &&
+      !this.closeRequested && !this.hostClosing &&
+      this.routeActive && this.labVisibility.foreground && this.session !== null &&
+      this.entryPhase === 'finished' &&
+      !this.trialWindow.statusBarVisible() && this.safeArea.systemTopAvoidHeight === 0 &&
+      !this.statusBarChromeVisible && !this.readerSettingsSheetShown &&
+      (this.readMode.showReaderClock || this.readMode.showReaderBattery)
+  }
+
   private setEnhancementInteractionBusy(busy: boolean): void {
     if (this.enhancementInteractionTimer >= 0) {
       clearTimeout(this.enhancementInteractionTimer)
@@ -1226,134 +1238,144 @@ export struct NextEReaderLabPage {
 
   build() {
     HdsNavDestination() {
-      Column() {
-        if (this.session !== null) {
-          if (this.request.readingChrome) {
-            ReaderSurface({ session: this.session, initialUnit: this.unitKey, initialIndex: this.request.pageIndex,
-              imageEffects: readerImageEffects(this.readerDisplay.effective()),
-              chromeSuppressed: this.filterPreviewActive(),
-              modeControl: (params: ReaderModeControlParams): void => { this.HostModeControl(params) },
-              imageInterpolation: this.readMode.imageScalingQuality === 'low' ? ImageInterpolation.Low :
-                this.readMode.imageScalingQuality === 'high' ? ImageInterpolation.High : ImageInterpolation.Medium,
-              canvasBackground: this.readerCanvasBackground(), canvasForeground: this.readerCanvasForeground(),
-              input: this.input, mediaActions: this.mediaActions,
-              tapPolicy: new ReaderTapPolicy(
-                (x: number, y: number, layout: ReaderLayout): ReaderTapAction => this.resolveTapZone(x, y, layout),
-                this.tapZonePreviewRegions(), this.tapZonePreviewRevision),
-              // Legacy advances only once the next page has preview/source readiness; Reader-kit owns timing.
-              autoReadPolicy: new ReaderAutoReadPolicy(true, this.readMode.autoPageSeconds, 'source'),
-              // Production entries open chrome-hidden exactly like the legacy
-              // ReaderPage. Every reader experience entry shares this default;
-              // tests that need the menus reveal them with a real tap.
-              initialChromeVisible: false,
-              pageTurnAnimation: this.labRequest?.pageTurnAnimationOverride ?? this.readMode.pageTurnAnimation,
+      Stack() {
+        Column() {
+          if (this.session !== null) {
+            if (this.request.readingChrome) {
+              ReaderSurface({ session: this.session, initialUnit: this.unitKey, initialIndex: this.request.pageIndex,
+                imageEffects: readerImageEffects(this.readerDisplay.effective()),
+                chromeSuppressed: this.filterPreviewActive(),
+                modeControl: (params: ReaderModeControlParams): void => { this.HostModeControl(params) },
+                imageInterpolation: this.readMode.imageScalingQuality === 'low' ? ImageInterpolation.Low :
+                  this.readMode.imageScalingQuality === 'high' ? ImageInterpolation.High : ImageInterpolation.Medium,
+                canvasBackground: this.readerCanvasBackground(), canvasForeground: this.readerCanvasForeground(),
+                input: this.input, mediaActions: this.mediaActions,
+                tapPolicy: new ReaderTapPolicy(
+                  (x: number, y: number, layout: ReaderLayout): ReaderTapAction => this.resolveTapZone(x, y, layout),
+                  this.tapZonePreviewRegions(), this.tapZonePreviewRevision),
+                // Legacy advances only once the next page has preview/source readiness; Reader-kit owns timing.
+                autoReadPolicy: new ReaderAutoReadPolicy(true, this.readMode.autoPageSeconds, 'source'),
+                // Production entries open chrome-hidden exactly like the legacy
+                // ReaderPage. Every reader experience entry shares this default;
+                // tests that need the menus reveal them with a real tap.
+                initialChromeVisible: false,
+                pageTurnAnimation: this.labRequest?.pageTurnAnimationOverride ?? this.readMode.pageTurnAnimation,
+                preloadDepth: this.readMode.preloadPages,
+                variantPolicy: new ReaderVariantPolicy(new ReaderVariantPreference(
+                  this.superResolutionAvailable() ? 'enhanced' : 'default', this.superResolutionIdentity()),
+                  this.translationPreferenceRevision,
+                  (sourceIndex: number): ReaderVariantPreference => this.variantPreference(sourceIndex),
+                  (sourceIndex: number, preference: ReaderVariantPreference,
+                    result: 'changed' | 'unchanged' | 'unavailable' | 'stale'): void => {
+                    this.handleVariantSelection(sourceIndex, preference, result)
+                  }, (page: ReaderPage, automatic: boolean): ReaderVariantPreference =>
+                    this.processingPreference(page, automatic), this.translationAutoEnabled),
+                temporaryVariantControl: new ReaderTemporaryVariantControl(this.superResolutionAvailable(),
+                  (enabled: boolean): void => { this.showTemporarySuperResolutionToast(enabled) },
+                  this.canToggleSessionSuperResolution() ? this.superResolutionAvailable() : null,
+                  this.canToggleSessionSuperResolution() ? (): void => { this.toggleSessionSuperResolution() } : null),
+                webtoonWidthRatio: this.readMode.webtoonWidth / 100,
+                webtoonTurnDistanceRatio: this.readMode.webtoonTurnDistance / 100,
+                showPageNumber: this.readMode.showPageNumber,
+                pageNumberFontSize: NextEReaderStatusFontSize,
+                pageStatusAlignmentHeight: NextEReaderStatusHeightVp,
+                showPersistentEnhancement: this.readMode.showEnhancementIndicator,
+                // The entry transition already cancels when cropped geometry cannot be mapped.
+                // Keep the reader feature available and sacrifice only the optional flight.
+                cropPolicy: new ReaderCropPolicy(this.initialCropBorders(),
+                  this.request.preferencesReadWrite || this.labRequest?.cropBorders === true,
+                  this.cropSourceRevision()),
+                hostSettings: this.request.preferencesReadWrite
+                  ? new ReaderHostSettings((): void => { this.openHostSettings() }) : null,
+                hostActions: new ReaderHostActions(this.hostActions(),
+                  (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number): void => {
+                    this.handleHostAction(id, source, navigation, sourceIndex)
+                  }),
+               hostStatus: this.currentSourceIndex >= 0 &&
+                 (this.translationBusyPage === this.currentSourceIndex || this.translationErrorPage === this.currentSourceIndex)
+                 ? new ReaderHostStatus(this.translationBusyPage === this.currentSourceIndex
+                   ? AppStrings.get('reader_comic_translation_running')
+                    : this.translationFailureText(),
+                 this.translationBusyPage === this.currentSourceIndex) : null,
+                observation: new ReaderObservationSink(null,
+                  (position: ReaderObservedPosition): void => { this.observeReaderPosition(position) }),
+                preferenceSink: new ReaderPreferenceSink(
+                  (policy: ReaderDisplayPolicy, intent: ReaderRuntimePolicyIntent): void => {
+                    this.persistRuntimePolicy(policy, intent)
+                  },
+                  (enabled: boolean, policy: ReaderDisplayPolicy): void => { this.persistCrop(enabled, policy) }),
+                entryTransition: this.entryTransition,
+                onAssetPresented: (slotId: number, requestId: number, success: boolean, width: number, height: number): void => {
+                  this.recordProductionEntryPartPresentation(slotId, requestId, success, width, height)
+                  if (success) this.updateStatusBarContrast()
+                },
+                // Match the legacy split: the canvas fades during close while the
+                // root proxy owns the moving image; only live Reader content is
+                // removed before that proxy begins to shrink.
+                canvasBackdropOpacity: this.readerThumbnailTransition.backdropOpacity,
+                bodyOpacity: this.readerThumbnailTransition.readerBodyOpacity(),
+                // The root proxy and the Reader-owned opening placeholder keep the selected image
+                // visible until the state machine starts its image handoff.  Do not expose the
+                // live pager (or its decode feedback) merely because the root route mounted.
+                contentOpacity: this.readerThumbnailTransition.readerImageOpacity(this.request.pageIndex + 1),
+                openingPreview: this.openingPreview(),
+                chromeRepublishToken: this.chromeRepublishToken,
+                active: this.routeActive && this.labVisibility.foreground && !this.readerSettingsSheetShown,
+                temporaryVariantActive: this.routeActive && this.labVisibility.foreground &&
+                  !this.closeRequested && !this.hostClosing,
+                closing: this.closeRequested || this.hostClosing,
+                windowPresentation: this.managesTrialWindow ? this.trialWindow.presentation : this.windowPresentation,
+                windowFullscreen: this.readMode.fullscreen,
+                windowCanvasDark: this.readMode.fullscreen ? true : (this.statusBarLightIcons ?? this.readerCanvasDark()),
+                topInset: this.safeArea.topAvoidHeight, bottomInset: this.safeArea.bottomAvoidHeight,
+                accent: ThemeConstants.BRAND_PRIMARY,
+                onClose: (context: ReaderCloseContext | null): void => this.closeTrial(false, context),
+                activitySink: new ReaderActivitySink(
+                  (visible: boolean): void => {
+                    if (visible === this.statusBarChromeVisible) return
+                    this.statusBarChromeVisible = visible
+                    this.updateStatusBarContrast()
+                  },
+                  (busy: boolean): void => {
+                    this.statusBarInteractionBusy = busy
+                    this.updateStatusBarContrast()
+                    this.setEnhancementInteractionBusy(busy)
+                  }) })
+            } else {
+            ReaderLabSurface({ session: this.session, initialUnit: this.unitKey, initialIndex: this.request.pageIndex,
               preloadDepth: this.readMode.preloadPages,
-              variantPolicy: new ReaderVariantPolicy(new ReaderVariantPreference(
-                this.superResolutionAvailable() ? 'enhanced' : 'default', this.superResolutionIdentity()),
-                this.translationPreferenceRevision,
-                (sourceIndex: number): ReaderVariantPreference => this.variantPreference(sourceIndex),
-                (sourceIndex: number, preference: ReaderVariantPreference,
-                  result: 'changed' | 'unchanged' | 'unavailable' | 'stale'): void => {
-                  this.handleVariantSelection(sourceIndex, preference, result)
-                }, (page: ReaderPage, automatic: boolean): ReaderVariantPreference =>
-                  this.processingPreference(page, automatic), this.translationAutoEnabled),
-              temporaryVariantControl: new ReaderTemporaryVariantControl(this.superResolutionAvailable(),
-                (enabled: boolean): void => { this.showTemporarySuperResolutionToast(enabled) },
-                this.canToggleSessionSuperResolution() ? this.superResolutionAvailable() : null,
-                this.canToggleSessionSuperResolution() ? (): void => { this.toggleSessionSuperResolution() } : null),
-              webtoonWidthRatio: this.readMode.webtoonWidth / 100,
-              webtoonTurnDistanceRatio: this.readMode.webtoonTurnDistance / 100,
-              showPageNumber: this.readMode.showPageNumber,
-              // The entry transition already cancels when cropped geometry cannot be mapped.
-              // Keep the reader feature available and sacrifice only the optional flight.
-              cropPolicy: new ReaderCropPolicy(this.initialCropBorders(),
-                this.request.preferencesReadWrite || this.labRequest?.cropBorders === true,
-                this.cropSourceRevision()),
-              hostSettings: this.request.preferencesReadWrite
-                ? new ReaderHostSettings((): void => { this.openHostSettings() }) : null,
-              hostActions: new ReaderHostActions(this.hostActions(),
-                (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number): void => {
-                  this.handleHostAction(id, source, navigation, sourceIndex)
-                }),
-             hostStatus: this.currentSourceIndex >= 0 &&
-               (this.translationBusyPage === this.currentSourceIndex || this.translationErrorPage === this.currentSourceIndex)
-               ? new ReaderHostStatus(this.translationBusyPage === this.currentSourceIndex
-                 ? AppStrings.get('reader_comic_translation_running')
-                  : this.translationFailureText(),
-               this.translationBusyPage === this.currentSourceIndex) : null,
-              observation: new ReaderObservationSink(null,
-                (position: ReaderObservedPosition): void => { this.observeReaderPosition(position) }),
-              preferenceSink: new ReaderPreferenceSink(
-                (policy: ReaderDisplayPolicy, intent: ReaderRuntimePolicyIntent): void => {
-                  this.persistRuntimePolicy(policy, intent)
-                },
-                (enabled: boolean, policy: ReaderDisplayPolicy): void => { this.persistCrop(enabled, policy) }),
-              entryTransition: this.entryTransition,
-              onAssetPresented: (slotId: number, requestId: number, success: boolean, width: number, height: number): void => {
-                this.recordProductionEntryPartPresentation(slotId, requestId, success, width, height)
-                if (success) this.updateStatusBarContrast()
-              },
-              // Match the legacy split: the canvas fades during close while the
-              // root proxy owns the moving image; only live Reader content is
-              // removed before that proxy begins to shrink.
-              canvasBackdropOpacity: this.readerThumbnailTransition.backdropOpacity,
-              bodyOpacity: this.readerThumbnailTransition.readerBodyOpacity(),
-              // The root proxy and the Reader-owned opening placeholder keep the selected image
-              // visible until the state machine starts its image handoff.  Do not expose the
-              // live pager (or its decode feedback) merely because the root route mounted.
-              contentOpacity: this.readerThumbnailTransition.readerImageOpacity(this.request.pageIndex + 1),
-              openingPreview: this.openingPreview(),
-              chromeRepublishToken: this.chromeRepublishToken,
-              active: this.routeActive && this.labVisibility.foreground && !this.readerSettingsSheetShown,
-              temporaryVariantActive: this.routeActive && this.labVisibility.foreground &&
-                !this.closeRequested && !this.hostClosing,
-              closing: this.closeRequested || this.hostClosing,
-              windowPresentation: this.managesTrialWindow ? this.trialWindow.presentation : this.windowPresentation,
-              windowFullscreen: this.readMode.fullscreen,
-              windowCanvasDark: this.readMode.fullscreen ? true : (this.statusBarLightIcons ?? this.readerCanvasDark()),
-              topInset: this.safeArea.topAvoidHeight, bottomInset: this.safeArea.bottomAvoidHeight,
-              accent: ThemeConstants.BRAND_PRIMARY,
-              onClose: (context: ReaderCloseContext | null): void => this.closeTrial(false, context),
-              activitySink: new ReaderActivitySink(
-                (visible: boolean): void => {
-                  if (visible === this.statusBarChromeVisible) return
-                  this.statusBarChromeVisible = visible
-                  this.updateStatusBarContrast()
-                },
-                (busy: boolean): void => {
-                  this.statusBarInteractionBusy = busy
-                  this.updateStatusBarContrast()
-                  this.setEnhancementInteractionBusy(busy)
-                }) })
-          } else {
-          ReaderLabSurface({ session: this.session, initialUnit: this.unitKey, initialIndex: this.request.pageIndex,
-            preloadDepth: this.readMode.preloadPages,
-            failurePage: this.labRequest?.failurePage ?? -1,
-            failureLayout: this.labRequest?.failureLayout ?? 'continuous',
-            delayedMetricsPage: this.labRequest?.delayedMetricsPage ?? -1,
-            active: this.routeActive && this.labVisibility.foreground })
+              failurePage: this.labRequest?.failurePage ?? -1,
+              failureLayout: this.labRequest?.failureLayout ?? 'continuous',
+              delayedMetricsPage: this.labRequest?.delayedMetricsPage ?? -1,
+              active: this.routeActive && this.labVisibility.foreground })
+            }
           }
+        }
+        .width('100%').height('100%')
+        .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
+          this.enhancementWidthPx = Math.round(this.getUIContext().vp2px(Number(size.width)))
+          this.enhancementHeightPx = Math.round(this.getUIContext().vp2px(Number(size.height)))
+          this.updateStatusBarContrast()
+        })
+        .padding({ top: this.request.readingChrome ? 0 : this.safeArea.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT,
+          bottom: this.request.readingChrome ? 0 : this.safeArea.bottomAvoidHeight })
+        .bindSheet(
+          $$this.readerSettingsSheetShown,
+          this.settingsSheetContent(),
+          appSheetOptions({
+            detents: [this.filterSheetDetent(), SheetSize.LARGE],
+            detentSelection: this.filterSheetDetent(),
+            maskColor: this.filterPreviewActive() ? Color.Transparent : $r('sys.color.ohos_id_color_mask_thin'),
+            showClose: false,
+            onDisappear: (): void => { this.closeHostSettings() },
+          }),
+        )
+        if (this.showsCornerIndicators()) {
+          ReaderCornerIndicators({ showClock: this.readMode.showReaderClock,
+            showBattery: this.readMode.showReaderBattery })
         }
       }
       .width('100%').height('100%')
-      .onSizeChange((_old: SizeOptions, size: SizeOptions): void => {
-        this.enhancementWidthPx = Math.round(this.getUIContext().vp2px(Number(size.width)))
-        this.enhancementHeightPx = Math.round(this.getUIContext().vp2px(Number(size.height)))
-        this.updateStatusBarContrast()
-      })
-      .padding({ top: this.request.readingChrome ? 0 : this.safeArea.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT,
-        bottom: this.request.readingChrome ? 0 : this.safeArea.bottomAvoidHeight })
-      .bindSheet(
-        $$this.readerSettingsSheetShown,
-        this.settingsSheetContent(),
-        appSheetOptions({
-          detents: [this.filterSheetDetent(), SheetSize.LARGE],
-          detentSelection: this.filterSheetDetent(),
-          maskColor: this.filterPreviewActive() ? Color.Transparent : $r('sys.color.ohos_id_color_mask_thin'),
-          showClose: false,
-          onDisappear: (): void => { this.closeHostSettings() },
-        }),
-      )
     }.titleBar(immersiveTitleBar($r('app.string.rkit_lab_title')))
     // Managed Window owns colors and visibility together. A navigation color
     // writer can discard its explicit native enable flag in landscape.

@@ -2889,6 +2889,10 @@
       "value": "Display & screen"
     },
     {
+      "name": "settings_reader_group_indicators",
+      "value": "Reading indicators"
+    },
+    {
       "name": "settings_reader_group_image_enhancement",
       "value": "Image enhancement"
     },
@@ -3159,6 +3163,22 @@
     {
       "name": "settings_reader_show_page_number",
       "value": "Show page number"
+    },
+    {
+      "name": "settings_reader_show_enhancement_indicator",
+      "value": "Show image enhancement badge"
+    },
+    {
+      "name": "settings_reader_show_clock",
+      "value": "Show time"
+    },
+    {
+      "name": "settings_reader_show_battery",
+      "value": "Show battery level"
+    },
+    {
+      "name": "settings_reader_indicator_immersive_detail",
+      "value": "Visible when the system status bar and reader toolbar are hidden"
     },
     {
       "name": "settings_reader_fullscreen",

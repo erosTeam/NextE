@@ -24,6 +24,8 @@ import {
   ReaderTapZoneInvert,
   ReaderTapZoneLayout,
   ReadModeSettings,
+  ReaderIndicatorOption,
+  READER_INDICATOR_OPTIONS,
   SecondaryListScaffold,
   GroupedListSection,
   ConciseListRow,
@@ -63,10 +65,13 @@ const LAYOUT_SETTING_KEYS: string[] = [
 const DISPLAY_SETTING_KEYS: string[] = [
   'settings_reader_background',
   'settings_reader_image_scaling_quality',
-  'settings_reader_show_page_number',
   'settings_reader_fullscreen',
   'settings_reader_keep_screen_on',
 ]
+
+// Koma groups the page number with the clock and battery under one reading-indicator section.
+const INDICATOR_SETTING_KEYS: string[] =
+  READER_INDICATOR_OPTIONS.map((option: ReaderIndicatorOption): string => option.rowKey)
 
 const IMAGE_ENHANCEMENT_SETTING_KEYS: string[] = [
   'settings_reader_super_resolution',
@@ -266,10 +271,10 @@ export struct ReaderSettingsPage {
     void ReadModeSettings.setSuperResolutionMaxHeight(ctx, maxHeight, this.gallerySettings).catch((): void => { this.settingsSaveFailed() })
   }
 
-  private setShowPageNumber(enabled: boolean): void {
+  private setIndicator(option: ReaderIndicatorOption, enabled: boolean): void {
     const ctx: common.UIAbilityContext =
       this.getUIContext().getHostContext() as common.UIAbilityContext
-    void ReadModeSettings.setShowPageNumber(ctx, enabled, this.gallerySettings).catch((): void => { this.settingsSaveFailed() })
+    void ReadModeSettings.setIndicator(ctx, option, enabled, this.gallerySettings).catch((): void => { this.settingsSaveFailed() })
   }
 
   private setFullscreen(enabled: boolean): void {
@@ -1153,6 +1158,23 @@ export struct ReaderSettingsPage {
   }
 
   @Builder
+  private IndicatorRow(option: ReaderIndicatorOption) {
+    ConciseListRow({
+      title: AppStrings.get(option.titleKey),
+      subtitle: option.detailKey.length > 0 ? AppStrings.get(option.detailKey) : '',
+      hasSwitch: true,
+      checked: option.read(this.readMode),
+      showChevron: false,
+      action: () => {
+        this.setIndicator(option, !option.read(this.readMode))
+      },
+      switchAction: (value: boolean) => {
+        this.setIndicator(option, value)
+      },
+    })
+  }
+
+  @Builder
   private GeneralSettingsListItems(favoritesOnly: boolean = false) {
     if (!favoritesOnly || this.hasFavorite(DISPLAY_SETTING_KEYS)) {
       ListItem() {
@@ -1198,25 +1220,6 @@ export struct ReaderSettingsPage {
                 longPressEnabled: this.gallerySettings !== null,
                 onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
                 ConciseListRow({
-                  title: $r('app.string.settings_reader_show_page_number'),
-                  hasSwitch: true,
-                  checked: this.readMode.showPageNumber,
-                  showChevron: false,
-                  action: () => {
-                    this.setShowPageNumber(!this.readMode.showPageNumber)
-                  },
-                  switchAction: (value: boolean) => {
-                    this.setShowPageNumber(value)
-                  },
-                })
-              }
-            }
-            if (this.settingShown(DISPLAY_SETTING_KEYS[3], favoritesOnly)) {
-              if (!favoritesOnly || this.hasFavorite(DISPLAY_SETTING_KEYS.slice(0, 3))) ListRowDivider()
-              ReaderSettingOption({ settingKey: DISPLAY_SETTING_KEYS[3], favoriteList: favoritesOnly,
-                longPressEnabled: this.gallerySettings !== null,
-                onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
-                ConciseListRow({
                   title: $r('app.string.settings_reader_fullscreen'),
                   hasSwitch: true,
                   checked: this.readMode.fullscreen,
@@ -1230,9 +1233,9 @@ export struct ReaderSettingsPage {
                 })
               }
             }
-            if (this.settingShown(DISPLAY_SETTING_KEYS[4], favoritesOnly)) {
-              if (!favoritesOnly || this.hasFavorite(DISPLAY_SETTING_KEYS.slice(0, 4))) ListRowDivider()
-              ReaderSettingOption({ settingKey: DISPLAY_SETTING_KEYS[4], favoriteList: favoritesOnly,
+            if (this.settingShown(DISPLAY_SETTING_KEYS[3], favoritesOnly)) {
+              if (!favoritesOnly || this.hasFavorite(DISPLAY_SETTING_KEYS.slice(0, 3))) ListRowDivider()
+              ReaderSettingOption({ settingKey: DISPLAY_SETTING_KEYS[3], favoriteList: favoritesOnly,
                 longPressEnabled: this.gallerySettings !== null,
                 onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
                 ConciseListRow({
@@ -1247,6 +1250,47 @@ export struct ReaderSettingsPage {
                     this.setKeepScreenOn(value)
                   },
                 })
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (!favoritesOnly || this.hasFavorite(INDICATOR_SETTING_KEYS)) {
+      ListItem() {
+        Column({ space: ThemeConstants.SPACE_XS }) {
+          SectionHeader({ title: $r('app.string.settings_reader_group_indicators') })
+          GroupedListSection({ inModal: this.sheetPresentation }) {
+            if (this.settingShown(INDICATOR_SETTING_KEYS[0], favoritesOnly)) {
+              ReaderSettingOption({ settingKey: INDICATOR_SETTING_KEYS[0], favoriteList: favoritesOnly,
+                longPressEnabled: this.gallerySettings !== null,
+                onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
+                this.IndicatorRow(READER_INDICATOR_OPTIONS[0])
+              }
+            }
+            if (this.settingShown(INDICATOR_SETTING_KEYS[1], favoritesOnly)) {
+              if (!favoritesOnly || this.hasFavorite(INDICATOR_SETTING_KEYS.slice(0, 1))) ListRowDivider()
+              ReaderSettingOption({ settingKey: INDICATOR_SETTING_KEYS[1], favoriteList: favoritesOnly,
+                longPressEnabled: this.gallerySettings !== null,
+                onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
+                this.IndicatorRow(READER_INDICATOR_OPTIONS[1])
+              }
+            }
+            if (this.settingShown(INDICATOR_SETTING_KEYS[2], favoritesOnly)) {
+              if (!favoritesOnly || this.hasFavorite(INDICATOR_SETTING_KEYS.slice(0, 2))) ListRowDivider()
+              ReaderSettingOption({ settingKey: INDICATOR_SETTING_KEYS[2], favoriteList: favoritesOnly,
+                longPressEnabled: this.gallerySettings !== null,
+                onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
+                this.IndicatorRow(READER_INDICATOR_OPTIONS[2])
+              }
+            }
+            if (this.settingShown(INDICATOR_SETTING_KEYS[3], favoritesOnly)) {
+              if (!favoritesOnly || this.hasFavorite(INDICATOR_SETTING_KEYS.slice(0, 3))) ListRowDivider()
+              ReaderSettingOption({ settingKey: INDICATOR_SETTING_KEYS[3], favoriteList: favoritesOnly,
+                longPressEnabled: this.gallerySettings !== null,
+                onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
+                this.IndicatorRow(READER_INDICATOR_OPTIONS[3])
               }
             }
           }

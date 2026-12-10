@@ -2889,6 +2889,10 @@
       "value": "表示と画面"
     },
     {
+      "name": "settings_reader_group_indicators",
+      "value": "閲覧インジケーター"
+    },
+    {
       "name": "settings_reader_group_image_enhancement",
       "value": "画像エンハンス"
     },
@@ -3159,6 +3163,22 @@
     {
       "name": "settings_reader_show_page_number",
       "value": "ページ番号を表示"
+    },
+    {
+      "name": "settings_reader_show_enhancement_indicator",
+      "value": "画像強調バッジを表示"
+    },
+    {
+      "name": "settings_reader_show_clock",
+      "value": "時刻を表示"
+    },
+    {
+      "name": "settings_reader_show_battery",
+      "value": "バッテリー残量を表示"
+    },
+    {
+      "name": "settings_reader_indicator_immersive_detail",
+      "value": "システムのステータスバーとリーダーのツールバーが非表示のときに表示します"
     },
     {
       "name": "settings_reader_fullscreen",

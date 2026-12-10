@@ -1,6 +1,7 @@
 import { AppStorageV2 } from '@kit.ArkUI'
 import { ReaderTapZoneInvert, ReaderTapZoneLayout } from '../utils/ReaderTapZoneResolver'
 import { ReaderPageCropStrength } from '../model/ReaderPageCropBounds'
+import { ReaderIndicatorValues } from '../settings/ReaderIndicatorSettings'
 
 /** Reader page-turn direction / layout (eros_fe ViewMode). */
 export enum ReadMode {
@@ -87,7 +88,7 @@ export function readerSuperResolutionInputPercent(value: number): number {
  * Reactive reader direction and double-page preference, restored from local settings at startup.
  */
 @ObservedV2
-export class ReadModeState {
+export class ReadModeState implements ReaderIndicatorValues {
   // Runtime-only observation of canonical restore; never persisted or a default-value guarantee.
   @Trace restoreResult: string = 'notStarted'
   @Trace hadSuccessfulRestore: boolean = false
@@ -117,6 +118,9 @@ export class ReadModeState {
   @Trace superResolutionInputPercent: number = -1
   @Trace superResolutionMaxHeight: number = READER_SUPER_RESOLUTION_MAX_SOURCE_HEIGHT
   @Trace showPageNumber: boolean = true
+  @Trace showEnhancementIndicator: boolean = true
+  @Trace showReaderClock: boolean = false
+  @Trace showReaderBattery: boolean = false
   @Trace fullscreen: boolean = true
   @Trace keepScreenOn: boolean = true
   @Trace pageTurnAnimation: boolean = true

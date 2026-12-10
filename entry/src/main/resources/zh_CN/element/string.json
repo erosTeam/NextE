@@ -2889,6 +2889,10 @@
       "value": "显示与屏幕"
     },
     {
+      "name": "settings_reader_group_indicators",
+      "value": "阅读标识"
+    },
+    {
       "name": "settings_reader_group_image_enhancement",
       "value": "图像增强"
     },
@@ -3159,6 +3163,22 @@
     {
       "name": "settings_reader_show_page_number",
       "value": "显示页码"
+    },
+    {
+      "name": "settings_reader_show_enhancement_indicator",
+      "value": "显示图像增强标识"
+    },
+    {
+      "name": "settings_reader_show_clock",
+      "value": "显示时间"
+    },
+    {
+      "name": "settings_reader_show_battery",
+      "value": "显示电量"
+    },
+    {
+      "name": "settings_reader_indicator_immersive_detail",
+      "value": "系统状态栏和阅读工具栏都收起时显示"
     },
     {
       "name": "settings_reader_fullscreen",

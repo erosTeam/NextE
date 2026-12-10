@@ -1,5 +1,5 @@
 import { image } from '@kit.ImageKit'
-import { display, FrameCallback, UIUtils, window } from '@kit.ArkUI'
+import { FrameCallback, UIUtils } from '@kit.ArkUI'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import {
   connectGalleryDetailTransition,
@@ -42,35 +42,6 @@ export class GalleryDetailTransitionCoordinator {
 
   static afterFrame(uiContext: UIContext, action: () => void): void {
     uiContext.postFrameCallback(new GalleryDetailCaptureFrameCallback(action))
-  }
-
-  static screenCornerRadii(uiContext: UIContext): number | BorderRadiuses {
-    try {
-      const windowName: string | undefined = uiContext.getWindowName()
-      if (windowName === undefined) {
-        return 0
-      }
-      const properties = window.findWindow(windowName).getWindowProperties()
-      const screen = properties.displayId === undefined
-        ? display.getDefaultDisplaySync()
-        : display.getDisplayByIdSync(properties.displayId)
-      if (properties.windowRect.width !== screen.width || properties.windowRect.height !== screen.height) {
-        return 0
-      }
-      const radii: BorderRadiuses = { topLeft: 0, topRight: 0, bottomLeft: 0, bottomRight: 0 }
-      for (const corner of screen.getRoundedCorner()) {
-        const radius: number = uiContext.px2vp(corner.radius)
-        switch (corner.type) {
-          case display.CornerType.TOP_LEFT: radii.topLeft = radius; break
-          case display.CornerType.TOP_RIGHT: radii.topRight = radius; break
-          case display.CornerType.BOTTOM_LEFT: radii.bottomLeft = radius; break
-          case display.CornerType.BOTTOM_RIGHT: radii.bottomRight = radius; break
-        }
-      }
-      return radii
-    } catch {
-      return 0
-    }
   }
 
   static syncDetailCoverTarget(uiContext: UIContext): boolean {
