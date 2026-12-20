@@ -55,7 +55,7 @@
 - 原生动画由状态变化驱动；复杂子树可用 `renderGroup(true)`。动画期间避免频繁改变 width、
   height、padding、margin 等布局属性。
 - 画廊居中阅读和收藏按钮换侧时，先在原侧完整移出，再从新侧移入。V2 的 `@Monitor` 内启动
-  `animateTo` 时需同步刷新动画状态，换侧的屏外位置也须在入场前生效；原因和 API 用法见
+  `animateTo` 时需同步刷新动画状态（云收藏上传者异步补齐也遵循此规则，加载时不留空行，备注和标签随名字出现平滑下移），换侧的屏外位置也须在入场前生效；原因和 API 用法见
   [状态管理同步刷新动效场景](https://developer.huawei.com/consumer/cn/doc/harmonyos-guides/arkts-new-applysync-flushupdates-flushuiupdates)。
 
 ## 内容与交互状态

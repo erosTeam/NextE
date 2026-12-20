@@ -1,3 +1,4 @@
+import { UIUtils } from '@kit.ArkUI'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhGallery } from '../model/EhGallery'
 import { SimpleTag } from '../model/SimpleTag'
@@ -32,6 +33,37 @@ const CARD_TAG_LIMIT: number = 8
 @ComponentV2
 export struct GalleryCard {
   @Require @Param gallery: EhGallery;
+  @Local visibleUploader: string = ''
+  private boundGallery?: EhGallery
+
+  @Computed
+  get uploaderName(): string {
+    return this.gallery.displayUploader()
+  }
+
+  aboutToAppear(): void {
+    this.boundGallery = this.gallery
+    this.visibleUploader = this.uploaderName
+  }
+
+  // Only a late favorite lookup moves the note and tags. Bind existing names immediately.
+  @Monitor('gallery', 'uploaderName')
+  syncUploader(): void {
+    const name = this.uploaderName
+    const arriving = this.boundGallery === this.gallery && !this.visibleUploader && !!name &&
+      this.gallery.hasFavoriteUploaderLookup()
+    this.boundGallery = this.gallery
+    if (arriving) {
+      this.getUIContext().animateTo({ duration: ThemeConstants.ANIM_DURATION, curve: Curve.EaseOut }, () => {
+        UIUtils.applySync(() => {
+          this.visibleUploader = name
+        })
+      })
+    } else {
+      this.visibleUploader = name
+    }
+  }
+
   @Param selected: boolean = false;
   @Param transitionCoverId: string = '';
   // Current list content width (vp), measured by PullRefreshListScaffold after horizontal padding. This is
@@ -214,8 +246,8 @@ export struct GalleryCard {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
 
-        if (this.gallery.displayUploader().length > 0) {
-          Text(this.gallery.displayUploader())
+        if (this.visibleUploader.length > 0) {
+          Text(this.visibleUploader)
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontColor($r('sys.color.font_secondary'))
             .maxLines(1)
@@ -223,7 +255,7 @@ export struct GalleryCard {
             .onClick(() => {
               connectSearchAction().publishUploader(this.gallery.displayUploader())
             })
-        } else if (this.gallery.favNote.length === 0) {
+        } else if (!this.gallery.hasFavoriteUploaderLookup() && this.gallery.favNote.length === 0) {
           Text('')
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .width('100%')
