@@ -598,6 +598,13 @@ test('R69/R73 favorites sort retains the old ink under an opaque, clipped replac
     const next=rows.map(row=>({...row,gid:'new'+row.gid}))
     if(survivors) next[1]=rows[mode==='waterfall'?5:0]
     if(mode==='waterfall') next[1]={...rows[1],gid:next[1].gid}
+    // R74 posted 19–22: this departure still exists in the prefetch
+    // window below the screen. It must not move before the reveal.
+    const cached=c.cells.find(cell=>cell.box.y>=c.viewportHeight)
+    const displaced=old[old.length-1]
+    const origin=displaced.box
+    assert.ok(cached)
+    next[rows.findIndex(row=>row.gid===cached.id)]=displaced.row
     let version=1
     c.populationVersion=()=>version
     c.retainPrevious=v=>v===1
@@ -627,8 +634,11 @@ test('R69/R73 favorites sort retains the old ink under an opaque, clipped replac
     assert.equal(finishes.length,1)
     assert.ok(c.cells.every(item=>paint(item).height===item.box.height))
     assert.ok(Math.max(...starts)>0)
-    assert.ok(c.leaving.length)
+    assert.ok(c.leaving.includes(displaced))
+    assert.equal(displaced.box,origin)
     finishes[0]()
+    assert.ok(c.cells.includes(displaced))
+    assert.ok(displaced.box.y>=c.viewportHeight)
     assert.equal(c.renderCells().length,c.cells.length)
     version++
     feed.replace(rows)

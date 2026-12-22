@@ -240,6 +240,18 @@ export struct GalleryFeedCard {
     return this.cell.box.coverWidth / this.cell.box.coverHeight
   }
 
+  // R74 menu 317–320: the caption has already moved right, but its
+  // former lower slot is still reserved for layout and reversal. Paint
+  // the two real children, never the unoccupied corner below the cover.
+  private sideCaption(): boolean {
+    return this.cell.mode === ListMode.LIST && this.cell.box.height > this.cell.box.coverHeight
+  }
+
+  private cardColor(): ResourceColor {
+    return this.selected() ? $r('app.color.navigation_item_selected') :
+      this.simple() ? Color.Transparent : $r('app.color.card_background')
+  }
+
   private radius(): number {
     if (this.simple()) return 0
     if (this.row()) return ThemeConstants.RADIUS_MD
@@ -296,6 +308,7 @@ export struct GalleryFeedCard {
     .position({ x: this.cell.box.insetX, y: this.cell.box.insetY })
     .width(this.cell.box.coverWidth)
     .height(this.cell.box.coverHeight)
+    .backgroundColor(this.sideCaption() ? this.cardColor() : Color.Transparent)
     .borderRadius(this.grid() ? ThemeConstants.THUMB_RADIUS : 0)
     .id(this.grid() ? this.source() : this.keyForWork() + ':cover')
     .visibility(this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
@@ -334,6 +347,8 @@ export struct GalleryFeedCard {
           }
         }
         .width(this.cell.textWidth)
+        .constraintSize({ minHeight: this.sideCaption() ? this.cell.box.coverHeight : 0 })
+        .backgroundColor(this.sideCaption() ? this.cardColor() : Color.Transparent)
         // Only the outer card clips. A sized caption parent feeds its
         // transient remaining height back into the natural size (r28).
         .position({ x: this.cell.box.textX, y: this.cell.box.textY })
@@ -341,8 +356,7 @@ export struct GalleryFeedCard {
     }
     .width(this.cell.box.width)
     .height(this.cell.box.height)
-    .backgroundColor(this.wall() ? Color.Transparent : this.selected() ? $r('app.color.navigation_item_selected') :
-      this.simple() ? Color.Transparent : $r('app.color.card_background'))
+    .backgroundColor(this.wall() || this.sideCaption() ? Color.Transparent : this.cardColor())
     .border({ width: { bottom: this.simple() ? ThemeConstants.SIMPLE_DIVIDER : 0 }, color: ThemeConstants.DIVIDER })
     .id(this.grid() ? this.keyForWork() + ':body' : this.source())
     .borderRadius(this.radius())

@@ -348,8 +348,8 @@ export struct GalleryFeedCanvas {
         let batch: FeedCell[] = []
         const finish = (): void => {
           if (this.leaving === batch) {
-            this.clearLeaving()
             if (this.mounted && !this.moving) this.window()
+            this.clearLeaving()
           }
         }
         const painted = this.reorderRects(before, old)
