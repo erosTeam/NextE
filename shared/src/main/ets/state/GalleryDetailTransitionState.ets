@@ -31,6 +31,7 @@ export class GalleryHeadingFlight {
   private sx: number = 0
   private sy: number = 0
   private sw: number = 0
+  private sourceLine: number = 0
   private tx: number = 0
   private ty: number = 0
   private tw: number = 0
@@ -61,6 +62,9 @@ export class GalleryHeadingFlight {
         // ellipsis on POP. Measure the actual shared column on both passes.
         const column = id.endsWith('-uploader')
           ? geometry.getRectangleById(id.slice(0, -9) + '-heading') : rect
+        // A natural line is not zero. Interpolating to zero collapses
+        // the uploader during the last frames before the live row takes over.
+        this.sourceLine = ui.px2vp(rect.size.height)
         this.sw = ui.px2vp(column.windowOffset.x + column.size.width - rect.windowOffset.x)
         if (this.sw <= 0) return false
       }
@@ -81,10 +85,10 @@ export class GalleryHeadingFlight {
     this.active = true
   }
 
-  // A secondary title flies in root coordinates. Its primary belongs to the
+  // Either matching title flies in root coordinates. Its sibling belongs to the
   // same text group, so the page must carry their measured baseline separation.
   contentOffsetY(windowY: number): number {
-    return this.active && this.sub ? this.y - this.ty - windowY : 0
+    return this.active ? this.y - this.ty - windowY : 0
   }
 
   place(detail: boolean): void {
@@ -97,7 +101,7 @@ export class GalleryHeadingFlight {
       this.secondary = true
       this.bold = detail
       this.size = simple && !detail ? ThemeConstants.FONT_SIZE_TINY : ThemeConstants.FONT_SIZE_CAPTION
-      this.line = detail ? ThemeConstants.LINE_HEIGHT_BODY : 0
+      this.line = detail ? ThemeConstants.LINE_HEIGHT_BODY : this.sourceLine
       this.lines = 1
       return
     }
