@@ -38,7 +38,9 @@ function loadSettings(values) {
     flushSync() {},
   }
   const state = new snapshot()
+  const isolation = compile(read('settings/TestLayoutIsolation'))
   const { GalleryDetailTransitionSettings } = compile(read('settings/GalleryDetailTransitionSettings'), {
+    './TestLayoutIsolation': isolation,
     '@kit.ArkData': { preferences: { getPreferences: async () => store } },
     '../constants/StorageKeys': { StorageKeys: KEYS },
     '../diagnostics/DiagnosticLogger': { DiagnosticLogger: { warn() {} } },
@@ -48,7 +50,7 @@ function loadSettings(values) {
       connectGalleryDetailTransitionSettings: () => state,
     },
   })
-  return { settings: GalleryDetailTransitionSettings, state, values }
+  return { settings: GalleryDetailTransitionSettings, state, values, isolation: isolation.TestLayoutIsolation }
 }
 
 test('new default syncs Koma cover expansion and an explicit saved mode wins', async () => {
@@ -82,4 +84,15 @@ test('unknown persisted mode falls back to the new default and saving persists i
   await saved.settings.setMode({}, modeEnum.SYSTEM)
   assert.equal(saved.values.get(KEYS.GALLERY_DETAIL_TRANSITION_MODE), modeEnum.SYSTEM)
   assert.equal(saved.values.get(KEYS.GALLERY_DETAIL_TRANSITION_ENABLED), false)
+})
+
+test('isolated UI changes survive restore only in the trial process', async () => {
+  const trial = loadSettings(new Map())
+  trial.isolation.enable()
+  await trial.settings.setMode({}, modeEnum.SEAMLESS)
+  await trial.settings.setReaderThumbnailEnabled({}, false)
+  assert.equal(trial.values.size, 0)
+  await trial.settings.restore({})
+  assert.equal(trial.state.mode, modeEnum.SEAMLESS)
+  assert.equal(trial.state.readerThumbnailEnabled, false)
 })

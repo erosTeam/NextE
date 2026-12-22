@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import { StorageKeys } from '../constants/StorageKeys'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import {
@@ -32,7 +33,7 @@ export class GalleryDetailTransitionSettings {
         StorageKeys.STORE_SETTINGS,
       )
       const state: GalleryDetailTransitionSettingsState = connectGalleryDetailTransitionSettings()
-      const storedMode: string = store.getSync(
+      const storedMode: string = TestLayoutIsolation.getString(StorageKeys.GALLERY_DETAIL_TRANSITION_MODE) ?? store.getSync(
         StorageKeys.GALLERY_DETAIL_TRANSITION_MODE,
         '',
       ) as string
@@ -54,7 +55,7 @@ export class GalleryDetailTransitionSettings {
       }
       // On migration, either custom detail mode opts into the Reader transition while system mode
       // stays off. Once persisted, the Reader preference no longer follows later detail-mode changes.
-      state.readerThumbnailEnabled = store.getSync(
+      state.readerThumbnailEnabled = TestLayoutIsolation.getBoolean(StorageKeys.READER_THUMBNAIL_TRANSITION_ENABLED) ?? store.getSync(
         StorageKeys.READER_THUMBNAIL_TRANSITION_ENABLED,
         state.mode !== GalleryDetailTransitionMode.SYSTEM,
       ) as boolean
@@ -66,6 +67,10 @@ export class GalleryDetailTransitionSettings {
   static async setMode(context: common.UIAbilityContext, mode: string): Promise<void> {
     const normalized: string = GalleryDetailTransitionSettings.normalize(mode)
     connectGalleryDetailTransitionSettings().mode = normalized
+    if (TestLayoutIsolation.isEnabled()) {
+      TestLayoutIsolation.putString(StorageKeys.GALLERY_DETAIL_TRANSITION_MODE, normalized)
+      return
+    }
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
@@ -87,6 +92,10 @@ export class GalleryDetailTransitionSettings {
     enabled: boolean,
   ): Promise<void> {
     connectGalleryDetailTransitionSettings().readerThumbnailEnabled = enabled
+    if (TestLayoutIsolation.isEnabled()) {
+      TestLayoutIsolation.putBoolean(StorageKeys.READER_THUMBNAIL_TRANSITION_ENABLED, enabled)
+      return
+    }
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,

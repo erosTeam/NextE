@@ -1,5 +1,6 @@
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import { StorageKeys } from '../constants/StorageKeys'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import {
@@ -26,9 +27,11 @@ export class MotionSettings {
       )
       const state: MotionSettingsState = connectMotionSettings()
       state.speed = normalizedAnimationSpeed(
+        TestLayoutIsolation.getString(StorageKeys.ANIMATION_SPEED) ??
         store.getSync(StorageKeys.ANIMATION_SPEED, MotionSettings.DEFAULT_SPEED) as string,
       )
       state.layoutMotion = normalizedLayoutMotion(
+        TestLayoutIsolation.getString(StorageKeys.LAYOUT_MOTION) ??
         store.getSync(StorageKeys.LAYOUT_MOTION, 'staggered') as string,
       )
     } catch (error) {
@@ -38,6 +41,10 @@ export class MotionSettings {
 
   static async setSpeed(context: common.UIAbilityContext, speed: AnimationSpeed): Promise<void> {
     connectMotionSettings().speed = speed
+    if (TestLayoutIsolation.isEnabled()) {
+      TestLayoutIsolation.putString(StorageKeys.ANIMATION_SPEED, speed)
+      return
+    }
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
@@ -56,6 +63,10 @@ export class MotionSettings {
   ): Promise<void> {
     const normalized: string = normalizedLayoutMotion(mode)
     connectMotionSettings().layoutMotion = normalizedLayoutMotion(normalized)
+    if (TestLayoutIsolation.isEnabled()) {
+      TestLayoutIsolation.putString(StorageKeys.LAYOUT_MOTION, normalized)
+      return
+    }
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
