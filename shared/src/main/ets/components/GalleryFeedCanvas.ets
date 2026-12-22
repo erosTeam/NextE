@@ -99,6 +99,8 @@ export struct GalleryFeedCanvas {
   private lastPinch?: FeedAnchor
   private pinchX: number = 0
   private startWidth: number = 0
+  private pinchMode: string = ''
+  private initialOverride: number = 0
   private committed: boolean = false
   private pinchChange: boolean = false
   private anchor?: FeedAnchor
@@ -700,6 +702,8 @@ export struct GalleryFeedCanvas {
   }
 
   private beginPinch(x: number, y: number): void {
+    this.pinchMode = this.mode
+    this.initialOverride = this.list.overrideWidthFor(this.mode)
     this.startWidth = this.minimum()
     this.committed = false
     this.pinch = undefined
@@ -713,6 +717,17 @@ export struct GalleryFeedCanvas {
     if (anchor.id !== previous && (x < box.x || x > box.x + box.coverWidth)) return
     if (y + this.scrollY < box.y || y + this.scrollY > box.y + box.coverHeight) return
     this.pinch = anchor
+  }
+
+  // As in Koma LibraryCoverGridAdjustment, only End commits. Cancel restores
+  // the raw override (including the default sentinel) without writing preferences.
+  private cancelPinch(): void {
+    const mode = this.pinchMode
+    if (!mode) return
+    this.pinchMode = ''
+    this.pinchChange = mode === this.mode && mode === this.feed.mode && this.columns !== this.count(this.startWidth)
+    this.pinch = this.pinchChange ? this.lastPinch : undefined
+    this.list.setWidthFor(mode, this.initialOverride)
   }
 
   private updatePinch(scale: number): void {
@@ -832,13 +847,14 @@ export struct GalleryFeedCanvas {
         .onActionStart((event: GestureEvent) => this.beginPinch(event.pinchCenterX, event.pinchCenterY))
         .onActionUpdate((event: GestureEvent) => this.updatePinch(event.scale))
         .onActionEnd(() => {
+          this.pinchMode = ''
           if (!isFeedRow(this.mode)) {
             ListModeSettings.setColumnWidth(this.getUIContext().getHostContext() as common.UIAbilityContext,
               this.mode, this.minimum())
           }
           if (!this.committed) this.pinch = undefined
         })
-        .onActionCancel(() => { this.pinch = undefined }))
+        .onActionCancel(() => { this.cancelPinch() }))
       .onAreaChange((_old: Area, area: Area) => {
         const width = Number.parseFloat(`${area.width}`)
         const height = Number.parseFloat(`${area.height}`)

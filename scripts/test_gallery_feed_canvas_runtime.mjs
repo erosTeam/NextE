@@ -83,6 +83,23 @@ function fixture(mode='grid') {
   return {c,feed,list,cell,snap,step,settle,runtime}
 }
 
+test('cancel restores the original width and work from the live pose without committing',()=>{
+  for(const mode of ['grid','waterfall']) for(const scale of [1.01,1.4]) {
+    const {c,list,snap,step,settle}=fixture(mode)
+    const id='4417407', before=snap(id), raw=list.overrideWidthFor(mode)
+    c.beginPinch(before[0]+before[2]/2,1587/3.5)
+    c.updatePinch(scale);c.changed()
+    for(let i=0;i<9;i++)step()
+    const live=snap(id)
+    assert.notEqual(list.overrideWidthFor(mode),raw)
+    c.cancelPinch();c.changed()
+    assert.deepEqual(snap(id),live)
+    settle()
+    assert.equal(list.overrideWidthFor(mode),raw)
+    snap(id).forEach((v,i)=>close(v,before[i]))
+  }
+})
+
 test('R96 measuring before the first callback does not advance the spring',()=>{
   const a=fixture('waterfall'),b=fixture('waterfall')
   for (const f of [a,b]) {
