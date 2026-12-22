@@ -423,15 +423,27 @@ export struct DownloadQueuePage {
     return error.message.length > 0 ? `${base}: ${error.message}` : base
   }
 
+  private projectionTimer: number = -1
+
+  // R84: ArkUI rejects flushUIUpdates in @Monitor. Keep the old rows mounted
+  // until capture, publish and destination measurement can run together.
+  private scheduleProjection(): void {
+    if (this.projectionTimer !== -1) return
+    this.projectionTimer = setTimeout(() => {
+      this.projectionTimer = -1
+      this.rebuildTaskProjection()
+    }, 0)
+  }
+
   @Monitor('downloadQueueSignal.version')
   private onDownloadQueueChanged(): void {
-    this.rebuildTaskProjection()
+    this.scheduleProjection()
     this.downloadQueueTick = this.downloadQueueTick + 1
   }
 
   @Monitor('downloadView.searchText', 'downloadView.sortMode')
   private onDownloadViewFilterChanged(): void {
-    this.rebuildTaskProjection()
+    this.scheduleProjection()
   }
 
   aboutToAppear(): void {
@@ -509,7 +521,11 @@ export struct DownloadQueuePage {
     old.forEach((item: DepartingTask): void => { item.pixels.release().catch(() => {}) })
   }
 
-  aboutToDisappear(): void { this.releaseDeparture() }
+  aboutToDisappear(): void {
+    if (this.projectionTimer !== -1) clearTimeout(this.projectionTimer)
+    this.projectionTimer = -1
+    this.releaseDeparture()
+  }
 
   // The model has already committed the removal. Keep only the old painted
   // rows, under the live list, never a second interactive task or a file URL.
