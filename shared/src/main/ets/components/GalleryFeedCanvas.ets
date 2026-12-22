@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit'
+import { systemDateTime } from '@kit.BasicServicesKit'
 import { FrameCallback, UIUtils } from '@kit.ArkUI'
 import { ThemeConstants as T } from '../theme/ThemeConstants'
 import { EhGallery } from '../model/EhGallery'
@@ -638,12 +639,15 @@ export struct GalleryFeedCanvas {
       deferred.clear()
       classify()
     }
-    const tick = (time: number): void => {
+    const tick = (): void => {
       if (rev !== this.revision) return
       if (this.pendingMeasure) {
         this.relayout(true, this.anchor, true)
         if (rev !== this.revision) return
       }
+      // R96: the first vsync can predate target measurement by hundreds of ms.
+      // Start at the actual publication, using one monotonic clock for all cells.
+      const time = systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE, true)
       if (first < 0) first = time
       const elapsed = (time - first) / 1000000
       let done = true

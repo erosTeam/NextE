@@ -41,6 +41,7 @@ function fixture(mode='grid') {
   const feed = new GalleryFeedCard.GalleryFeedLayout()
   const q=[], runtime={animated:true, y:0, held:0}
   const deps={...base,GalleryFeedPlane,GalleryColumns,GalleryFeedCard,
+    "@kit.BasicServicesKit":{systemDateTime:{TimeType:{ACTIVE:1},getUptime:()=>clock*1e6}},
     ListModeState:{...ListModeState,connectListMode:()=>list},
     GalleryListReorderState:{connectGalleryListReorder:()=>({
       hold:n=>runtime.held=n,releaseHold:()=>runtime.held=0})},
@@ -74,13 +75,27 @@ function fixture(mode='grid') {
   const box=c.plane.boxes.get('4417407')
   runtime.y=box.y+box.coverHeight/2-1587/3.5
   c.scroll(0)
-  let clock=0
-  const step=()=>{clock+=16;for(const cb of q.splice(0))cb.onFrame(clock*1e6)}
+  let clock=1000
+  const step=(age=0)=>{clock+=16;for(const cb of q.splice(0))cb.onFrame((clock-age)*1e6)}
   const settle=()=>{for(let i=0;q.length&&i<100;i++) step();assert.equal(q.length,0);assert.equal(runtime.held,0)}
   const cell=id=>c.cells.find(row=>row.id===id)
   const snap=id=>{const b=cell(id).box;return [b.x,b.y-runtime.y,b.coverWidth,b.coverHeight]}
   return {c,feed,list,cell,snap,step,settle,runtime}
 }
+
+test('R96 measuring before the first callback does not advance the spring',()=>{
+  const a=fixture('waterfall'),b=fixture('waterfall')
+  for (const f of [a,b]) {
+    f.c.beginPinch(95,1587/3.5)
+    f.c.updatePinch(1.4)
+    f.c.changed()
+  }
+  a.step(397)
+  b.step()
+  a.step()
+  b.step()
+  assert.deepEqual(a.snap('4417407'),b.snap('4417407'))
+})
 
 test('r25 spread and pinch preserve all four edges at commit and retain visible work across reversal',()=>{
   // r25 f1001/f1005: the same +119.67vp pose added to a changing lane
