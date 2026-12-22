@@ -1,3 +1,4 @@
+import { TestLayoutIsolation } from '../settings/TestLayoutIsolation'
 import { common } from '@kit.AbilityKit'
 import { relationalStore } from '@kit.ArkData'
 import { EhConstants } from '../constants/EhConstants'
@@ -242,6 +243,7 @@ export class EhPageCacheService {
     context: common.UIAbilityContext,
     cacheKey: string,
   ): Promise<GalleryList | null> {
+    if (TestLayoutIsolation.catalogEnabled()) return null
     const payload: string = await EhPageCacheService.loadPayload(
       context,
       CACHE_KIND_GALLERY_LIST,
@@ -295,6 +297,7 @@ export class EhPageCacheService {
     cacheKey: string,
     list: GalleryList,
   ): Promise<void> {
+    if (TestLayoutIsolation.catalogEnabled()) return
     const snapshot: GalleryList = list.copy()
     if (snapshot.gallerys.length > MAX_LIST_ROWS_PER_CACHE) {
       snapshot.gallerys = snapshot.gallerys.slice(0, MAX_LIST_ROWS_PER_CACHE)

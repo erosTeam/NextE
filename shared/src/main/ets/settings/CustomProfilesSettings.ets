@@ -20,6 +20,7 @@ import {
 } from '../model/CustomProfile'
 import { CustomProfilesRepository } from '../storage/CustomProfilesRepository'
 import { SyncScheduler } from '../sync/SyncScheduler'
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 
 /** Flat persisted snapshot of a CustomProfile (every field, plain types, safe defaults). */
 class CustomProfileSnapshot {
@@ -295,6 +296,9 @@ export class CustomProfilesSettings {
   static async setSelected(context: common.UIAbilityContext, uuid: string): Promise<void> {
     connectCustomProfiles().selectedUuid = uuid
     CustomProfilesSettings.mutationRevision = CustomProfilesSettings.mutationRevision + 1
+    if (CustomProfilesSettings.rdbWriteIsolated('setSelected', uuid)) {
+      return
+    }
     try {
       await CustomProfilesSettings.enqueueRdbWrite(
         (): Promise<void> => CustomProfilesRepository.saveSelected(context, uuid),
@@ -347,6 +351,9 @@ export class CustomProfilesSettings {
   }
 
   private static async repairResourceNames(context: common.UIAbilityContext): Promise<void> {
+    if (CustomProfilesSettings.rdbWriteIsolated('repairResourceNames')) {
+      return
+    }
     await CustomProfilesSettings.enqueueRdbWrite(async (): Promise<void> => {
       if (await CustomProfilesRepository.repairResourceNames(context)) {
         SyncScheduler.requestAfterLocalWrite(context, 'custom_profiles_name_repair')
@@ -356,7 +363,24 @@ export class CustomProfilesSettings {
 
   // ---- internals ----
 
+  // ohosTest isolation (Koma-style test isolation, https://... no external): when the process-local
+  // TestLayoutIsolation overlay is enabled, every CustomProfilesSettings durability write (RDB row /
+  // selection / repair / legacy migration) and the follow-up sync request are skipped, while the
+  // caller's in-memory state update (displayMode etc.) stays intact. Normal launches never enable the
+  // overlay, so all original persistence paths stay byte-for-byte unchanged.
+  private static rdbWriteIsolated(method: string, detail: string = ''): boolean {
+    if (!TestLayoutIsolation.isEnabled()) {
+      return false
+    }
+    const key: string = `customProfiles.${method}`
+    TestLayoutIsolation.putString(key, detail)
+    return true
+  }
+
   private static async persistAll(context: common.UIAbilityContext): Promise<void> {
+    if (CustomProfilesSettings.rdbWriteIsolated('persistAll')) {
+      return
+    }
     const state: CustomProfilesState = connectCustomProfiles()
     const profiles: CustomProfile[] = CustomProfilesSettings.snapshotProfiles(state.profiles)
     const selectedUuid: string = state.selectedUuid
@@ -377,6 +401,9 @@ export class CustomProfilesSettings {
     deletedUuid: string = '',
     selectionChanged: boolean = false,
   ): Promise<void> {
+    if (CustomProfilesSettings.rdbWriteIsolated('persistChanged', changedUuids.join(','))) {
+      return
+    }
     const snapshot: CustomProfile[] = CustomProfilesSettings.snapshotProfiles(profiles)
     const selectedUuid: string = connectCustomProfiles().selectedUuid
     const changedSnapshot: string[] = []
@@ -652,6 +679,9 @@ export class CustomProfilesSettings {
   }
 
   static async migrateLegacyPreferences(context: common.UIAbilityContext): Promise<void> {
+    if (CustomProfilesSettings.rdbWriteIsolated('migrateLegacyPreferences')) {
+      return
+    }
     const revision: number = CustomProfilesSettings.mutationRevision
     const store: preferences.Preferences = await preferences.getPreferences(
       context,

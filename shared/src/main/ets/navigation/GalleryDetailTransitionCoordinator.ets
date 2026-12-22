@@ -473,6 +473,7 @@ export class GalleryDetailTransitionCoordinator {
     coverUrl: string = '',
     sourceSurfaceComponentId: string = '',
     sourceRadius: number = ThemeConstants.RADIUS_CARD,
+    sourceCurrent: () => boolean = (): boolean => true,
   ): Promise<void> {
     if (GalleryDetailTransitionCoordinator.openingPreparation !== 0) {
       return
@@ -492,7 +493,7 @@ export class GalleryDetailTransitionCoordinator {
     const navigationRevision: number = navStack.navigationRevision
     const ownsPreparation = (): boolean => transition.revision() === revision &&
       GalleryDetailTransitionCoordinator.openingPreparation === preparation
-    const sourceIsCurrent = (): boolean => navStack.navigationRevision === navigationRevision
+    const sourceIsCurrent = (): boolean => navStack.navigationRevision === navigationRevision && sourceCurrent()
     const current = (): boolean => ownsPreparation() && sourceIsCurrent() && !navStack.isSplitMode
     const snapshot = uiContext.getComponentSnapshot()
     const frame = (): Promise<void> => new Promise<void>((resolve): void => {
@@ -528,7 +529,10 @@ export class GalleryDetailTransitionCoordinator {
         return
       }
 
-      let mode: string = selectedMode
+      // An empty URL has no cached foreground. Keep the placeholder and error glyph
+      // together via the same whole-card fallback as an unavailable cover snapshot.
+      let mode: string = selectedMode === GalleryDetailTransitionMode.COVER_EXPAND && coverUrl.length === 0
+        ? GalleryDetailTransitionMode.SEAMLESS : selectedMode
       let coverX: number = x
       let coverY: number = y
       let coverWidth: number = width

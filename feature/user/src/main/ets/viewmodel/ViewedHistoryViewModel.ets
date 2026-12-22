@@ -52,6 +52,10 @@ export class ViewedHistoryViewModel {
   @Trace errorMessage: string = ''
   @Trace loaded: boolean = false
   @Trace dayGroups: ViewedHistoryDayGroup[] = []
+  // Bumped each time the displayed population is replaced or a row is removed (first page, refresh,
+  // day-group rebuild, swipe delete). List rows read it to run the continuous reorder motion once;
+  // paging appends and scroll reuse leave it alone so they never replay an entrance.
+  @Trace populationVersion: number = 0
   private cursor: ViewedHistoryCursor | null = null
   private context: common.UIAbilityContext | null = null
   private epoch: number = 0
@@ -85,6 +89,7 @@ export class ViewedHistoryViewModel {
       this.dataSource.setData(rows)
       this.resetDayGroups(rows)
       this.itemCount = rows.length
+      this.populationVersion = this.populationVersion + 1
       this.cursor = page.nextCursor
       this.hasMore = page.hasMore
       this.observedRevision = connectViewedHistory().revision
@@ -180,6 +185,7 @@ export class ViewedHistoryViewModel {
         this.dataSource.removeDataAt(currentIndex)
         this.removeFromDayGroups(gid)
         this.itemCount = this.dataSource.totalCount()
+        this.populationVersion = this.populationVersion + 1
       }
       this.observedRevision = connectViewedHistory().revision
       if (this.hasMore) {

@@ -18,6 +18,7 @@ import {
   SubtabTransitionState,
   connectSubtabTransition,
   SUBTAB_TRANSITION_SCOPE_HOME,
+  runGalleryLayoutChange,
 } from 'shared'
 import { common } from '@kit.AbilityKit'
 import { SymbolGlyphModifier } from '@kit.ArkUI'
@@ -110,7 +111,11 @@ export struct HomePage {
   // The layout menu now pins the display mode to the ACTIVE tab (eros_fe per-tab renderer), via the
   // light setDisplayMode (no refetch). 跟随全局 ('global') reverts the tab to the shared default.
   private setViewMode(mode: string): void {
-    CustomProfilesSettings.setDisplayMode(this.ctx(), this.selectedKey(), mode)
+    // Shared Koma layout-change flow: capture the selected page's old geometry, apply the mode
+    // change in the transaction, measure the new geometry and play the spring motion.
+    runGalleryLayoutChange((): void => {
+      CustomProfilesSettings.setDisplayMode(this.ctx(), this.selectedKey(), mode)
+    }, this.selectedKey())
     this.layoutMenuShown = false
   }
 

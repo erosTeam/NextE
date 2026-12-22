@@ -1,3 +1,4 @@
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { StorageKeys } from '../constants/StorageKeys'
@@ -23,7 +24,7 @@ export class SubtabSelectionSettings {
         store.getSync(StorageKeys.HOME_SOURCE, HOME_DEFAULT) as string,
         auth.isLogin,
       )
-      const favcat = SubtabSelectionSettings.normalizeFavcat(
+      const favcat = TestLayoutIsolation.catalogEnabled() ? FAV_DEFAULT : SubtabSelectionSettings.normalizeFavcat(
         store.getSync(StorageKeys.FAVORITES_FAVCAT, FAV_DEFAULT) as string,
         auth.isLogin,
       )
@@ -56,6 +57,7 @@ export class SubtabSelectionSettings {
   ): Promise<void> {
     const normalized: string = SubtabSelectionSettings.normalizeFavcat(favcat, isLogin)
     connectFavSelection().selectedFavcat = normalized
+    if (TestLayoutIsolation.catalogEnabled()) return
     await SubtabSelectionSettings.saveString(context, StorageKeys.FAVORITES_FAVCAT, normalized)
   }
 

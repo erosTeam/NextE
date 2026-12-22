@@ -1,5 +1,15 @@
+import galleryCatalogTrial from './GalleryCatalogTrial.test'
 import galleryDetailParserTest from './GalleryDetailParser.test'
 import gallerySplitTransitionTest from './GallerySplitTransition.test'
+import galleryPinchColumnMotionTest, {
+  galleryPinchSequenceTest,
+  galleryPinchGridSequenceTest,
+  galleryPinchTopTest,
+  galleryPinchPrefsVerifyTest,
+  galleryPinchMenuSwitchTest,
+  galleryPinchInterruptTest,
+} from './GalleryPinchColumnMotion.test'
+import galleryPinchSmokeTest from './GalleryPinchSmoke.test'
 import readerLabReflowTest from './ReaderLabReflow.test'
 import readerChromeTest from './ReaderChrome.test'
 import readerPagingAxisTest from './ReaderPagingAxis.test'
@@ -101,7 +111,16 @@ import publicModelDownloadIntegrationTest from './PublicModelDownloadIntegration
 import commentBlockTrialTest from './CommentBlockTrial.test'
 
 export default function testsuite(): void {
+  galleryCatalogTrial()
   gallerySplitTransitionTest()
+  galleryPinchColumnMotionTest()
+  galleryPinchSequenceTest()
+  galleryPinchGridSequenceTest()
+  galleryPinchTopTest()
+  galleryPinchPrefsVerifyTest()
+  galleryPinchMenuSwitchTest()
+  galleryPinchInterruptTest()
+  galleryPinchSmokeTest()
   readerLabReflowTest()
   readerChromeTest()
   readerPagingAxisTest()

@@ -28,7 +28,7 @@ function setup() {
   const params = { gid: 'work', token: 'token', index: 0 }
   let live = true; let ready = true
   const handle = relay.bindSource('source', image, () => live)
-  const snapshot = new Snapshot('sheet', 'key', 100, 200, 100, 800, 200, () => ready)
+  const snapshot = new Snapshot('sheet', 'key', 100, 200, 100, 800, 200, false, () => ready)
   const open = (gallery = 'work', index = 0, value = image, entry = params) =>
     relay.tryOpen(gallery, index, value, 'source', entry)
   return { relay, probe, site, image, params, handle, snapshot, open,

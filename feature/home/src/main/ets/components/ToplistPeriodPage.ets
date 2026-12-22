@@ -18,6 +18,7 @@ import {
   GalleryDetailBackToTopState,
   connectGalleryDetailBackToTop,
   PageJumpDialogContent,
+  GALLERY_LAYOUT_ROOT_TAB_TOPLIST,
 } from 'shared'
 import { GalleryListViewModel } from '../viewmodel/GalleryListViewModel'
 import { GalleryListBody } from './GalleryListBody'
@@ -212,7 +213,7 @@ export struct ToplistPeriodPage {
         }
         this.closeJumpDialog()
         setTimeout(() => {
-          this.scroller.scrollToIndex(0)
+          this.scroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false })
         }, 50)
       })
       .catch((_error: Error) => {
@@ -231,7 +232,7 @@ export struct ToplistPeriodPage {
         this.jumpSubmitting = false
         if (committed) {
           setTimeout(() => {
-            this.scroller.scrollToIndex(0)
+            this.scroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false })
           }, 50)
         }
       })
@@ -260,6 +261,9 @@ export struct ToplistPeriodPage {
       vm: this.vm,
       topPadding: SELECTOR_BAR_HEIGHT,
       scroller: this.scroller,
+      layoutOwnerKey: `toplist:${this.periodTl}`,
+      layoutOwnerActive: this.isActive(),
+      layoutRootTab: GALLERY_LAYOUT_ROOT_TAB_TOPLIST,
       backToTop: this.primaryBackToTopEnabled(),
       onDidScroll: (offset: number, state: ScrollState) => {
         if (this.onDidScroll) {

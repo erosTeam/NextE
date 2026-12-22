@@ -4,65 +4,25 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import vm from 'node:vm'
 const drainClose = () => new Promise(resolve => setImmediate(resolve))
-function chromeHost() {
-  const v = setup({ deferRestore: true })
+// 9838b0c1 moved show readiness out of Index. Run the pinned controller's
+// real setter, live area, rejection and cancellation cases instead of mocking
+// the removed prepareReaderTrialChrome() and inventing a second layout gate.
+import '../third_party/reader-kit/tests/reader-system-bar-controller.test.cjs'
+
+test('close retires the window synchronously before Surface Param propagation', async () => {
+  const v = setup()
   v.launch()
-  return v
-}
-test('chrome preparation waits for window then live layout readiness', async () => {
-  const v = chromeHost(); let completed = false
-  const ready = v.host.prepareReaderTrialChrome(() => true).then(value => { completed = true; return value })
-  assert.equal(v.host.testPreparations.length, 1); assert.equal(v.layouts.length, 0)
-  v.host.testPreparations[0].resolve(true); await drainClose()
-  assert.equal(completed, false); assert.equal(v.layouts.length, 1)
-  assert.equal(v.layouts[0].measure(), '')
-  v.host.layoutSafeArea.topAvoidHeight = 24
-  assert.equal(v.layouts[0].measure(), '24:0')
-  assert.equal(v.layouts[0].current(), true)
-  v.layouts[0].resolve(true); assert.equal(await ready, true)
-})
-test('window preparation false does not schedule layout or report readiness', async () => {
-  const v = chromeHost()
-  const ready = v.host.prepareReaderTrialChrome(() => true)
-  v.host.testPreparations[0].resolve(false)
-  assert.equal(await ready, false); assert.equal(v.layouts.length, 0)
-})
-test('stale lease, request, epoch or caller cancels before layout scheduling', async () => {
-  for (const changed of ['lease', 'request', 'epoch', 'caller']) {
-    const v = chromeHost(); let current = true
-    const ready = v.host.prepareReaderTrialChrome(() => current)
-    if (changed === 'lease') v.host.readerTrialWindow = {}
-    if (changed === 'request') v.host.readerTrialRequest = {}
-    if (changed === 'epoch') v.host.readerTrialEpoch++
-    if (changed === 'caller') current = false
-    v.host.testPreparations[0].resolve(true)
-    assert.equal(await ready, false, changed); assert.equal(v.layouts.length, 0)
-  }
-})
-test('closing synchronously cancels chrome preparation before Surface Param propagation', async () => {
-  const v = chromeHost(); const lease = v.host.readerTrialWindow
+  const lease = v.host.readerTrialWindow
   assert.equal(v.host.readerTrialCloseRequested, false)
-  const ready = v.host.prepareReaderTrialChrome(() => true)
   const close = v.host.closeReaderTrial()
   assert.equal(v.host.readerTrialCloseRequested, true)
-  v.host.testPreparations[0].resolve(true)
-  assert.equal(await ready, false); assert.equal(v.layouts.length, 0)
+  assert.equal(v.host.readerTrialWindow, null)
+  assert.equal(lease.closes, 1)
+  v.host.syncReaderTrialWindow()
+  assert.equal(lease.opens, 1)
   lease.restore(); await close
   v.launch()
   assert.equal(v.host.readerTrialCloseRequested, false)
-})
-test('layout scheduler sees lease/request/epoch/close invalidation while pending', async () => {
-  for (const changed of ['lease', 'request', 'epoch', 'close']) {
-    const v = chromeHost()
-    const ready = v.host.prepareReaderTrialChrome(() => true)
-    v.host.testPreparations[0].resolve(true); await drainClose()
-    if (changed === 'lease') v.host.readerTrialWindow = {}
-    if (changed === 'request') v.host.readerTrialRequest = {}
-    if (changed === 'epoch') v.host.readerTrialEpoch++
-    if (changed === 'close') v.host.readerTrialCloseRequested = true
-    assert.equal(v.layouts[0].current(), false, changed)
-    v.layouts[0].resolve(false); assert.equal(await ready, false)
-  }
 })
 
 test('ready close waits for actual host layout promise and duplicate close shares it', async () => {
@@ -92,7 +52,7 @@ test('ready close waits for actual host layout promise and duplicate close share
 })
 
 test('destroy or replace while layout is pending rejects late clear', async () => {
-  for (const action of ['destroy', 'replace']) {
+  for (const action of ['destroy', 'replace', 'epoch']) {
     const v = setup({ readiness: 'ready', deferRestore: true })
     v.launch()
     const lease = v.host.readerTrialWindow
@@ -100,7 +60,8 @@ test('destroy or replace while layout is pending rejects late clear', async () =
     await drainClose()
     const clears = v.host.readerTrialStack.clears
     if (action === 'destroy') v.host.aboutToDisappear()
-    else { v.host.readerTrialRequest = { work: 'replacement' }; v.host.readerTrialEpoch++ }
+    else if (action === 'epoch') v.host.readerTrialEpoch++
+    else v.host.readerTrialRequest = { work: 'replacement' }
     const retained = v.host.readerTrialRequest
     assert.equal(v.layouts[0].current(), false)
     v.layouts[0].resolve(false); await drainClose()
@@ -129,6 +90,20 @@ test('failed and not-required restoration never report layout readiness', async 
 
 const require = createRequire(import.meta.url)
 const ts = require('/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor/node_modules/typescript/lib/typescript.js')
+// Use the same admission predicate as Index and the window lease. Capturing
+// the source colors before onShown does not grant reader presentation.
+const windowSource = readFileSync(new URL('../third_party/reader-kit/reader-ui/src/main/ets/ReaderTrialWindow.ets', import.meta.url), 'utf8')
+const windowExports = {}
+vm.runInNewContext(ts.transpile(windowSource, {
+  target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
+}), { exports: windowExports, require: () => ({}) })
+const { readerEntryWindowReady } = windowExports
+// The source snapshot now belongs to the root transition (f593e88e).
+const rootExports = {}
+const rootSource = readFileSync(new URL('../shared/src/main/ets/state/ReaderThumbnailTransitionState.ets', import.meta.url), 'utf8')
+vm.runInNewContext(ts.transpile(rootSource.replace(/@ObservedV2|@Trace/g, ''), {
+  target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.CommonJS,
+}), { exports: rootExports, Color: { Transparent: 0 }, require: () => ({ EhGalleryImage: class {} }) })
 const source = readFileSync(new URL('../entry/src/main/ets/pages/Index.ets', import.meta.url), 'utf8')
 function section(start, end) {
   const first = source.indexOf(start)
@@ -158,7 +133,7 @@ const compiled = ts.transpileModule(realHost.replace(/@Local\s+/g, '').replace(/
 assert.equal(compiled.diagnostics.filter(d => d.category === ts.DiagnosticCategory.Error).length, 0)
 
 function setup({ readiness = 'not-required' } = {}) {
-  const layouts = [], logs = [], preparations = [], sharedReturnArms = [], sharedCloses = []
+  const layouts = [], logs = [], sharedReturnArms = [], sharedCloses = []
   const visibility = { foreground: true }
   const site = { isEx: false }
   let restricted = false
@@ -169,12 +144,11 @@ function setup({ readiness = 'not-required' } = {}) {
   const holds = []
   const productionInstalls = []
   const productionClears = []
-  const transition = {
+  const transition = Object.assign(new rootExports.ReaderThumbnailTransitionState(), {
     sourceScope: 'detail-scope', overlayOpacity: 1,
-    reset() { this.resetCount = (this.resetCount ?? 0) + 1 },
     updateCurrent(galleryId, sourceIndex, image) { this.current = { galleryId, sourceIndex, image } },
     closingProxyVisible() { return false },
-  }
+  })
   class NavPathStack {
     clears = 0
     routes = []
@@ -182,12 +156,14 @@ function setup({ readiness = 'not-required' } = {}) {
     pushPathByName(name, params) { this.routes.push({ name, params }) }
   }
   class ReaderTrialWindow {
-    prepareStatusBarVisible() {
-      return new Promise(resolve => preparations.push({ lease: this, resolve }))
-    }
     getCloseSystemAvoidAreaResult() { return readiness }
-    constructor() { windows.push(this); this.opens = 0; this.closes = 0 }
-    open() { this.opens++ }
+    constructor(observer, restore, entry, settled) {
+      windows.push(this); this.opens = 0; this.closes = 0
+      this.canPresent = () => !this.closes && readerEntryWindowReady(entry(), settled())
+    }
+    open() {
+      if (!this.opens && this.canPresent()) this.opens++
+    }
     close(beforeRestoreColors = null) {
       this.closes++
       if (!this.closing) {
@@ -221,7 +197,7 @@ function setup({ readiness = 'not-required' } = {}) {
   }
   const exports = {}
   vm.runInNewContext(compiled.outputText, {
-    exports, NavPathStack, ReaderTrialWindow,
+    exports, NavPathStack, ReaderTrialWindow, readerEntryWindowReady,
     console: { info: message => logs.push(message) },
     ReaderTrialLayoutCommit: { wait(context, measure, current) {
       return new Promise(resolve => layouts.push({ measure, current, resolve }))
@@ -245,15 +221,14 @@ function setup({ readiness = 'not-required' } = {}) {
   })
   const host = new exports.Index()
   host.layoutSafeArea = { topAvoidHeight: 0, bottomAvoidHeight: 0 }
-  host.testPreparations = preparations
   host.safeMode = { restricted: () => restricted }
   host.readerOverlay = { visible: false }
   host.securitySettings = { locked: false }
-  host.navStackHolder = { navigationRevision: 0 }
+  host.navStackHolder = { navigationRevision: 0, setRootTab(tab) { this.rootTab = tab } }
   host.readerThumbnailTransition = transition
   host.stack = new NavPathStack()
   host.ctx = () => ({ applicationInfo: { debug: true } })
-  host.getUIContext = () => ({})
+  host.getUIContext = () => ({ getHostContext: host.ctx })
   host.clearHomeTabAnimationGuardTimer = () => {}
   function launch(overrides = {}) {
     const request = { readingChrome: true, thumbnailEntry: false, work: 'work', unit: 'unit', ...overrides }
@@ -295,8 +270,8 @@ test('visible close retains the exact reader until restore, duplicates reuse and
   const v = setup(); const request = v.launch()
   let cancelled = 0; let released = 0
   const entry = { phase: 'moving', cancel() { cancelled++ } }
-  const preview = { release() { released++ } }
-  v.host.readerEntryTransition = entry; v.host.readerEntryPreview = preview
+  const preview = { async release() { released++ } }
+  v.host.readerEntryTransition = entry; v.transition.sourceSnapshot = preview
   const entryEpoch = v.host.readerEntryEpoch
   const claim = { epoch: entryEpoch, source: { snapshotComponentId: 'source' } }
   v.host.readerEntryClaim = claim; v.host.readerTrialEntryGuardToken = 17
@@ -305,7 +280,7 @@ test('visible close retains the exact reader until restore, duplicates reuse and
   assert.equal(v.host.closeReaderTrial(), close)
   assert.equal(v.host.readerTrialRequest, request)
   assert.equal(v.host.readerEntryTransition, entry)
-  assert.equal(v.host.readerEntryPreview, preview)
+  assert.equal(v.transition.sourceSnapshot, preview)
   assert.equal(v.host.readerTrialStack.clears, clears)
   assert.equal(cancelled, 0); assert.equal(released, 0)
   assert.equal(v.host.readerTrialWindow, null)

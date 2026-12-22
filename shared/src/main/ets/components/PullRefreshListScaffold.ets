@@ -2,6 +2,27 @@ import { ThemeConstants } from '../theme/ThemeConstants'
 import { PullRefresh, PullRefreshController } from './PullRefresh'
 import { connectLayoutSafeArea, LayoutSafeAreaState } from '../state/LayoutSafeAreaState'
 import { isUserScrollSource } from '../utils/ScrollUserInput'
+import { GalleryListReorderState } from '../state/GalleryListReorderState'
+
+// Koma extension for List rows: preload enough rows (and display them) during a container-swap
+// motion so works that were visible in the old layout are still mounted for the handoff.
+class ListMotionCacheModifier implements AttributeModifier<ListAttribute> {
+  private readonly state: GalleryListReorderState | undefined
+
+  constructor(state: GalleryListReorderState | undefined) {
+    this.state = state
+  }
+
+  applyNormalAttribute(node: ListAttribute): void {
+    if (this.state === undefined) return
+    const held: number = this.state.heldItems
+    if (held > 0) {
+      node.cachedCount(Math.min(16, Math.max(1, held)), true)
+    } else {
+      node.cachedCount(3, false)
+    }
+  }
+}
 
 @ComponentV2
 export struct PullRefreshListScaffold {
@@ -22,6 +43,8 @@ export struct PullRefreshListScaffold {
   @Param itemCount: number = 0
   // Gallery callers opt in because they need indexes consistent with Grid/WaterFlow scaffolds.
   @Param normalizeContentIndexes: boolean = false
+  // Koma extension hold for the container-swap motion (GalleryListBody only).
+  @Param reorderMotion?: GalleryListReorderState = undefined;
   @Param indicatorTop: number = -1
   @Param scrollEnabled: boolean = true
   // Defaults to ArkUI's API 18+ vertical behavior. Wide gallery detail passes an explicit owner gate.
@@ -96,6 +119,7 @@ export struct PullRefreshListScaffold {
           this.maybeLoadOnTailAppear()
         })
       }
+      .attributeModifier(new ListMotionCacheModifier(this.reorderMotion))
       .enableScrollInteraction(this.scrollEnabled && this.refreshScrollEnabled)
       .maintainVisibleContentPosition(true)
       .backToTop(this.backToTop)

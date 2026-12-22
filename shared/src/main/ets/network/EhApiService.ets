@@ -1,3 +1,4 @@
+import { TestLayoutIsolation } from '../settings/TestLayoutIsolation'
 import { EhHttpClient, EhTextResponse } from './EhHttpClient'
 import { EhApiPhpService } from './EhApiPhpService'
 import { EhCookieStore } from './EhCookieStore'
@@ -523,6 +524,7 @@ export class EhApiService {
   }
 
   async getGalleryList(query: GalleryListQuery): Promise<GalleryList> {
+    if (TestLayoutIsolation.catalogEnabled()) return TestLayoutIsolation.readCatalog('', '')
     const userTagRequest: UserTagRequestContext = UserTagContextService.captureActiveRequest()
     const base: string = EhConstants.baseUrl(query.isEx)
     const isPopular: boolean = query.source === 'popular'
@@ -631,6 +633,7 @@ export class EhApiService {
   /** Fetch one favorites.php page: gallery rows (same gltc layout as the list) + the favcat
    * selector bar. Requires login (ipb_*); ExHentai favorites also need igneous. */
   async getFavoritesList(query: FavoritesQuery): Promise<GalleryList> {
+    if (TestLayoutIsolation.catalogEnabled()) return TestLayoutIsolation.readCatalog(query.favcat, query.order)
     const userTagRequest: UserTagRequestContext = UserTagContextService.captureActiveRequest()
     const base: string = EhConstants.baseUrl(query.isEx)
     // Match eros_fe: normal paging sends page/from or next only. inline_set is an exception retry

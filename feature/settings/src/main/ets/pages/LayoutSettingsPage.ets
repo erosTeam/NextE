@@ -11,6 +11,10 @@ import {
   GalleryDetailTransitionSettings,
   GalleryDetailTransitionMode,
   GalleryDetailTransitionSettingsState,
+  MotionSettings,
+  MotionSettingsState,
+  AnimationSpeed,
+  connectMotionSettings,
   SecondaryListScaffold,
   ThemeConstants,
   ListRowDivider,
@@ -86,6 +90,7 @@ export struct LayoutSettingsPage {
   @Local listMode: ListModeState = connectListMode();
   @Local galleryDetailTransitionSettings: GalleryDetailTransitionSettingsState =
     connectGalleryDetailTransitionSettings();
+  @Local motionSettings: MotionSettingsState = connectMotionSettings();
   @Local galleryTitle: GalleryTitleState = connectGalleryTitle();
   @Local thumbMode: ThumbnailModeState = connectThumbnailMode();
   @Local coverBg: CoverBackgroundState = connectCoverBackground();
@@ -404,6 +409,100 @@ export struct LayoutSettingsPage {
 
   private setGalleryDetailTransitionMode(mode: string): void {
     GalleryDetailTransitionSettings.setMode(this.ctx(), mode)
+  }
+
+  private motionSpeedLabel(): ResourceStr {
+    if (this.motionSettings.speed === AnimationSpeed.ELEGANT) {
+      return $r('app.string.settings_motion_speed_elegant')
+    }
+    if (this.motionSettings.speed === AnimationSpeed.FAST) {
+      return $r('app.string.settings_motion_speed_fast')
+    }
+    return $r('app.string.settings_motion_speed_balanced')
+  }
+
+  private setMotionSpeed(speed: AnimationSpeed): void {
+    MotionSettings.setSpeed(this.ctx(), speed)
+  }
+
+  private layoutMotionLabel(): ResourceStr {
+    if (this.motionSettings.layoutMotion === 'off') {
+      return $r('app.string.settings_motion_layout_off')
+    }
+    if (this.motionSettings.layoutMotion === 'synchronized') {
+      return $r('app.string.settings_motion_layout_synchronized')
+    }
+    return $r('app.string.settings_motion_layout_staggered')
+  }
+
+  private setLayoutMotion(mode: string): void {
+    MotionSettings.setLayoutMotion(this.ctx(), mode)
+  }
+
+  @Builder
+  MotionSpeedMenu(select: (action: () => void) => void) {
+    Menu() {
+      SettingsCheckedMenuItem({
+        label: $r('app.string.settings_motion_speed_elegant'),
+        selected: this.motionSettings.speed === AnimationSpeed.ELEGANT,
+        selectAction: () => {
+          select(() => {
+            this.setMotionSpeed(AnimationSpeed.ELEGANT)
+          })
+        },
+      })
+      SettingsCheckedMenuItem({
+        label: $r('app.string.settings_motion_speed_balanced'),
+        selected: this.motionSettings.speed === AnimationSpeed.BALANCED,
+        selectAction: () => {
+          select(() => {
+            this.setMotionSpeed(AnimationSpeed.BALANCED)
+          })
+        },
+      })
+      SettingsCheckedMenuItem({
+        label: $r('app.string.settings_motion_speed_fast'),
+        selected: this.motionSettings.speed === AnimationSpeed.FAST,
+        selectAction: () => {
+          select(() => {
+            this.setMotionSpeed(AnimationSpeed.FAST)
+          })
+        },
+      })
+    }
+  }
+
+  @Builder
+  LayoutMotionMenu(select: (action: () => void) => void) {
+    Menu() {
+      SettingsCheckedMenuItem({
+        label: $r('app.string.settings_motion_layout_staggered'),
+        selected: this.motionSettings.layoutMotion === 'staggered',
+        selectAction: () => {
+          select(() => {
+            this.setLayoutMotion('staggered')
+          })
+        },
+      })
+      SettingsCheckedMenuItem({
+        label: $r('app.string.settings_motion_layout_synchronized'),
+        selected: this.motionSettings.layoutMotion === 'synchronized',
+        selectAction: () => {
+          select(() => {
+            this.setLayoutMotion('synchronized')
+          })
+        },
+      })
+      SettingsCheckedMenuItem({
+        label: $r('app.string.settings_motion_layout_off'),
+        selected: this.motionSettings.layoutMotion === 'off',
+        selectAction: () => {
+          select(() => {
+            this.setLayoutMotion('off')
+          })
+        },
+      })
+    }
   }
 
   private setReaderThumbnailTransitionEnabled(enabled: boolean): void {
@@ -865,6 +964,30 @@ export struct LayoutSettingsPage {
                 checked: this.galleryDetailTransitionSettings.readerThumbnailEnabled,
                 switchAction: (value: boolean) => {
                   this.setReaderThumbnailTransitionEnabled(value)
+                },
+              })
+              ListRowDivider()
+              ConciseListRow({
+                title: $r('app.string.settings_motion_speed'),
+                subtitle: $r('app.string.settings_motion_speed_hint'),
+                leadingIcon: $r('sys.symbol.average_speed'),
+                trailingText: this.motionSpeedLabel(),
+                trailingDropdown: true,
+                dropdownMenuEnabled: true,
+                dropdownMenuBuilder: (select: (action: () => void) => void) => {
+                  this.MotionSpeedMenu(select)
+                },
+              })
+              ListRowDivider()
+              ConciseListRow({
+                title: $r('app.string.settings_motion_layout'),
+                subtitle: $r('app.string.settings_motion_layout_hint'),
+                leadingIcon: $r('sys.symbol.rectangle_stack'),
+                trailingText: this.layoutMotionLabel(),
+                trailingDropdown: true,
+                dropdownMenuEnabled: true,
+                dropdownMenuBuilder: (select: (action: () => void) => void) => {
+                  this.LayoutMotionMenu(select)
                 },
               })
               ListRowDivider()

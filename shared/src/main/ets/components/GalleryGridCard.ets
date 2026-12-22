@@ -3,6 +3,7 @@ import { EhConstants } from '../constants/EhConstants'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhThumbnail } from './EhThumbnail'
 import { GalleryDetailTransitionSourceSlot } from './GalleryDetailTransitionSourceSlot'
+import { connectGalleryListReorder, GalleryListReorderState, ReorderPoseModifier } from '../state/GalleryListReorderState'
 import {
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
@@ -47,9 +48,29 @@ export function galleryGridReuseId(gallery: EhGallery): string {
 @ComponentV2
 export struct GalleryGridCard {
   @Require @Param gallery: EhGallery;
+  @Param captionOnly: boolean = false;
   @Param selected: boolean = false;
   @Param transitionCoverId: string = '';
   @Param transitionSourceId: string = '';
+  // Stable reorder key for this card (scope + gallery id); empty disables reorder part poses.
+  @Param reorderKey: string = '';
+  @Event onCoverReady: () => void = () => {};
+  @Event onCoverFailed: () => void = () => {};
+  private reorder: GalleryListReorderState = connectGalleryListReorder();
+
+  // Cover part: translate + old/new aspect scale + corner-radius compensation. Title part: translate
+  // only (target typography is never stretched).
+  private coverReorderModifier(): ReorderPoseModifier {
+    return this.reorder.coverModifierFor(this.reorderKey, ThemeConstants.THUMB_RADIUS)
+  }
+
+  private imageReorderModifier(): ReorderPoseModifier {
+    return this.reorder.imageModifierFor(this.reorderKey, ThemeConstants.THUMB_RADIUS)
+  }
+
+  private titleReorderModifier(): ReorderPoseModifier {
+    return this.reorder.titleModifierFor(this.reorderKey)
+  }
 
   private metaText(): string {
     if (this.gallery.postTime.length > 0) {
@@ -62,38 +83,13 @@ export struct GalleryGridCard {
   }
 
   @Builder
-  private CoverMeta() {
-    Row({ space: ThemeConstants.SPACE_XS }) {
-      if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
-        SymbolGlyph($r('sys.symbol.heart_fill'))
-          .fontSize(ThemeConstants.FONT_SIZE_BODY)
-          .fontColor([
-            this.gallery.favcat.length > 0
-              ? EhConstants.favCatColor(this.gallery.favcat)
-              : ThemeConstants.FAV_HEART_DEFAULT,
-          ])
-      }
-      Text(`${this.gallery.fileCount}P`)
-        .fontSize(ThemeConstants.FONT_SIZE_TINY)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(ThemeConstants.TEXT_ON_BRAND)
-    }
-    .alignItems(VerticalAlign.Center)
-    .backgroundColor('rgba(0, 0, 0, 0.48)')
-    .borderRadius(ThemeConstants.RADIUS_MD)
-    .padding({
-      left: COVER_META_PAD_X,
-      right: COVER_META_PAD_X,
-      top: COVER_META_PAD_Y,
-      bottom: COVER_META_PAD_Y,
-    })
-    .position({ right: ThemeConstants.SPACE_XS, bottom: ThemeConstants.SPACE_XS })
-  }
-
-  @Builder
   private Cover() {
     Stack({ alignContent: Alignment.TopEnd }) {
       EhThumbnail({
+        retainCoverBitmap: true,
+        imageLayoutModifier: this.imageReorderModifier(),
+        onCoverReady: this.onCoverReady,
+        onCoverFailed: this.onCoverFailed,
         url: this.gallery.thumbUrl,
         coverRatio: ThemeConstants.GALLERY_GRID_COVER_RATIO,
         radius: ThemeConstants.THUMB_RADIUS,
@@ -108,12 +104,15 @@ export struct GalleryGridCard {
         textCenterXRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
         textCenterYRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
       })
-      this.CoverMeta()
+        .translate({ x: this.reorder.edgeOffset(this.reorderKey, false) })
+      GalleryCoverCount({ gallery: this.gallery, reorderKey: this.reorderKey })
     }
     .width('100%')
     .borderRadius(ThemeConstants.THUMB_RADIUS)
-    .clip(true)
+    // Grid: this Stack is both the detail-transition source and the motion cover box. The motion
+    // resolves it by galleryDetailSourceId(g); do not overwrite the id (detail transition needs it).
     .id(this.transitionSourceId)
+    .attributeModifier(this.coverReorderModifier())
   }
 
   @Builder
@@ -140,12 +139,15 @@ export struct GalleryGridCard {
         .width('100%')
     }
     .width('100%')
+    .id(this.reorderKey.length > 0 ? `${this.reorderKey}:title` : '')
+    .attributeModifier(this.titleReorderModifier())
     .height(ThemeConstants.GALLERY_GRID_INFO_HEIGHT)
     .justifyContent(FlexAlign.Start)
     .padding({ left: ThemeConstants.SPACE_XS, right: ThemeConstants.SPACE_XS })
   }
 
-  build() {
+  @Builder
+  private FullCard() {
     Column({ space: ThemeConstants.SPACE_XS }) {
       // The caption remains part of the list background, even when it initiated the transition.
       GalleryDetailTransitionSourceSlot({ sourceComponentId: this.transitionSourceId }) {
@@ -161,6 +163,49 @@ export struct GalleryGridCard {
         ? $r('app.color.navigation_item_selected')
         : $r('app.color.card_background'),
     )
-    .clip(true)
+  }
+
+  build() {
+    if (this.captionOnly) {
+      this.Info()
+    } else {
+      this.FullCard()
+    }
+  }
+}
+
+@ComponentV2
+export struct GalleryCoverCount {
+  @Require @Param gallery: EhGallery;
+  @Param reorderKey: string = '';
+  private reorder: GalleryListReorderState = connectGalleryListReorder();
+
+  build() {
+    Row({ space: ThemeConstants.SPACE_XS }) {
+      if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
+        SymbolGlyph($r('sys.symbol.heart_fill'))
+          .fontSize(ThemeConstants.FONT_SIZE_BODY)
+          .fontColor([
+            this.gallery.favcat.length > 0
+              ? EhConstants.favCatColor(this.gallery.favcat)
+              : ThemeConstants.FAV_HEART_DEFAULT,
+          ])
+      }
+      Text(`${this.gallery.fileCount}P`)
+        .fontSize(ThemeConstants.FONT_SIZE_TINY)
+        .fontWeight(FontWeight.Medium)
+        .fontColor(ThemeConstants.TEXT_ON_BRAND)
+    }
+    .alignItems(VerticalAlign.Center)
+    .backgroundColor('rgba(0, 0, 0, 0.48)')
+    .borderRadius(ThemeConstants.RADIUS_MD)
+    .padding({
+      left: COVER_META_PAD_X,
+      right: COVER_META_PAD_X,
+      top: COVER_META_PAD_Y,
+      bottom: COVER_META_PAD_Y,
+    })
+    .position({ right: ThemeConstants.SPACE_XS, bottom: ThemeConstants.SPACE_XS })
+    .translate({ x: this.reorder.edgeOffset(this.reorderKey, false), y: this.reorder.edgeOffset(this.reorderKey, true) })
   }
 }

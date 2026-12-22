@@ -18,6 +18,9 @@ export struct GalleryDetailActionRail {
   @Param usesHdsMaterial: boolean = true;
   @BuilderParam readButtonContent: () => void
   @BuilderParam favoriteButtonContent: () => void
+  @Require @Param readSourceId: string = '';
+  @Require @Param readLabelId: string = '';
+  @Require @Param readHidden: boolean = false;
   @Param readLabel: Resource = $r('app.string.detail_read');
   @Event onRead: () => void = () => {};
   @Local layoutStyle: FabLayoutStyleState = connectFabLayoutStyle();
@@ -56,6 +59,9 @@ export struct GalleryDetailActionRail {
           bottomLimit: this.bottomLimit(),
           usesHdsMaterial: this.usesHdsMaterial,
           readLabel: this.readLabel,
+          readSourceId: this.readSourceId,
+          readLabelId: this.readLabelId,
+          readHidden: this.readHidden,
           onRead: () => { this.onRead() },
           favoriteButtonContent: () => { this.favoriteButtonContent() },
         })
@@ -87,6 +93,9 @@ struct GalleryCenteredActionRail {
   @Param topLimit: number = 0;
   @Param bottomLimit: number = 0;
   @Param usesHdsMaterial: boolean = true;
+  @Require @Param readSourceId: string = '';
+  @Require @Param readLabelId: string = '';
+  @Require @Param readHidden: boolean = false;
   @Param readLabel: Resource = $r('app.string.detail_read');
   @Event onRead: () => void = () => {};
   @BuilderParam favoriteButtonContent: () => void
@@ -216,10 +225,13 @@ struct GalleryCenteredActionRail {
       Row() {
         GalleryVerticalReadButton({
           label: this.readLabel,
+          labelId: this.readLabelId,
           usesHdsMaterial: this.usesHdsMaterial,
           action: () => { this.onRead() },
         })
       }
+        .id(this.readSourceId)
+        .visibility(this.readHidden ? Visibility.Hidden : Visibility.Visible)
         .height(verticalReadHeight(this.getUIContext(), this.readLabel) + this.activityInset() * 2)
         .position({ x: (this.groupWidth() - this.readWidth) / 2, y: 0 })
         .onAreaChange((_oldArea: Area, area: Area) => {

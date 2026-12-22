@@ -701,6 +701,46 @@
       "value": "封面展开"
     },
     {
+      "name": "settings_motion_speed",
+      "value": "动画速度"
+    },
+    {
+      "name": "settings_motion_speed_hint",
+      "value": "调整转场和反馈的时长，不改变阅读器翻页"
+    },
+    {
+      "name": "settings_motion_layout",
+      "value": "布局切换动效"
+    },
+    {
+      "name": "settings_motion_layout_hint",
+      "value": "列表项在变列、换封面或顺序变化时的移动方式"
+    },
+    {
+      "name": "settings_motion_speed_elegant",
+      "value": "优雅"
+    },
+    {
+      "name": "settings_motion_speed_balanced",
+      "value": "均衡"
+    },
+    {
+      "name": "settings_motion_speed_fast",
+      "value": "快速"
+    },
+    {
+      "name": "settings_motion_layout_staggered",
+      "value": "错峰"
+    },
+    {
+      "name": "settings_motion_layout_synchronized",
+      "value": "同步"
+    },
+    {
+      "name": "settings_motion_layout_off",
+      "value": "关闭"
+    },
+    {
       "name": "settings_reader_thumbnail_transition",
       "value": "阅读器缩略图转场"
     },

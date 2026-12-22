@@ -3,20 +3,9 @@ import {
   EhGallery,
   GalleryCard,
   GalleryDetailTransitionSourceSlot,
-  GalleryGridCard,
-  galleryGridReuseId,
-  GalleryWaterfallCard,
-  galleryWaterfallReuseId,
-  galleryWaterfallCompactReuseId,
-  GalleryCoverWallCard,
-  galleryCoverWallReuseId,
-  GallerySimpleCard,
-  gallerySimpleReuseId,
   GalleryDetailParams,
   LoadingFooter,
   PullRefreshListScaffold,
-  PullRefreshGridScaffold,
-  PullRefreshWaterFlowScaffold,
   PullRefreshController,
   PageLoadingState,
   PageErrorState,
@@ -43,6 +32,15 @@ import {
   TagTranslationSettingsState,
   connectUserTagSignal,
   UserTagSignal,
+  GalleryListReorderState,
+  connectGalleryListReorder,
+  ReorderRect,
+  GalleryBox,
+  GalleryFeedCanvas,
+  GalleryFeedLayout,
+  galleryMeasuredBox,
+  GalleryLayoutHostAdapter,
+  galleryLayoutRootTabVisible,
 } from 'shared'
 import { GalleryListViewModel } from '../viewmodel/GalleryListViewModel'
 
@@ -67,6 +65,15 @@ export struct GalleryListBody {
   @Param overrideMode: string = 'global';
   // The retained-page host gives only the visible primary list the current status-bar back-to-top slot.
   @Param backToTop: boolean = true;
+  // Foreground provider binding: this body registers its shared layout host only while the retained
+  // page is selected and visible (root tab + nav destination state), mirroring Koma's per-page
+  // LibraryGridMotion / currentLibraryScroller affinity so hidden lists never answer capture/motion.
+  @Param layoutOwnerKey: string = '';
+  @Param layoutOwnerActive: boolean = false;
+  // Root-tab id owning this body (Gallery 0 / Toplist 2); -1 keeps the legacy owner-only behavior.
+  // Together with the nav shell's root-tab + destination state, hidden retained pages unbind their
+  // host so menu/pinch/global layout changes only ever target a foreground list.
+  @Param layoutRootTab: number = -1;
   @Event onDidScroll?: (offset: number, state: ScrollState) => void;
   @Event onUserScroll?: () => void;
   @Local listMode: ListModeState = connectListMode();
@@ -82,19 +89,203 @@ export struct GalleryListBody {
   private refreshController: PullRefreshController = new PullRefreshController();
   private appeared: boolean = false;
   private galleryDetailTransitionScope: string = GalleryDetailTransitionCoordinator.allocateScope('primary');
+  // Continuous reorder motion: a survivor of a data change is moved from its old measured window
+  // position to the new one; a new item fades in at its landing spot. See GalleryListReorderState.
+  private listReorder: GalleryListReorderState = connectGalleryListReorder();
+  // Koma container-swap host (controller + sink + viewport revealed from shared GalleryLayoutHostAdapter).
+  private layoutAdapter: GalleryLayoutHostAdapter = new GalleryLayoutHostAdapter(
+    this.listReorder,
+    (): UIContext => this.getUIContext(),
+    (): string => this.galleryDetailTransitionScope,
+    (): string => this.effectiveMode(),
+    (): number => this.vm.itemCount,
+    (): number => this.windowHeight,
+    (): Scroller => this.scroller,
+    (index: number): string => this.anchorItemIdAt(index),
+    (id: string): number => this.anchorIndexOfItemId(id),
+    (): number => this.visibleStart,
+    (): number => this.visibleEnd,
+    (): string => this.reorderRootId(),
+    true,
+  );
+  @Local windowHeight: number = 0;
+  @Local windowWidth: number = 0;
+  private visibleStart: number = 0;
+  private visibleEnd: number = 0;
+  // Rolling snapshot of every mounted item's window position, keyed by gallery id. Refreshed after
+  // each settle and when scrolling settles, so it is the "before" geometry for the next data change.
+  private reorderBaseline: Map<string, ReorderRect> = new Map<string, ReorderRect>();
+
+  // Stable reorder key for a gallery inside this list body: scope keeps concurrent retained lists
+  // apart; the gallery id is the identity. Part keys append ':cover' / ':title'.
+  private reorderKey(g: EhGallery): string {
+    return `${this.galleryDetailTransitionScope}:${g.gid}`
+  }
+
+  private reorderTitleId(g: EhGallery): string {
+    return `${this.reorderKey(g)}:title`
+  }
+
+  // Pinch-anchor identity mapping (gallery index <-> scoped reorder key) for the scaffolds.
+  private anchorItemIdAt(index: number): string {
+    if (index < 0 || index >= this.vm.dataSource.totalCount()) {
+      return ''
+    }
+    const g: EhGallery = this.vm.dataSource.getData(index)
+    return g === undefined ? '' : this.reorderKey(g)
+  }
+
+  private anchorIndexOfItemId(id: string): number {
+    const rows: EhGallery[] = this.vm.dataSource.getAll()
+    for (let i: number = 0; i < rows.length; i++) {
+      if (this.reorderKey(rows[i]) === id) {
+        return i
+      }
+    }
+    return -1
+  }
+
+  private layoutSurfaceVisible(): boolean {
+    if (this.layoutOwnerKey.length === 0 || !this.layoutOwnerActive) {
+      return false
+    }
+    if (this.layoutRootTab < 0) {
+      return true
+    }
+    return galleryLayoutRootTabVisible(this.navStackHolder.rootTab, this.layoutRootTab,
+      this.navStackHolder.isSplitMode, this.navStackHolder.destinationShowing)
+  }
+
+  private layoutHostVisible(): boolean {
+    return this.appeared && this.layoutSurfaceVisible()
+  }
+
+  private syncLayoutHost(): void {
+    if (this.layoutHostVisible()) {
+      this.layoutAdapter.activate(this.layoutOwnerKey)
+    } else {
+      this.layoutAdapter.deactivate()
+    }
+  }
+
+  @Monitor('layoutOwnerActive', 'navStackHolder.rootTab',
+    'navStackHolder.destinationShowing', 'navStackHolder.isSplitMode')
+  onLayoutOwnerActiveChanged(): void {
+    this.syncLayoutHost()
+  }
+
+  // Measure the parts of every currently mounted item through the same ids the Koma viewport reads.
+  private measureVisibleItems(): Map<string, ReorderRect> {
+    const out: Map<string, ReorderRect> = new Map<string, ReorderRect>()
+    const ui: UIContext = this.getUIContext()
+    const rows: EhGallery[] = this.vm.dataSource.getAll()
+    for (let i = 0; i < rows.length; i++) {
+      const g: EhGallery = rows[i]
+      const key: string = this.reorderKey(g)
+      const coverId: string | undefined = this.layoutAdapter.partNodeId(key, 'cover')
+      const coverBox: GalleryBox | undefined = coverId === undefined ? undefined : galleryMeasuredBox(ui, coverId)
+      if (coverBox === undefined) {
+        continue
+      }
+      const cover: ReorderRect = { x: coverBox.x, y: coverBox.y, width: coverBox.width, height: coverBox.height }
+      out.set(key, cover)
+      out.set(key + ':cover', cover)
+      const imageId: string | undefined = this.layoutAdapter.partNodeId(key, 'image')
+      const imageBox: GalleryBox | undefined = imageId === undefined ? undefined : galleryMeasuredBox(ui, imageId)
+      if (imageBox !== undefined) {
+        out.set(key + ':image', { x: imageBox.x, y: imageBox.y, width: imageBox.width, height: imageBox.height })
+      }
+      const titleId: string | undefined = this.layoutAdapter.partNodeId(key, 'title')
+      const titleBox: GalleryBox | undefined = titleId === undefined ? undefined : galleryMeasuredBox(ui, titleId)
+      if (titleBox !== undefined) {
+        out.set(key + ':title', { x: titleBox.x, y: titleBox.y, width: titleBox.width, height: titleBox.height })
+      }
+    }
+    return out
+  }
+
+  // Refresh the "before" geometry after layout has settled (scroll idle / after a reorder).
+  private refreshReorderBaseline(): void {
+    if (this.feedMode()) {
+      this.reorderBaseline.clear()
+      return
+    }
+    this.reorderBaseline = this.measureVisibleItems()
+  }
+
+  // The stored baseline is the old geometry; next frame measures the new one; survivors spring
+  // from old to new and fresh ids fade in. Deferred one tick so the new layout is measured first.
+  private scheduleReorderFromBaseline(): void {
+    const before: Map<string, ReorderRect> = this.reorderBaseline
+    setTimeout(() => {
+      if (this.feedMode() && this.listReorder.heldItems > 0) return
+      const after: Map<string, ReorderRect> = this.measureVisibleItems()
+      if (before.size > 0 && after.size > 0) {
+        const order: Map<string, number> = new Map<string, number>()
+        const rows: EhGallery[] = this.vm.dataSource.getAll()
+        for (let i = 0; i < rows.length; i++) {
+          order.set(this.reorderKey(rows[i]), i)
+        }
+        const rankOf = (key: string): number => {
+          const r: number | undefined = order.get(key)
+          return r === undefined ? 0 : r
+        }
+        const root = this.feedMode() ? galleryMeasuredBox(this.getUIContext(), this.reorderRootId()) : undefined
+        const viewport: ReorderRect | undefined = root ?
+          { x: root.x, y: root.y, width: root.width, height: root.height } : undefined
+        this.listReorder.apply(this.getUIContext(), before, after, rankOf, viewport)
+      }
+      this.reorderBaseline = after
+    }, 0)
+  }
+
+  // A new population (first page, refresh, filter/sort rebuild) replaces the rows: survivors move
+  // in place, fresh ids fade in.
+  @Monitor('vm.populationVersion')
+  onPopulationReorder(): void {
+    if (!this.feedMode()) this.scheduleReorderFromBaseline()
+  }
+
+  @Monitor('overrideMode', 'listMode.layoutRevision', 'listMode.mode')
+  onLayoutCommitted(): void {
+    const wasFeed = this.isFeedMode(this.feed.mode)
+    this.feed.mode = this.effectiveMode()
+    if (this.appeared && wasFeed !== this.feedMode()) this.bindFeed()
+    // The menu/settings change committed asynchronously; refresh the baseline for a later data
+    // reorder once the new branch has measured.
+    setTimeout(() => {
+      this.refreshReorderBaseline()
+    }, 0)
+  }
+
+  private reorderRootId(): string {
+    return `gallery-list-reorder-root-${this.galleryDetailTransitionScope}`
+  }
 
   // Re-tapping the active bottom tab refreshes this list: the nav shell looks the action up by this list's
   // Scroller (it tracks each tab's active sub-tab Scroller) and fires it. Used by Gallery + Toplist tabs.
   aboutToAppear(): void {
+    this.feed.mode = this.effectiveMode()
+    this.bindFeed()
     this.appeared = true
+    this.syncLayoutHost()
     this.configurePagingAppend()
     RootRefreshRegistry.register(this.scroller, () => {
       this.refreshController.triggerTopRefresh()
     })
+    // First reorder baseline: measure after the first frame so a later data/layout change has an
+    // "old position" to move from even if the user never scrolled.
+    setTimeout(() => {
+      this.refreshReorderBaseline()
+    }, 300)
   }
 
   aboutToDisappear(): void {
+    this.vm.dataSource.bindFeed()
     this.appeared = false
+    this.syncLayoutHost()
+    this.layoutAdapter.resetMotion()
+    this.listReorder.finishMotionPlan()
     this.vm.configurePagingAppend(null)
     RootRefreshRegistry.unregister(this.scroller)
     this.vm.dataSource.cancelQueuedCoverPrefetches()
@@ -177,18 +368,20 @@ export struct GalleryListBody {
     )
   }
 
-  private openGalleryDetail(g: EhGallery): void {
+  private openGalleryDetail(g: EhGallery, mode: string = this.effectiveMode(),
+    sourceCurrent: () => boolean = (): boolean => true): void {
     GalleryDetailTransitionCoordinator.open(
       this.getUIContext(),
-      this.galleryDetailSourceId(g),
+      GalleryDetailTransitionCoordinator.sourceId(this.galleryDetailTransitionScope, mode, g.gid),
       g.gid,
       () => {
         this.openDetail(g)
       },
-      this.galleryDetailSourceCoverId(g),
+      GalleryDetailTransitionCoordinator.sourceCoverId(this.galleryDetailTransitionScope, mode, g.gid),
       g.thumbUrl,
       GalleryDetailTransitionCoordinator.ROOT_TABS_SURFACE_ID,
-      this.effectiveMode() === ListMode.GRID ? ThemeConstants.THUMB_RADIUS : ThemeConstants.RADIUS_CARD,
+      mode === ListMode.GRID ? ThemeConstants.THUMB_RADIUS : ThemeConstants.RADIUS_CARD,
+      sourceCurrent,
     )
   }
 
@@ -221,6 +414,10 @@ export struct GalleryListBody {
   private restorePrependTarget(targetIndex: number, delayMs: number): void {
     try {
       const before: number = this.safeYOffset()
+      if (this.feedMode() && this.feed.position) {
+        this.adjustPrependOffset(this.feed.position(targetIndex - 1))
+        return
+      }
       this.scroller.scrollToIndex(targetIndex, false, ScrollAlign.START)
       const alignedOffset: number = this.safeYOffset()
       const adjustedOffset: number = this.adjustPrependOffset(alignedOffset)
@@ -255,6 +452,16 @@ export struct GalleryListBody {
     }
   }
 
+  // The List scaffold pads horizontally by SPACE_MD; deriving the width from the body width gives
+  // GalleryCard the stable width on the very first frame of a mode swap (onContentWidth arrives
+  // after the first layout pass and would otherwise reshape the cards one frame into the motion).
+  private effectiveListContentWidth(): number {
+    if (this.windowWidth > 0) {
+      return Math.max(0, this.windowWidth - 2 * ThemeConstants.SPACE_MD)
+    }
+    return this.listContentWidth
+  }
+
   private loadMoreIfTailAppeared(index: number): void {
     if (index < this.vm.itemCount - 1) {
       return
@@ -269,7 +476,29 @@ export struct GalleryListBody {
   }
 
   private onVisibleGalleryRange(start: number, end: number): void {
+    this.visibleStart = start
+    this.visibleEnd = end
     this.vm.dataSource.visibleAreaChanged(start, end)
+  }
+
+  private feed: GalleryFeedLayout = new GalleryFeedLayout()
+
+  private bindFeed(): void {
+    if (!this.feedMode()) {
+      this.vm.dataSource.bindFeed()
+      this.feed.replace([])
+      return
+    }
+    this.vm.dataSource.bindFeed((g: EhGallery): string => this.reorderKey(g),
+      (rows: EhGallery[]): void => this.feed.replace(rows))
+  }
+
+  private feedMode(): boolean {
+    return this.isFeedMode(this.effectiveMode())
+  }
+
+  private isFeedMode(mode: string): boolean {
+    return GalleryFeedLayout.supports(mode)
   }
 
   private reportUserScroll(): void {
@@ -278,8 +507,20 @@ export struct GalleryListBody {
     }
   }
 
+  // Forward the scroll callback and refresh the reorder baseline once scrolling rests, so the next
+  // data change has the current "before" geometry. Idle only; never per-frame work.
+  private handleDidScroll(offset: number, state: ScrollState): void {
+    if (this.onDidScroll) {
+      this.onDidScroll(offset, state)
+    }
+    if (state === ScrollState.Idle) {
+      this.refreshReorderBaseline()
+    }
+  }
+
   build() {
-    Column() {
+    Stack() {
+      Column() {
       if (
         this.vm.itemCount === 0 &&
         this.vm.errorMessage.length === 0 &&
@@ -300,91 +541,17 @@ export struct GalleryListBody {
         // Only the front page takes over the screen when empty; other sources fall through to the
         // scaffold so the pinned bar stays the only chrome (an empty list isn't a dead-end).
         CardEmptyState({ message: $r('app.string.common_no_content') })
-      } else if (this.effectiveMode() === ListMode.GRID) {
-        PullRefreshGridScaffold({
+      } else if (this.feedMode()) {
+        GalleryFeedCanvas({
+          populationVersion: (): number => this.vm.populationVersion,
+          feed: this.feed,
+          scope: this.galleryDetailTransitionScope,
           scroller: this.scroller,
+          tagSig: this.tagSig,
+          tagTranslation: this.tagTranslation,
+          active: this.layoutSurfaceVisible(),
           backToTop: this.backToTop,
-          minColumnWidth: ThemeConstants.GALLERY_GRID_MIN_W,
-          pinchModeKey: ListMode.GRID,
-          gap: ThemeConstants.GALLERY_GRID_GAP,
-          horizontalPadding: ThemeConstants.GALLERY_GRID_GAP,
-          topPadding: this.topPadding,
-          bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
-          itemCount: this.vm.itemCount,
-          nearEndThreshold: 4,
-          controller: this.refreshController,
-          onRefresh: async () => {
-            requestGalleryCoverRetry()
-            await this.vm.refresh((prependedCount: number) => {
-              this.restoreAfterPrepend(prependedCount)
-            })
-          },
-          onBottomRefresh: async () => {
-            await this.vm.loadMore()
-          },
-          canStartBottomRefresh: () => this.vm.canLoadMore(),
-          onScrollIndex: (start: number, end: number) => {
-            this.onVisibleGalleryRange(start, end)
-          },
-          onReachEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onNearEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
-          },
-          onUserScroll: () => {
-            this.reportUserScroll()
-          },
-          showFooter: true,
-          footerIsLoading: this.vm.isLoadingMore || this.vm.isLoading,
-          footerHasMore: this.vm.hasMore,
-          footerIsError: this.vm.errorMessage.length > 0 && this.vm.hasMore,
-          onFooterRetry: () => {
-            this.vm.loadMore()
-          },
-        }) {
-          LazyForEach(
-            this.vm.dataSource,
-            (g: EhGallery, index: number) => {
-              GridItem() {
-                GalleryGridCard({
-                  gallery: g,
-                  selected: this.isGallerySelected(g),
-                  transitionSourceId: this.galleryDetailSourceId(g),
-                  transitionCoverId: this.galleryDetailSourceCoverId(g),
-                })
-                  .reuse({ reuseId: () => galleryGridReuseId(g) })
-              }
-              .onAppear(() => {
-                this.onGalleryAppear(index)
-              })
-              .onClick(() => {
-                this.openGalleryDetail(g)
-              })
-            },
-            (g: EhGallery) => g.renderKey(),
-          )
-        }
-      } else if (this.effectiveMode() === ListMode.WATERFALL) {
-        PullRefreshWaterFlowScaffold({
-          scroller: this.scroller,
-          backToTop: this.backToTop,
-          minColumnWidth: ThemeConstants.GALLERY_WATERFALL_MIN_W,
-          pinchModeKey: ListMode.WATERFALL,
-          itemCount: this.vm.itemCount,
-          nearEndThreshold: 4,
-          nearEndRows: 2,
-          gap: ThemeConstants.GALLERY_GRID_GAP,
-          horizontalPadding: ThemeConstants.GALLERY_GRID_GAP,
+          open: (row: EhGallery, mode: string, current: () => boolean) => this.openGalleryDetail(row, mode, current),
           topPadding: this.topPadding,
           bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
           controller: this.refreshController,
@@ -401,229 +568,27 @@ export struct GalleryListBody {
           onScrollIndex: (start: number, end: number) => {
             this.onVisibleGalleryRange(start, end)
           },
-          onReachEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onNearEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
+          onLoad: () => { if (this.vm.canLoadMore()) this.vm.loadMore() },
           onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
+            this.handleDidScroll(offset, state)
           },
           onUserScroll: () => {
             this.reportUserScroll()
           },
-          showFooter: true,
           footerIsLoading: this.vm.isLoadingMore || this.vm.isLoading,
           footerHasMore: this.vm.hasMore,
           footerIsError: this.vm.errorMessage.length > 0 && this.vm.hasMore,
           onFooterRetry: () => {
             this.vm.loadMore()
           },
-        }) {
-          LazyForEach(
-            this.vm.dataSource,
-            (g: EhGallery, index: number) => {
-              FlowItem() {
-                GalleryDetailTransitionSourceSlot({
-                  sourceComponentId: this.galleryDetailSourceId(g),
-                }) {
-                  GalleryWaterfallCard({
-                    gallery: g,
-                    selected: this.isGallerySelected(g),
-                    tagSig: this.tagSig,
-                    tagTranslation: this.tagTranslation,
-                    transitionCoverId: this.galleryDetailSourceCoverId(g),
-                  })
-                    .reuse({ reuseId: () => galleryWaterfallReuseId(g) })
-                }
-              }
-              .width('100%')
-              .id(this.galleryDetailSourceId(g))
-              .onAppear(() => {
-                this.onGalleryAppear(index)
-              })
-              .onClick(() => {
-                this.openGalleryDetail(g)
-              })
-            },
-            (g: EhGallery) => g.renderKey(),
-          )
-        }
-      } else if (this.effectiveMode() === ListMode.WATERFALL_COMPACT) {
-        PullRefreshWaterFlowScaffold({
-          scroller: this.scroller,
-          backToTop: this.backToTop,
-          minColumnWidth: ThemeConstants.GALLERY_WATERFALL_COMPACT_MIN_W,
-          pinchModeKey: ListMode.WATERFALL_COMPACT,
-          itemCount: this.vm.itemCount,
-          nearEndThreshold: 4,
-          nearEndRows: 2,
-          gap: ThemeConstants.GALLERY_GRID_GAP,
-          horizontalPadding: ThemeConstants.GALLERY_GRID_GAP,
-          topPadding: this.topPadding,
-          bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
-          controller: this.refreshController,
-          onRefresh: async () => {
-            requestGalleryCoverRetry()
-            await this.vm.refresh((prependedCount: number) => {
-              this.restoreAfterPrepend(prependedCount)
-            })
-          },
-          onBottomRefresh: async () => {
-            await this.vm.loadMore()
-          },
-          canStartBottomRefresh: () => this.vm.canLoadMore(),
-          onScrollIndex: (start: number, end: number) => {
-            this.onVisibleGalleryRange(start, end)
-          },
-          onReachEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onNearEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
-          },
-          onUserScroll: () => {
-            this.reportUserScroll()
-          },
-          showFooter: true,
-          footerIsLoading: this.vm.isLoadingMore || this.vm.isLoading,
-          footerHasMore: this.vm.hasMore,
-          footerIsError: this.vm.errorMessage.length > 0 && this.vm.hasMore,
-          onFooterRetry: () => {
-            this.vm.loadMore()
-          },
-        }) {
-          LazyForEach(
-            this.vm.dataSource,
-            (g: EhGallery, index: number) => {
-              FlowItem() {
-                GalleryDetailTransitionSourceSlot({
-                  sourceComponentId: this.galleryDetailSourceId(g),
-                }) {
-                  GalleryWaterfallCard({
-                    gallery: g,
-                    selected: this.isGallerySelected(g),
-                    tagSig: this.tagSig,
-                    tagTranslation: this.tagTranslation,
-                    compact: true,
-                    transitionCoverId: this.galleryDetailSourceCoverId(g),
-                  })
-                    .reuse({ reuseId: () => galleryWaterfallCompactReuseId(g) })
-                }
-              }
-              .width('100%')
-              .id(this.galleryDetailSourceId(g))
-              .onAppear(() => {
-                this.onGalleryAppear(index)
-              })
-              .onClick(() => {
-                this.openGalleryDetail(g)
-              })
-            },
-            (g: EhGallery) => g.renderKey(),
-          )
-        }
-      } else if (this.effectiveMode() === ListMode.COVER_WALL) {
-        PullRefreshWaterFlowScaffold({
-          scroller: this.scroller,
-          backToTop: this.backToTop,
-          minColumnWidth: ThemeConstants.GALLERY_COVER_WALL_MIN_W,
-          pinchModeKey: ListMode.COVER_WALL,
-          itemCount: this.vm.itemCount,
-          nearEndThreshold: 4,
-          gap: ThemeConstants.GALLERY_GRID_GAP,
-          horizontalPadding: ThemeConstants.GALLERY_GRID_GAP,
-          topPadding: this.topPadding,
-          bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
-          controller: this.refreshController,
-          onRefresh: async () => {
-            requestGalleryCoverRetry()
-            await this.vm.refresh((prependedCount: number) => {
-              this.restoreAfterPrepend(prependedCount)
-            })
-          },
-          onBottomRefresh: async () => {
-            await this.vm.loadMore()
-          },
-          canStartBottomRefresh: () => this.vm.canLoadMore(),
-          onScrollIndex: (start: number, end: number) => {
-            this.onVisibleGalleryRange(start, end)
-          },
-          onReachEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onNearEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
-          },
-          onUserScroll: () => {
-            this.reportUserScroll()
-          },
-          showFooter: true,
-          footerIsLoading: this.vm.isLoadingMore || this.vm.isLoading,
-          footerHasMore: this.vm.hasMore,
-          footerIsError: this.vm.errorMessage.length > 0 && this.vm.hasMore,
-          onFooterRetry: () => {
-            this.vm.loadMore()
-          },
-        }) {
-          LazyForEach(
-            this.vm.dataSource,
-            (g: EhGallery, index: number) => {
-              FlowItem() {
-                GalleryDetailTransitionSourceSlot({
-                  sourceComponentId: this.galleryDetailSourceId(g),
-                }) {
-                  GalleryCoverWallCard({
-                    gallery: g,
-                    selected: this.isGallerySelected(g),
-                    transitionCoverId: this.galleryDetailSourceCoverId(g),
-                  })
-                    .reuse({ reuseId: () => galleryCoverWallReuseId(g) })
-                }
-              }
-              .width('100%')
-              .id(this.galleryDetailSourceId(g))
-              .onAppear(() => {
-                this.onGalleryAppear(index)
-              })
-              .onClick(() => {
-                this.openGalleryDetail(g)
-              })
-            },
-            (g: EhGallery) => g.renderKey(),
-          )
-        }
+        })
       } else {
         PullRefreshListScaffold({
           scroller: this.scroller,
+          reorderMotion: this.listReorder,
           backToTop: this.backToTop,
           topPadding: this.topPadding,
-          listSpace: this.effectiveMode() === ListMode.SIMPLE_LIST ? 0 : ThemeConstants.SPACE_SM,
+          listSpace: ThemeConstants.SPACE_SM,
           bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
           itemCount: this.vm.itemCount,
           normalizeContentIndexes: true,
@@ -650,9 +615,7 @@ export struct GalleryListBody {
             this.listContentWidth = contentWidth
           },
           onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
+            this.handleDidScroll(offset, state)
           },
           onUserScroll: () => {
             this.reportUserScroll()
@@ -665,24 +628,17 @@ export struct GalleryListBody {
                 GalleryDetailTransitionSourceSlot({
                   sourceComponentId: this.galleryDetailSourceId(g),
                 }) {
-                  if (this.effectiveMode() === ListMode.SIMPLE_LIST) {
-                    GallerySimpleCard({
-                      gallery: g,
-                      selected: this.isGallerySelected(g),
-                      transitionCoverId: this.galleryDetailSourceCoverId(g),
-                    })
-                      .reuse({ reuseId: () => gallerySimpleReuseId(g) })
-                  } else {
-                    GalleryCard({
-                      gallery: g,
-                      selected: this.isGallerySelected(g),
-                      listContentWidth: this.listContentWidth,
-                      transitionCoverId: this.galleryDetailSourceCoverId(g),
-                    })
-                  }
+                  GalleryCard({
+                    gallery: g,
+                    selected: this.isGallerySelected(g),
+                    listContentWidth: this.effectiveListContentWidth(),
+                    transitionCoverId: this.galleryDetailSourceCoverId(g),
+                    reorderKey: this.reorderKey(g),
+                  })
                 }
               }
               .id(this.galleryDetailSourceId(g))
+              .attributeModifier(this.listReorder.modifierFor(this.reorderKey(g)))
               .onAppear(() => {
                 this.onGalleryAppear(index)
               })
@@ -705,10 +661,24 @@ export struct GalleryListBody {
             })
           }
         }
+        }
       }
+      .width('100%')
+      .height('100%')
+      .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
     }
+    .id(this.reorderRootId())
     .width('100%')
     .height('100%')
-    .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
+    .onAreaChange((_oldValue: Area, newValue: Area) => {
+      const h: number = Number.parseFloat(`${newValue.height}`)
+      if (h > 0) {
+        this.windowHeight = h
+      }
+      const w: number = Number.parseFloat(`${newValue.width}`)
+      if (w > 0) {
+        this.windowWidth = w
+      }
+    })
   }
 }

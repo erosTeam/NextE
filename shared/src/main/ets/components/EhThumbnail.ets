@@ -1,6 +1,9 @@
+import { FeedBox } from '../state/GalleryFeedPlane'
 import { ContentTransitionType } from '@ohos/imageknifepro'
+import { image } from '@kit.ImageKit'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhConstants } from '../constants/EhConstants'
+import { GalleryCoverLease, galleryCoverBitmapCache } from '../services/GalleryCoverBitmapCache'
 import { CoverColorService } from '../services/CoverColorService'
 import { connectCoverBackground, CoverBackgroundState } from '../state/CoverBackgroundState'
 import { connectGalleryCoverRetry, GalleryCoverRetryState } from '../state/GalleryCoverRetryState'
@@ -36,6 +39,11 @@ const THUMBNAIL_SETTLE_TIMEOUT_MS: number = 8000
  * the sibling column's height — using height('100%') here would resolve against the list viewport and
  * blow the card up to full-screen, so we must NOT wrap it in a sized container.
  */
+class RestImageModifier implements AttributeModifier<CommonAttribute> {
+  applyNormalAttribute(_node: CommonAttribute): void {}
+}
+const REST_IMAGE_MODIFIER: AttributeModifier<CommonAttribute> = new RestImageModifier()
+
 @ComponentV2
 export struct EhThumbnail {
   @Param url: string = '';
@@ -48,6 +56,11 @@ export struct EhThumbnail {
   // grid thumbnail gets the same grey backing + load spinner as the list cover instead of a bare Image.
   // (Named coverRatio, not aspectRatio — the latter collides with the built-in component attribute.)
   @Param coverRatio: number = 0;
+  // A permanent feed slot owns its aspect and clip. ImageKnife watches fit
+  // and radius as request options, so mode changes must only resize the slot.
+  @Param feedBox: FeedBox | undefined = undefined;
+  @Param feedSlot: boolean = false;
+  @Param feedClipId: string = '';
   // Force crop inside a coverRatio slot. Waterfall uses this with a clamped source ratio: the card height
   // remains bounded for extreme strip covers, but the image itself crops instead of letterboxing grey.
   @Param forceCoverFit: boolean = false;
@@ -68,10 +81,24 @@ export struct EhThumbnail {
   @Param letterboxBackground: boolean = false;
   // Internal QA probe only. Default AUTO preserves production network/image behavior.
   @Param visualState: number = THUMBNAIL_VISUAL_AUTO;
+  // Fired when the cover bitmap has been painted (loaded) — used by the reorder host to hand a
+  // target card over only after its own image is displayable at the aligned geometry.
+  @Event onCoverReady: () => void = () => {};
+  // Koma cardStep (LibraryGridMotion.ets:366-367): the cover BOX only translates; the bitmap
+  // inside scales by old/new sizes (set by the reorder controller). Applied on the image node.
+  @Param imageLayoutModifier: AttributeModifier<CommonAttribute> = REST_IMAGE_MODIFIER;
+  // Gallery cards keep the decoded cover bitmap in the shared cover cache so the same visible work can
+  // paint immediately in another layout and a reused card never shows the previous work (Koma model).
+  @Param retainCoverBitmap: boolean = false;
+  // Image load failed: NOT a success handover; the host releases the old picture so the card's
+  // own error state shows instead of holding forever.
+  @Event onCoverFailed: () => void = () => {};
   // Cover painted yet? Drives the placeholder spinner. Resets when the row is recycled to a new url.
   @Local loaded: boolean = false;
   @Local failed: boolean = false;
   @Local reloadToken: number = 0;
+  @Local cachedCover: image.PixelMap | undefined = undefined;
+  private cachedLease: GalleryCoverLease | undefined = undefined;
   // The cover's extracted dominant color (packed 0xAARRGGBB), 0 until resolved. Backs the gradient fill.
   @Local coverBgColor: number = 0;
   // Cover-background preference (gradient vs blur). Read in build()/maybeResolveCoverColor so a live toggle
@@ -82,7 +109,50 @@ export struct EhThumbnail {
 
   aboutToAppear(): void {
     this.applyVisualState()
+    this.syncCachedCover()
     this.maybeResolveCoverColor()
+  }
+
+  // @ReusableV2 children are reused by the card pool without running aboutToAppear or @Monitor('url').
+  // Reset the painted-cover state for the new owner here so the previous work's bitmap/colour/spinner
+  // state is never carried into this card (Koma CachedCoverImage releases the old lease on owner change).
+  aboutToReuse(): void {
+    this.loaded = false
+    this.failed = false
+    this.coverBgColor = 0
+    this.syncCachedCover()
+    this.maybeResolveCoverColor()
+  }
+
+  aboutToDisappear(): void {
+    // Component tree is leaving: return the ownership lease without mutating render state.
+    const lease: GalleryCoverLease | undefined = this.cachedLease
+    this.cachedLease = undefined
+    galleryCoverBitmapCache.release(lease)
+  }
+
+  aboutToRecycle(): void {
+    this.releaseCachedCover()
+  }
+
+  // Acquire the new owner's bitmap before the old lease is returned (the cached image is installed on
+  // the render state first, so the old work's PixelMap is never bound to this card's new owner).
+  private syncCachedCover(): void {
+    const previous: GalleryCoverLease | undefined = this.cachedLease
+    let nextLease: GalleryCoverLease | undefined = undefined
+    if (this.retainCoverBitmap) {
+      nextLease = galleryCoverBitmapCache.acquire(EhConstants.cdnThumb(this.url))
+    }
+    this.cachedLease = nextLease
+    this.cachedCover = nextLease !== undefined ? nextLease.pixelMap : undefined
+    galleryCoverBitmapCache.release(previous)
+  }
+
+  private releaseCachedCover(): void {
+    const lease: GalleryCoverLease | undefined = this.cachedLease
+    this.cachedLease = undefined
+    this.cachedCover = undefined
+    galleryCoverBitmapCache.release(lease)
   }
 
   @Monitor('url')
@@ -95,11 +165,19 @@ export struct EhThumbnail {
     this.failed = false
     // Recycled row: drop the previous cover's color and resolve the new one (cache hit repaints instantly).
     this.coverBgColor = 0
+    this.syncCachedCover()
     this.maybeResolveCoverColor()
   }
 
   // Re-flow the gap fill when the user flips gradient ↔ blur at runtime: turning blur OFF needs a color.
-  @Monitor('coverBgState.blurringOfCoverBackground')
+  @Monitor('coverRatio')
+  onCoverRatioChange(): void {
+    // A retained feed clip changes on every frame. Only the fit policy or
+    // source can change its letterbox eligibility while the slot is active.
+    if (!this.feedSlot) this.maybeResolveCoverColor()
+  }
+
+  @Monitor('coverBgState.blurringOfCoverBackground', 'containFit', 'forceCoverFit')
   onCoverBgPrefChange() {
     this.maybeResolveCoverColor()
   }
@@ -132,7 +210,7 @@ export struct EhThumbnail {
   // Centered spinner, only while the cover is loading; collapses to nothing once it paints.
   @Builder
   loaderOverlay() {
-    if (!this.loaded && !this.failed) {
+    if (!this.loaded && !this.failed && this.cachedCover === undefined) {
       LoadingProgress()
         .width(COVER_LOADER_SIZE)
         .height(COVER_LOADER_SIZE)
@@ -191,6 +269,10 @@ export struct EhThumbnail {
   }
 
   private coverObjectFit(): ImageFit {
+    if (this.feedBox) {
+      return this.feedBox.imageWidth < this.feedBox.coverWidth || this.feedBox.imageHeight < this.feedBox.coverHeight ?
+        ImageFit.Contain : ImageFit.Cover
+    }
     if (this.forceCoverFit) {
       return ImageFit.Cover
     }
@@ -210,7 +292,16 @@ export struct EhThumbnail {
     return ImageFit.Cover
   }
 
+  // Cover already fills the clipped surface. When both interpolated image
+  // edges exceed that surface, apply only the remaining uniform zoom.
+  private feedZoom(): number {
+    if (!this.feedBox) return 1
+    return Math.max(1, Math.min(this.feedBox.imageWidth / this.feedBox.coverWidth,
+      this.feedBox.imageHeight / this.feedBox.coverHeight))
+  }
+
   private coverRatioSurfaceWidth(): Length {
+    if (this.feedBox) return Math.min(this.feedBox.imageWidth, this.feedBox.coverWidth)
     if (this.coverRatio <= 0 || this.coverObjectFit() !== ImageFit.Contain || !this.hasSourceSize()) {
       return '100%'
     }
@@ -222,6 +313,7 @@ export struct EhThumbnail {
   }
 
   private coverRatioSurfaceHeight(): Length {
+    if (this.feedBox) return Math.min(this.feedBox.imageHeight, this.feedBox.coverHeight)
     if (this.coverRatio <= 0 || this.coverObjectFit() !== ImageFit.Contain || !this.hasSourceSize()) {
       return '100%'
     }
@@ -233,6 +325,7 @@ export struct EhThumbnail {
   }
 
   private coverRatioSurfaceObjectFit(): ImageFit {
+    if (this.feedSlot) return ImageFit.Cover
     const objectFit: ImageFit = this.coverObjectFit()
     if (this.coverRatio > 0 && objectFit === ImageFit.Contain && this.hasSourceSize()) {
       return ImageFit.Fill
@@ -310,6 +403,7 @@ export struct EhThumbnail {
         connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
         readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
         reloadToken: this.reloadToken,
+        retainBitmap: this.retainCoverBitmap,
       })
         .id(this.backgroundSurfaceId())
         .blur(ThemeConstants.COVER_BG_BLUR_RADIUS)
@@ -331,6 +425,43 @@ export struct EhThumbnail {
     }
   }
 
+  @Builder
+  cachedCoverRatioLayer() {
+    if (this.cachedCover !== undefined && (!this.feedSlot || !this.loaded || this.failed)) {
+      Image(this.cachedCover)
+        .width(this.coverRatioSurfaceWidth())
+        .height(this.coverRatioSurfaceHeight())
+        .objectFit(this.coverRatioSurfaceObjectFit())
+        .scale({ x: this.feedZoom(), y: this.feedZoom() })
+        .borderRadius(this.radius)
+        .opacity(this.transitionForegroundOpacity())
+    }
+  }
+
+  @Builder
+  cachedContainLayer() {
+    if (this.cachedCover !== undefined) {
+      Image(this.cachedCover)
+        .width(this.fittedWidth())
+        .height(this.fittedHeight())
+        .objectFit(ImageFit.Fill)
+        .borderRadius(this.radius)
+        .opacity(this.transitionForegroundOpacity())
+    }
+  }
+
+  @Builder
+  cachedBoxLayer() {
+    if (this.cachedCover !== undefined) {
+      Image(this.cachedCover)
+        .width(this.thumbWidth)
+        .height(this.fillHeight ? '100%' : this.thumbHeight)
+        .objectFit(this.containFit ? ImageFit.Contain : ImageFit.Cover)
+        .borderRadius(this.radius)
+        .opacity(this.transitionForegroundOpacity())
+    }
+  }
+
   build() {
     if (this.visualState !== THUMBNAIL_VISUAL_AUTO) {
       Stack({ alignContent: Alignment.Center }) {
@@ -346,12 +477,16 @@ export struct EhThumbnail {
         if (this.letterboxBackground && this.coverObjectFit() === ImageFit.Contain) {
           this.coverBackgroundLayer()
         }
+        this.cachedCoverRatioLayer()
         EhImageKnifeImage({
           src: EhConstants.cdnThumb(this.url),
-          widthValue: this.coverRatioSurfaceWidth(),
-          heightValue: this.coverRatioSurfaceHeight(),
+          // The native ContentSlot fills its host. Feed geometry changes
+          // only at the surface carrying the zoom, not via two nested
+          // V2 parameter updates underneath the already resized clip.
+          widthValue: this.feedSlot ? '100%' : this.coverRatioSurfaceWidth(),
+          heightValue: this.feedSlot ? '100%' : this.coverRatioSurfaceHeight(),
           objectFit: this.coverRatioSurfaceObjectFit(),
-          radius: this.radius,
+          radius: this.feedSlot ? 0 : this.radius,
           contentTransition: ContentTransitionType.OPACITY,
           maxRetries: THUMBNAIL_MAX_RETRIES,
           retryDelayMs: THUMBNAIL_RETRY_DELAY_MS,
@@ -359,24 +494,38 @@ export struct EhThumbnail {
           connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
           readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
           reloadToken: this.reloadToken,
+          retainBitmap: this.retainCoverBitmap,
           onComplete: () => {
             this.loaded = true
+            this.onCoverReady()
             this.failed = false
           },
           onError: () => {
             this.loaded = true
+            this.onCoverFailed()
             this.failed = true
           },
         })
-          .opacity(this.transitionForegroundOpacity())
+          .width(this.feedSlot ? this.coverRatioSurfaceWidth() : undefined)
+          .height(this.feedSlot ? this.coverRatioSurfaceHeight() : undefined)
+          .scale({ x: this.feedZoom(), y: this.feedZoom() })
+          .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
           .id(this.surfaceId)
         this.coverOverlay()
       }
-      .width('100%')
-      .aspectRatio(this.coverRatio)
+      // Both feed dimensions come from the same real cover slot. Never
+      // compose the native lane position or an old inverse pose with it.
+      .constraintSize(this.feedSlot ?
+        { minWidth: '100%', maxWidth: '100%', minHeight: '100%', maxHeight: '100%' } :
+        { minWidth: '100%', maxWidth: '100%' })
+      .id(this.feedClipId)
+      .aspectRatio(this.feedSlot ? undefined : this.coverRatio)
       .backgroundColor(ThemeConstants.COVER_PLACEHOLDER)
       .borderRadius(this.radius)
       .clip(true)
+      // Koma cardStep scales the clipped cover surface (placeholder + radius + clip move together),
+      // not just the inner bitmap; the `image` pose applies here.
+      .attributeModifier(this.imageLayoutModifier)
     } else if (this.containFit && this.hasSourceSize() && !this.fillHeight && !this.stretchHeight) {
       // Transparent layout slot. Only the REAL image surface is visible; its size follows the EH cover
       // dimensions, and the radius clips that visible image instead of a permanent grey frame. When the
@@ -385,6 +534,7 @@ export struct EhThumbnail {
         if (this.letterboxBackground) {
           this.coverBackgroundLayer()
         }
+        this.cachedContainLayer()
         EhImageKnifeImage({
           src: EhConstants.cdnThumb(this.url),
           widthValue: this.fittedWidth(),
@@ -398,21 +548,25 @@ export struct EhThumbnail {
           connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
           readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
           reloadToken: this.reloadToken,
+          retainBitmap: this.retainCoverBitmap,
           onComplete: () => {
             this.loaded = true
+            this.onCoverReady()
             this.failed = false
           },
           onError: () => {
             this.loaded = true
+            this.onCoverFailed()
             this.failed = true
           },
         })
-          .opacity(this.transitionForegroundOpacity())
+          .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
           .id(this.surfaceId)
         this.coverOverlay()
       }
       .width(this.thumbWidth)
       .height(this.thumbHeight)
+      .attributeModifier(this.imageLayoutModifier)
     } else if (this.stretchHeight) {
       EhImageKnifeImage({
         src: EhConstants.cdnThumb(this.url),
@@ -427,21 +581,26 @@ export struct EhThumbnail {
         connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
         readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
         reloadToken: this.reloadToken,
+        retainBitmap: this.retainCoverBitmap,
         onComplete: () => {
           this.loaded = true
+          this.onCoverReady()
           this.failed = false
         },
         onError: () => {
           this.loaded = true
+          this.onCoverFailed()
           this.failed = true
         },
       })
-        .opacity(this.transitionForegroundOpacity())
+        .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
         .id(this.surfaceId)
+          .attributeModifier(this.imageLayoutModifier)
         .backgroundColor(ThemeConstants.COVER_PLACEHOLDER)
         .overlay(this.coverOverlay(), { align: Alignment.Center })
     } else {
       Stack({ alignContent: Alignment.Center }) {
+        this.cachedBoxLayer()
         EhImageKnifeImage({
           src: EhConstants.cdnThumb(this.url),
           widthValue: this.thumbWidth,
@@ -455,21 +614,25 @@ export struct EhThumbnail {
           connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
           readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
           reloadToken: this.reloadToken,
+          retainBitmap: this.retainCoverBitmap,
           onComplete: () => {
             this.loaded = true
+            this.onCoverReady()
             this.failed = false
           },
           onError: () => {
             this.loaded = true
+            this.onCoverFailed()
             this.failed = true
           },
         })
-          .opacity(this.transitionForegroundOpacity())
+          .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
           .id(this.surfaceId)
         this.coverOverlay()
       }
       .width(this.thumbWidth)
       .height(this.fillHeight ? '100%' : this.thumbHeight)
+      .attributeModifier(this.imageLayoutModifier)
     }
   }
 }

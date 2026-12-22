@@ -10,7 +10,9 @@ import {
 
 /** Single persistence writer for GalleryDetail and Reader thumbnail transitions. */
 export class GalleryDetailTransitionSettings {
-  static readonly DEFAULT_MODE: string = GalleryDetailTransitionMode.SEAMLESS
+  // Synced from Koma CURRENT_STATUS #359 (cover expansion is the new default). Explicit saved
+  // choices still win: `restore` keeps a stored mode and never migrates it to this default.
+  static readonly DEFAULT_MODE: string = GalleryDetailTransitionMode.COVER_EXPAND
 
   static normalize(mode: string): string {
     if (
@@ -35,8 +37,10 @@ export class GalleryDetailTransitionSettings {
         '',
       ) as string
       if (storedMode.length > 0) {
+        // Explicit saved mode wins over the new default.
         state.mode = GalleryDetailTransitionSettings.normalize(storedMode)
-      } else {
+      } else if (store.hasSync(StorageKeys.GALLERY_DETAIL_TRANSITION_ENABLED)) {
+        // Legacy explicit on/off: preserve the effect the user chose before the default changed.
         const legacyEnabled: boolean = store.getSync(
           StorageKeys.GALLERY_DETAIL_TRANSITION_ENABLED,
           true,
@@ -44,6 +48,9 @@ export class GalleryDetailTransitionSettings {
         state.mode = legacyEnabled
           ? GalleryDetailTransitionMode.SEAMLESS
           : GalleryDetailTransitionMode.SYSTEM
+      } else {
+        // No explicit choice: adopt the synced default (Koma #359 cover expansion).
+        state.mode = GalleryDetailTransitionSettings.DEFAULT_MODE
       }
       // On migration, either custom detail mode opts into the Reader transition while system mode
       // stays off. Once persisted, the Reader preference no longer follows later detail-mode changes.

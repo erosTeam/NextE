@@ -21,6 +21,7 @@ const CATEGORY_BADGE_OPACITY: number = 0.88
 @ComponentV2
 export struct GalleryCategoryCornerBadge {
   @Param category: string = '';
+  @Param topRightRadius: number = ThemeConstants.THUMB_RADIUS;
   @Param translated: string = '';
   @Param textCenterXRatio: number = CATEGORY_BADGE_DEFAULT_TEXT_CENTER_X_RATIO;
   @Param textCenterYRatio: number = CATEGORY_BADGE_DEFAULT_TEXT_CENTER_Y_RATIO;
@@ -54,7 +55,7 @@ export struct GalleryCategoryCornerBadge {
     }
     .width(CATEGORY_BADGE_W)
     .height(CATEGORY_BADGE_H)
-    .borderRadius({ topRight: ThemeConstants.THUMB_RADIUS })
+    .borderRadius({ topRight: this.topRightRadius })
     .clip(true)
   }
 }

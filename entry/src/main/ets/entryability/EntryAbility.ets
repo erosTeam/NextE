@@ -9,6 +9,7 @@ import {
   DiagnosticLogger,
   DownloadQueueSettings,
   SettingsBootstrap,
+  TestLayoutIsolation,
   ThemeSettings,
   MotionHandStateService,
   publishPendingEhUrl,
@@ -64,7 +65,7 @@ export default class EntryAbility extends UIAbility {
     })
     SyncScheduler.rememberContext(this.context)
     AppStrings.init(this.context)
-    DiagnosticLogger.initializePersistentSink(this.context)
+    if (!TestLayoutIsolation.catalogEnabled()) DiagnosticLogger.initializePersistentSink(this.context)
     DiagnosticLogger.info('app', 'session_start', 'EntryAbility.onCreate')
     ImagePipelineService.initialize(this.context)
     if (!this.receiveContinuation(want, launchParam)) this.captureIncomingUrl(want)
@@ -217,6 +218,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   private resumePendingDownloadsIfReady(): void {
+    if (TestLayoutIsolation.catalogEnabled()) return
     if (!this.mainContentReady || !this.abilityForeground || this.startupDownloadResumeInFlight) {
       return
     }
@@ -229,6 +231,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   private probeClipboardLinkIfReady(): void {
+    if (TestLayoutIsolation.catalogEnabled()) return
     if (!ClipboardLinkBuildFlag.CLIPBOARD_LINK_BUILD_ENABLED) {
       return
     }
@@ -251,6 +254,7 @@ export default class EntryAbility extends UIAbility {
   }
 
   private scheduleDeferredStartup(): void {
+    if (TestLayoutIsolation.catalogEnabled()) return
     setTimeout((): void => {
       SettingsBootstrap.loadDeferred(this.context).finally(() => {
         this.deferredReady = true
@@ -264,9 +268,12 @@ export default class EntryAbility extends UIAbility {
             )
           })
         SyncScheduler.rememberContext(this.context)
-        HuaweiCloudSyncService.tryEnableStartup(this.context).catch((error: Error) => {
-          DiagnosticLogger.warn('sync', 'huawei_cloud_startup_failed', error.message)
-        })
+        // 首页布局试验仍加载真实设置，但直接配置分布式表不受调度器暂停保护。
+        if (!TestLayoutIsolation.isEnabled()) {
+          HuaweiCloudSyncService.tryEnableStartup(this.context).catch((error: Error) => {
+            DiagnosticLogger.warn('sync', 'huawei_cloud_startup_failed', error.message)
+          })
+        }
         SyncScheduler.requestAfterForeground(this.context, 'startup')
         this.resumePendingDownloadsIfReady()
         this.initializeWebEngine()

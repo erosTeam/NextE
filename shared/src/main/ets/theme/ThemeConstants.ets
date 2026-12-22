@@ -228,6 +228,9 @@ export class ThemeConstants {
   // Clamp for the pinch-zoom / slider column min-width override (vp). Mirrors eros_n's 80–300 extent range.
   static readonly GALLERY_COL_MIN_W_FLOOR: number = 80
   static readonly GALLERY_COL_MIN_W_CEIL: number = 300
+  static readonly SIMPLE_THUMB_W: number = 72
+  static readonly SIMPLE_THUMB_H: number = 102
+  static readonly SIMPLE_DIVIDER: number = 0.5
   // Compact grid cards are much narrower than list/detail/settings cards, so they keep the pre-large-card
   // radius instead of inheriting RADIUS_CARD(24).
   static readonly GALLERY_GRID_CARD_RADIUS: number = 16

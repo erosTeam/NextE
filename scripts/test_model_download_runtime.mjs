@@ -100,6 +100,8 @@ function clientFixture(mode) {
   let timerId = 0, armed = 0, credentialReads = 0
   const shim = files()
   const client = load(clientSource, {
+    '../settings/TestLayoutIsolation': load(fs.readFileSync(
+      new URL('../shared/src/main/ets/settings/TestLayoutIsolation.ets', import.meta.url), 'utf8'), {}),
     '@ohos/axios': { default: { request: async config => {
       requests.push({ channel: 'axios', headers: config.headers })
       return await config.adapter(config)

@@ -846,6 +846,16 @@ export class GalleryDetailTransitionState {
   collapseWindow(): void {
     this.setCollapsedWindowBounds()
     if (this.isCoverExpand()) {
+      // The opaque detail surface owns its text until the moving edge
+      // uncovers the real row. Never alpha-blend two unrelated title blocks.
+      if (this.independentPopSurfaceActive && this.coverSnapshot !== undefined &&
+        this.sourceCoverWidth > 0 && this.sourceCoverHeight > 0) {
+        this.clipX = this.sourceCoverX
+        this.clipY = this.sourceCoverY
+        this.clipWidth = this.sourceCoverWidth
+        this.clipHeight = this.sourceCoverHeight
+        this.radius = this.sourceCoverRadius
+      }
       this.flightCoverX = this.sourceCoverX
       this.flightCoverY = this.sourceCoverY
       this.flightCoverWidth = this.sourceCoverWidth

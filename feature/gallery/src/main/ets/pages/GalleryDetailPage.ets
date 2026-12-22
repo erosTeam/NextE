@@ -122,6 +122,8 @@ import {
   ReaderSuperResolutionService,
   GalleryTitleTranslationService,
   ReaderThumbnailTransitionCoordinator,
+  ReaderThumbnailTransitionState,
+  connectReaderThumbnailTransition,
   PageJumpDialogContent,
   AppIconButton,
 } from 'shared'
@@ -330,6 +332,7 @@ export struct GalleryDetailPage {
   @Local private detailBackdropPull: number = 0;
   @Local compactPreviewReloadToken: number = 0;
   @Local readButtonStyle: ReadButtonStyleState = connectReadButtonStyle();
+  @Local private readerTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
   @Local themeDisplay: ThemeDisplayState = connectThemeDisplay();
   private followTouchState: ActionFollowTouchState = ActionFollowTouchTracker.initialState();
   @Local detailSheetShown: boolean = false;
@@ -526,6 +529,14 @@ export struct GalleryDetailPage {
       return 86
     }
     return Math.min(172, 104 + (index + 1).toString().length * 8)
+  }
+
+  private readSourceSnapshotId(): string {
+    return `${this.readerTransitionScope}-read-button`
+  }
+
+  private readSourceLabelId(): string {
+    return `${this.readerTransitionScope}-read-label`
   }
 
 
@@ -881,7 +892,24 @@ export struct GalleryDetailPage {
     params.sourceLanguage = contentLanguage.length > 0
       ? contentLanguage
       : 'auto'
-    connectReaderOverlayNavigation().open(params)
+    const entryImage: EhGalleryImage = params.seedImages.length > index
+      ? params.seedImages[index] : new EhGalleryImage(index + 1)
+    ReaderThumbnailTransitionCoordinator.openDirect(
+      this.getUIContext(),
+      this.readSourceSnapshotId(),
+      this.readSourceLabelId(),
+      ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON,
+      ThemeConstants.BRAND_PRIMARY,
+      ThemeConstants.BUTTON_HEIGHT / 2,
+      this.readFabUsesHdsMaterial() ? ThemeConstants.SPACE_LG : 0,
+      this.params.gid,
+      index,
+      entryImage,
+      params,
+      (animated: boolean): void => {
+        connectReaderOverlayNavigation().open(params, animated)
+      },
+    )
   }
 
   private openReaderFromThumbnail(img: EhGalleryImage): void {
@@ -2797,6 +2825,7 @@ export struct GalleryDetailPage {
       .padding({ left: ThemeConstants.SPACE_LG, right: ThemeConstants.SPACE_LG })
       .height(ThemeConstants.BUTTON_HEIGHT)
       .alignItems(VerticalAlign.Center)
+      .id(this.readSourceLabelId())
     }
     .height(ThemeConstants.BUTTON_HEIGHT)
     // Capsule buttons default to the SYSTEM brand color; set the theme accent explicitly so the Read
@@ -2836,16 +2865,22 @@ export struct GalleryDetailPage {
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
       .translate({ y: -ThemeConstants.SPACE_XS })
+      .id(this.readSourceLabelId())
     }
   }
 
   @Builder
   private ReadFabButton() {
-    if (this.readFabUsesHdsMaterial()) {
-      this.ReadFabHdsButton()
-    } else {
-      this.ReadFabFilledButton()
+    Stack() {
+      if (this.readFabUsesHdsMaterial()) {
+        this.ReadFabHdsButton()
+      } else {
+        this.ReadFabFilledButton()
+      }
     }
+    .id(this.readSourceSnapshotId())
+    .visibility(this.readerTransition.sourceHidden(this.readSourceSnapshotId()) ?
+      Visibility.Hidden : Visibility.Visible)
   }
 
   @Builder
@@ -2907,6 +2942,9 @@ export struct GalleryDetailPage {
       readButtonContent: () => { this.ReadFabButton() },
       favoriteButtonContent: () => { this.FavoriteFabButton() },
       readLabel: this.readFabLabel(true),
+      readSourceId: this.readSourceSnapshotId(),
+      readLabelId: this.readSourceLabelId(),
+      readHidden: this.readerTransition.sourceHidden(this.readSourceSnapshotId()),
       onRead: () => { this.openReader(this.resumeIndex()) },
     })
   }

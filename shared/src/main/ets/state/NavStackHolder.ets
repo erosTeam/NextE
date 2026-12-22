@@ -29,6 +29,11 @@ export class NavStackHolder {
   @Trace stack: NavPathStack = new NavPathStack()
   @Trace isSplitMode: boolean = false
   @Trace navigationRevision: number = 0
+  // Foreground root-tab and destination visibility published by the root shell so retained gallery
+  // pages bind their layout-motion host only while actually visible (no hidden-list motion capture).
+  // Root tab ids match the shell's logical tabs: 0 Gallery, 1 Favorites, 2 Toplist, 3 Download, 4 Settings.
+  @Trace rootTab: number = 0
+  @Trace destinationShowing: boolean = false
   // These identify the entry at index 0 of the secondary route branch, not its visible leaf. For
   // example, Gallery A -> Search -> Gallery B continues to select A in every list that can show it.
   // `NavPathStack` remains a command target; consumers render from this small V2 state below instead
@@ -52,7 +57,16 @@ export class NavStackHolder {
     this.isSplitMode = isSplitMode
   }
 
+  setRootTab(tab: number): void {
+    if (this.rootTab !== tab) {
+      this.rootTab = tab
+    }
+  }
+
   clearSecondaryEntry(): void {
+    if (this.destinationShowing) {
+      this.destinationShowing = false
+    }
     this.updateSecondaryEntry('', '', '')
   }
 
@@ -75,6 +89,10 @@ export class NavStackHolder {
     }
 
     const pathNames: string[] = pathStack.getAllPathName()
+    const showing: boolean = pathNames.length > 0
+    if (this.destinationShowing !== showing) {
+      this.destinationShowing = showing
+    }
     let galleryGid: string = ''
     let galleryToken: string = ''
     let settingsRootRoute: string = ''

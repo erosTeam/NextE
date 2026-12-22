@@ -88,8 +88,19 @@ export class GalleryCoverPrefetchDataSource extends BasicDataSource<EhGallery>
     this.prefetcher = new BasicPrefetcher(this)
   }
 
+  // ADD/CHANGE keys must agree with the active LazyForEach. The permanent feed
+  // updates content separately so a changed rating does not replace its image.
+  private feedKey: ((row: EhGallery) => string) | undefined
+  private feedChanged: ((rows: EhGallery[]) => void) | undefined
+
+  bindFeed(key?: (row: EhGallery) => string, changed?: (rows: EhGallery[]) => void): void {
+    this.feedKey = key
+    this.feedChanged = changed
+    changed?.(this.getAll())
+  }
+
   protected keyForData(item: EhGallery): string {
-    return item.renderKey()
+    return this.feedKey?.(item) ?? item.renderKey()
   }
 
   /** Feed normalized gallery indexes from List/Grid/WaterFlow onScrollIndex. */
@@ -210,6 +221,7 @@ export class GalleryCoverPrefetchDataSource extends BasicDataSource<EhGallery>
         const batch: EhGallery[] = rows.slice(offset, end)
         try {
           super.appendData(batch)
+          this.feedChanged?.(this.getAll())
           offset = end
           onBatchCommitted(this.totalCount(), batch.length)
         } catch (_error) {
@@ -246,11 +258,13 @@ export class GalleryCoverPrefetchDataSource extends BasicDataSource<EhGallery>
   appendData(items: EhGallery[]): void {
     this.cancelPendingAppend()
     super.appendData(items)
+    this.feedChanged?.(this.getAll())
   }
 
   setData(items: EhGallery[]): void {
     this.cancelPendingAppend()
     this.cancelQueuedCoverPrefetches()
+    this.feedChanged?.(items)
     super.setData(items)
   }
 
@@ -258,22 +272,28 @@ export class GalleryCoverPrefetchDataSource extends BasicDataSource<EhGallery>
     this.cancelPendingAppend()
     this.cancelQueuedCoverPrefetches()
     super.prependData(items)
+    this.feedChanged?.(this.getAll())
   }
 
   replaceDataAt(index: number, item: EhGallery): boolean {
     this.releaseTicket(index)
-    return super.replaceDataAt(index, item)
+    const updated = super.replaceDataAt(index, item)
+    if (updated) this.feedChanged?.(this.getAll())
+    return updated
   }
 
   removeDataAt(index: number): boolean {
     this.cancelPendingAppend()
     this.cancelQueuedCoverPrefetches()
-    return super.removeDataAt(index)
+    const removed = super.removeDataAt(index)
+    if (removed) this.feedChanged?.(this.getAll())
+    return removed
   }
 
   clear(): void {
     this.cancelPendingAppend()
     this.cancelQueuedCoverPrefetches()
+    this.feedChanged?.([])
     super.clear()
   }
 

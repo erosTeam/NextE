@@ -1,0 +1,639 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import vm from 'node:vm'
+import { createRequire } from 'node:module'
+
+const ts = createRequire(import.meta.url)(process.env.TYPESCRIPT_PATH ??
+  (process.env.DEVECO_STUDIO_APP ?? '/Applications/DevEco-Studio.app') + '/Contents/tools/hvigor/hvigor/node_modules/typescript')
+
+// Run the production non-DSL methods. ArkUI's frame clock and viewport are
+// modeled separately from the cells, so a wrong content offset fails at t=0.
+function module(name, deps = {}, end) {
+  let src = readFileSync(new URL('../shared/src/main/ets/' + name + '.ets', import.meta.url), 'utf8')
+  if (end) src = src.slice(0, src.indexOf(end))
+  if (name.endsWith('Canvas')) src += '\n}'
+  src = src.replace('export struct GalleryFeedCanvas','export class GalleryFeedCanvas')
+    .replace(/@(ComponentV2|Local|Require|Param|Event|Trace|ObservedV2|Monitor\([^)]*\))/g,'')
+  const env = { exports:{}, setTimeout:deps.setTimeout, DataOperationType:{RELOAD:0,ADD:1,DELETE:2,CHANGE:3}, wrapBuilder:f=>f, detachedListCaption:()=>'list', detachedWaterfallCaption:()=>'waterfall', require:id=>deps[id.split('/').pop()]??{}, $r:x=>x, EffectEdge:{START:1,END:2} }
+  vm.runInNewContext(ts.transpile(src,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}),env)
+  return env.exports
+}
+const ThemeConstants = module('theme/ThemeConstants')
+const ListModeState = module('state/ListModeState')
+const base = {ThemeConstants,ListModeState}
+const GalleryColumns = module('utils/GalleryColumns',base)
+const GalleryFeedPlane = module('state/GalleryFeedPlane',{...base,GalleryColumns})
+// Detached native measurement is the boundary of this host test. Only
+// build, measure, read and dispose are supported, never mount or layout.
+class CaptionNode {
+  constructor(ui){this.ui=ui}
+  build(builder,input){this.input={...input,mode:builder()}}
+  getFrameNode(){return this}
+  measure(bounds){this.size=this.ui.natural(this.input,bounds)}
+  getMeasuredSize(){return this.size}
+  dispose(){this.ui.release()}
+}
+const GalleryFeedCard = module('components/GalleryFeedCard',{...base,'@kit.ArkUI':{BuilderNode:CaptionNode}},'@ComponentV2')
+const close = (a,b) => assert.ok(Math.abs(a-b)<1e-6,a+' vs '+b)
+function fixture(mode='grid') {
+  const list = new ListModeState.ListModeState()
+  const feed = new GalleryFeedCard.GalleryFeedLayout()
+  const q=[], runtime={animated:true, y:0, held:0}
+  const deps={...base,GalleryFeedPlane,GalleryColumns,GalleryFeedCard,
+    ListModeState:{...ListModeState,connectListMode:()=>list},
+    GalleryListReorderState:{connectGalleryListReorder:()=>({
+      hold:n=>runtime.held=n,releaseHold:()=>runtime.held=0})},
+    GalleryWaterfallCard:{WATERFALL_TAG_STRIP_HEIGHT:48},
+    LayoutSafeAreaState:{connectLayoutSafeArea:()=>({topAvoidHeight:35,bottomAvoidHeight:18})},
+    MotionSettings:{MotionPolicy:{curve:()=>1,animated:()=>runtime.animated,delayFor:i=>Math.min(i,10)*22},
+      appMotion:()=>({response:.5,damping:.84,duration:x=>x})},
+    '@kit.ArkUI':{FrameCallback:class {},UIUtils:{applySync:f=>f(),flushUIUpdates(){}}}}
+  const {GalleryFeedCanvas} = module('components/GalleryFeedCanvas',deps,'  build()')
+  const c = new GalleryFeedCanvas()
+  c.feed=feed
+  c.active=true
+  runtime.natural=()=>({width:0,height:0})
+  runtime.disposed=0
+  c.getUIContext=()=>({natural:runtime.natural,release:()=>runtime.disposed++,vp2px:n=>n*3.5,animateTo:(_,apply)=>apply(),postFrameCallback:f=>q.push(f),px2vp:n=>n/3.5,
+    getMeasureUtils:()=>({measureTextSize:o=>({height:o.maxLines?114:48})}),
+    getPromptAction:()=>({showToast(){}})})
+  c.scroller={scrollTo:o=>runtime.y=o.yOffset,currentOffset:()=>({yOffset:runtime.y})}
+  c.viewportWidth=1276/3.5
+  c.viewportHeight=2848/3.5
+  feed.mode=mode
+  list.setWidthFor(mode,110)
+  const works=Array.from({length:400},(_,i)=>({gid:String(i),imgWidth:400,imgHeight:300+i%4*70,
+    title:()=>String(i),simpleTags:[1],favNote:''}))
+  works[100].gid='4417407'
+  works[103].gid='4417125'
+  works[101].gid='4419176'
+  feed.replace(works)
+  c.aboutToAppear()
+  c.relayout(false)
+  const box=c.plane.boxes.get('4417407')
+  runtime.y=box.y+box.coverHeight/2-1587/3.5
+  c.scroll(0)
+  let clock=0
+  const step=()=>{clock+=16;for(const cb of q.splice(0))cb.onFrame(clock*1e6)}
+  const settle=()=>{for(let i=0;q.length&&i<100;i++) step();assert.equal(q.length,0);assert.equal(runtime.held,0)}
+  const cell=id=>c.cells.find(row=>row.id===id)
+  const snap=id=>{const b=cell(id).box;return [b.x,b.y-runtime.y,b.coverWidth,b.coverHeight]}
+  return {c,feed,list,cell,snap,step,settle,runtime}
+}
+
+test('r25 spread and pinch preserve all four edges at commit and retain visible work across reversal',()=>{
+  // r25 f1001/f1005: the same +119.67vp pose added to a changing lane
+  // moved the bitmap out of bounds. The canvas must stay on the segment.
+  assert.ok(185.286+119.67+397/3.5>1276/3.5)
+  for(const mode of ['grid','waterfall']) {
+    const {c,list,cell,snap,step,settle,runtime}=fixture(mode)
+    const commits=[]
+    c.reorder.feedCommit=(_,from,to,moving)=>commits.push([from,to,moving])
+    const id='4417407',neighbor=cell('4417125'),initial=cell(id)
+    const before=snap(id)
+    assert.ok(neighbor && c.cells.length<50)
+    c.beginPinch(before[0]+before[2]/2,1587/3.5)
+    c.updatePinch(1.4)
+    c.changed()
+    assert.equal(c.columns,2)
+    const end=c.plane.boxes.get(id)
+    assert.ok(runtime.held>0)
+    snap(id).forEach((n,i)=>close(n,before[i]))
+    for(let i=0;i<22;i++){
+      step()
+      const [x,y,,h]=snap(id)
+      assert.equal(cell(id),initial)
+      assert.equal(cell('4417125'),neighbor)
+      assert.ok(x>=Math.min(before[0],end.x)&&x<=Math.max(before[0],end.x))
+      close(y+h/2,1587/3.5)
+    }
+    const live=snap(id)
+    const liveNeighbour=snap('4417125')
+    assert.ok(Math.abs(live[0]-before[0])>0.01 || Math.abs(live[2]-before[2])>0.01)
+    c.beginPinch(before[0]+before[2]/2,1587/3.5)
+    c.updatePinch(.7)
+    c.changed()
+    assert.equal(c.columns,3)
+    step()
+    snap(id).forEach((n,i)=>close(n,live[i]))
+    step()
+    assert.ok(Math.abs(snap(id)[2]-live[2])>0,"reverse must advance on the first positive tick")
+    assert.notEqual(snap('4417125')[2],liveNeighbour[2], 'moving neighbour must immediately reverse')
+    assert.deepEqual(commits,[[3,2,false],[2,3,true]])
+    settle()
+    assert.equal(cell(id),initial)
+    snap(id).forEach((n,i)=>close(n,before[i]))
+    runtime.animated=false
+    list.setWidthFor(mode,154)
+    c.changed()
+    assert.equal(runtime.held,0)
+    assert.equal(c.columns,2)
+  }
+})
+
+test('r25 4419176 caption measurements cannot leak between grid, waterfall and list',async()=>{
+  const {c,cell,feed,list,settle}=fixture()
+  const id='4419176', initial=cell(id)
+  const gridKey=initial.measureKey
+  close(initial.box.height-initial.box.textY,231/3.5)
+  feed.mode='waterfall';c.changed();settle()
+  const key=cell(id).measureKey
+  c.record(key,444/3.5);await Promise.resolve()
+  close(cell(id).box.height-cell(id).box.textY,444/3.5)
+  feed.mode='list';c.changed();settle()
+  assert.equal(cell(id),initial)
+  close(cell(id).box.height,204)
+  list.fixedHeight=false;c.changed();settle()
+  c.record(cell(id).measureKey,268)
+  c.record(gridKey,66);c.record(key,66)
+  await Promise.resolve()
+  close(cell(id).box.height,268)
+  feed.mode='grid';c.changed();settle()
+  close(cell(id).box.height-cell(id).box.textY,66)
+  assert.equal(cell(id),initial)
+})
+
+test('r26 pool cover and captions use the same frame through both menu crossings',()=>{
+  const {FeedPlane,feedInterpolate}=GalleryFeedPlane
+  const source=4/3 // representative ratio inferred from 1.895x and 2.47x texture jumps
+  const endpoint=mode=>new FeedPlane([{id:'4417807',source,ratio:1.35,caption:(mode==='list'?738:444)/3.5}],
+    mode,1276/3.5,2,0,0).boxes.get('4417807')
+  const grid=endpoint('grid'),fall=endpoint('waterfall'),list=endpoint('list')
+  // r26 selected Cover in the old clip as soon as the destination changed.
+  for(const [from,factor] of [[grid,1.895],[list,2.47]]) {
+    const prior=source*from.coverHeight/from.coverWidth
+    assert.ok(Math.abs(prior-factor)<.02)
+  }
+  const text=readFileSync(new URL('../shared/src/main/ets/components/EhThumbnail.ets',import.meta.url),'utf8')
+  const thumb=vm.runInNewContext(ts.transpile('class Thumb {'+text.slice(text.indexOf('  private hasSourceSize()'),
+    text.indexOf('  private transitionForegroundOpacity()'))+'}\nnew Thumb()', {target:ts.ScriptTarget.ES2020}),
+    {ImageFit:{Cover:2}})
+  thumb.feedSlot=true
+  for(const [a,b] of [[grid,fall],[fall,list],[list,fall]]) {
+    for(let i=0;i<=60;i++) {
+      const frame=feedInterpolate(a,b,i/60)
+      thumb.feedBox=frame
+      const painted=Math.max(thumb.coverRatioSurfaceWidth(),source*thumb.coverRatioSurfaceHeight())*thumb.feedZoom()
+      close(painted,a.imageWidth+(b.imageWidth-a.imageWidth)*i/60)
+      close(frame.imageWidth/frame.imageHeight,source)
+      assert.ok(frame.textX>=frame.coverWidth || frame.textY>=frame.coverHeight)
+      assert.ok(frame.width>frame.textX && frame.height>frame.textY)
+    }
+  }
+})
+
+test('r26 f688 stagger holds caption without displacing the anchor',()=>{
+  const {c,cell,step}=fixture('waterfall')
+  const before=cell('4417407')
+  c.beginPinch(before.box.x+before.box.coverWidth/2,1587/3.5)
+  c.updatePinch(1.4); c.changed(); step(); step()
+  for(const item of c.cells) close(item.textWidth,item.box.width-item.box.textX)
+  assert.ok(before.focused)
+})
+
+test('r27 adaptive neighbour must not restart a live spring or starve its stable sibling',async()=>{
+  const {c,feed,list,cell,runtime,step}=fixture('waterfall')
+  list.fixedHeight=false
+  feed.mode='list';c.changed()
+  const rev=c.revision
+  const key=cell('4417407').measureKey
+  const sibling=cell('4419176').measureKey
+  c.record(sibling,738/3.5)
+  await Promise.resolve()
+  // 4419204 observed values from menu-measure group 2. Simulate the same
+  // drifting adaptive minimum while 4419176 already has its final height.
+  const values=[558.2550659179688,558.3696899414063,558.46337890625,558.4693603515625,558.4752807617188,558.481201171875]
+  for(let i=0;i<90;i++){
+    step()
+    if(i===8) c.record(sibling,741/3.5)
+    if(i===12) c.record(sibling,738/3.5)
+    if(i%12===0 && i/12<values.length){
+      c.record(key,values[i/12]/3.5)
+    }
+    await Promise.resolve()
+  }
+  console.log('adaptive replay revisions',rev,c.revision,'held',runtime.held)
+  assert.equal(runtime.held,0)
+  assert.equal(c.revision,rev+1)
+  close(cell('4419176').box.coverHeight,738/3.5)
+})
+
+test('r28 waterfall natural height survives a short parent when the caption changes mode',async()=>{
+  const src=readFileSync(new URL('../shared/src/main/ets/components/GalleryFeedCard.ets',import.meta.url),'utf8')
+  const code=src.slice(src.indexOf('  onMeasureSize('),src.indexOf('  onPlaceChildren('))
+  const caption=vm.runInNewContext(ts.transpile('class Caption { '+code+' }\nnew Caption()', {target:ts.ScriptTarget.ES2020}))
+  for(const [natural,available] of [[387,340.37265],[387,288.35745],[444,319.99084]]){
+    const parent={maxHeight:available/3.5}
+    const child={measure:constraints=>({width:constraints.maxWidth,
+      height:Math.min(natural/3.5,constraints.maxHeight??parent.maxHeight)})}
+    let cached=0
+    Object.assign(caption,{room:available/3.5,clearance:8,available:185,target:606.5/3.5,measurement:'waterfall',measured:(_,h)=>cached=h})
+    const size=caption.onMeasureSize({},[child],parent)
+    await Promise.resolve()
+    close(cached*3.5,natural)
+    close(size.height*3.5,natural)
+    close(size.width,185)
+  }
+})
+
+test('crossing works follow their own unmodified spring directly, including an interrupted return',()=>{
+  const {c,step}=fixture()
+  // menu-measure.csv group 3, in source order. White 4419393 is above pink 4419204.
+  const frames=(row,data)=>data.map(([x,y,h,ch])=>({
+    x,y,width:(row?1192:606.5)/3.5,height:h/3.5,coverWidth:(row?1192/3:606.5)/3.5,coverHeight:ch/3.5,
+    imageWidth:150,imageHeight:150,mode:row?'list':'waterfall',textX:row?1192/10.5:0,textY:row?0:ch/3.5+8
+  }))
+  const a=frames(true,[[12,-63.43,648,648],[12,129.71,738,738],[12,348.57,571,571],
+    [12,519.71,559.62,559.62],[12,687.61,634.87,634.87]])
+  const b=frames(false,[[185.286,-38.15,1162.39,873.36],[6,-24.73,1201.7,863.65],[185.286,299.96,1185.21,861.23],
+    [6,324.62,927.71,611.35],[6,595.68,804.08,456.09]])
+  c.scrollY=0
+  c.cells=a.map((box,i)=>({id:String(i),box,focused:i===2}))
+  const play=(from,to,interrupted)=>{
+    const targets=new Map(to.map((box,i)=>[String(i),box]))
+    c.play({boxes:targets},c.current(),interrupted)
+    for(let ms=0;ms<=176;ms+=16){
+      step()
+      c.cells.forEach(({box,focused},i)=>{
+        // R69 frames 213–221: a moving neighbour must not pay the delay twice.
+        // This reversal occurs after all five stagger slots have started.
+        const age=Math.max(0,ms-(interrupted?0:i*22))
+        const x=2*Math.PI*age/500,f=Math.sqrt(1-.84**2)
+        const t=1-Math.exp(-.84*x)*(Math.cos(f*x)+.84*Math.sin(f*x)/f)
+        for(const k of ['x','y','width','coverHeight','imageWidth']){
+          close(box[k],from[i][k]+(to[i][k]-from[i][k])*t)
+        }
+      })
+    }
+  }
+  play(a,b,false)
+  const live=c.cells.map(cell=>cell.box)
+  c.cancel()
+  play(live,a,true)
+})
+
+test('r29 4419204 keeps both tag rows inside the card until the caption moves beside the cover',()=>{
+  const {FeedPlane,feedInterpolate}=GalleryFeedPlane
+  const width=1276/3.5
+  const frame=mode=>new FeedPlane([{id:'4419204',source:606.5/611.353,ratio:606.5/611.353,
+    caption:(mode==='list'?559.62439:387)/3.5}],mode,width,2,0,0).boxes.get('4419204')
+  const wf=frame('waterfall'),list=frame('list')
+  for(const [a,b] of [[wf,list],[list,wf]]){
+    for(const px of [908.786,950.338,992.085,1001.367]){
+      const t=(px/3.5-a.height)/(b.height-a.height)
+      const live=feedInterpolate(a,b,t)
+      assert.equal(live.mode,'waterfall')
+      assert.ok(live.height-live.textY>=387/3.5-1e-6,'available px = '+(live.height-live.textY)*3.5)
+      const reversed=feedInterpolate(live,a,0)
+      assert.equal(reversed,live)
+    }
+  }
+})
+
+
+test('r29 wrapping waterfall borrows only the cover gap and reuses a known target',()=>{
+  const src=readFileSync(new URL('../shared/src/main/ets/components/GalleryFeedCard.ets',import.meta.url),'utf8')
+  const code=src.slice(src.indexOf('  onMeasureSize('),src.indexOf('  onPlaceChildren('))
+  const caption=vm.runInNewContext(ts.transpile('class Caption { '+code+' }\nnew Caption()', {target:ts.ScriptTarget.ES2020}))
+  let measures=0
+  const child={measure:constraints=>{measures++;return {width:constraints.maxWidth,height:444/3.5}}}
+  for(const [room,margin] of [[405.341,-2.7598],[412.712,-.6537],[405.277,-2.77791],[401.837,-3.76079],[444,8.28]]){
+    Object.assign(caption,{room:room/3.5,clearance:8,targetKnown:true,target:173,available:142,
+      measurement:'waterfall:row',measured:()=>{}})
+    caption.onMeasureSize({},[child],{})
+    assert.ok(caption.shift<=8 && caption.shift+margin>=0)
+  }
+  close(caption.shift,0)
+  assert.equal(measures,5)
+})
+
+test('r32 rev9 batches separate caption callbacks before advancing the same spring',async()=>{
+  const {c,list,feed,step,settle}=fixture('waterfall')
+  list.fixedHeight=false
+  feed.mode='list'
+  c.changed()
+  const revision=c.revision
+  let planes=0
+  const make=c.makePlane.bind(c)
+  c.makePlane=()=>{planes++;return make()}
+  // rev9 had 8 retargets in one tick, then 5 more. Separate microtask
+  // turns reproduce the delivery pattern, using recorded list heights.
+  const heights=[648,626.029846,571,559.62439,671.23126,571]
+  const rows=c.cells.slice(0,13)
+  assert.equal(rows.length,13)
+  const before=c.scrollY
+  const old=rows.map(cell=>cell.box.y-before)
+  const src=readFileSync(new URL('../shared/src/main/ets/components/GalleryFeedCard.ets',import.meta.url),'utf8')
+  const code=src.slice(src.indexOf('  onMeasureSize('),src.indexOf('  onPlaceChildren('))
+  const caption=vm.runInNewContext(ts.transpile('class Caption { '+code+' }\nnew Caption()', {target:ts.ScriptTarget.ES2020}))
+  for(let i=0;i<13;i++){
+    const cell=rows[i]
+    assert.equal(cell.incoming,'list')
+    // If detached measurement is unavailable the actual incoming row
+    // still reports its height, independently of the drawing width.
+    Object.assign(caption,{available:cell.textWidth,target:cell.measureWidth,
+      measurement:cell.measureKey,measured:(key,h)=>c.record(key,h),room:200,clearance:0})
+    const displayed=caption.onMeasureSize({},[
+      {measure:o=>{
+        if(o.maxWidth===cell.textWidth)return {width:cell.textWidth,height:387/3.5}
+        close(o.maxWidth,1192/3.5*2/3)
+        return {width:o.maxWidth,height:heights[i%heights.length]/3.5}
+      }}
+    ],{})
+    close(displayed.height,387/3.5)
+    await Promise.resolve()
+    await Promise.resolve()
+    if(i===7 || i===12){
+      step()
+      if(i===7) rows.forEach((cell,j)=>close(cell.box.y-c.scrollY,old[j]))
+    }
+  }
+  assert.equal(planes,2)
+  assert.equal(c.revision,revision)
+  rows.forEach((cell,i)=>close(c.plane.boxes.get(cell.id).height,Math.max(1192/10.5/.71,heights[i%heights.length]/3.5)))
+  settle()
+})
+
+test('retained cards skip offscreen writes but crossing and reserved captions stay live',()=>{
+  const {c,step,runtime}=fixture()
+  const ref=c.cells[0].box
+  const box=(y,coverHeight,extra,mode='grid')=>({...ref,y,coverHeight,height:coverHeight+extra,mode})
+  // The lower edge of the third card is -10 at both ends but +15
+  // halfway, when the taller description still owns its entire slot.
+  const start=[box(-500,100,70),box(-300,100,70),box(-180,100,70)]
+  const end=[box(-400,100,70),box(900,100,70),box(-180,50,120,'waterfall')]
+  c.scrollY=0
+  c.viewportHeight=800
+  c.cells=start.map((box,i)=>({box,id:String(i)}))
+  c.moving=true
+  c.plane={boxes:new Map(end.map((b,i)=>[String(i),b])),window:()=>[]}
+  c.play(c.plane,c.current(),false)
+  let crossed=false,reserved=false
+  for(let i=0;i<15;i++){
+    step()
+    assert.equal(c.cells[0].box,start[0])
+    const [,middle,edge]=c.cells
+    crossed ||= middle.box.y>0 && middle.box.y<800
+    reserved ||= edge.box.y+edge.box.height>0
+  }
+  assert.ok(crossed && reserved)
+  const expected=c.current().get('0')
+  assert.notEqual(expected.y,start[0].y)
+  runtime.y=-450
+  c.scroll(0)
+  close(c.cells[0].box.y,expected.y)
+})
+
+test('r35 f1377 only the current caption receives a visible placement',()=>{
+  const src=readFileSync(new URL('../shared/src/main/ets/components/GalleryFeedCard.ets',import.meta.url),'utf8')
+  const code=src.slice(src.indexOf('  onPlaceChildren('),src.indexOf('  build()',src.indexOf('  onPlaceChildren(')))
+  const caption=vm.runInNewContext(ts.transpile('class Caption { '+code+' }\nnew Caption()', {target:ts.ScriptTarget.ES2020}))
+  const placed=[]
+  caption.shift=0
+  caption.onPlaceChildren({},['waterfall','list'].map(mode=>({layout:()=>placed.push(mode)})),{})
+  assert.deepEqual(placed,['waterfall'])
+
+  const {c,feed,list,runtime,step,settle,cell}=fixture('waterfall')
+  const id='4419176',card=cell(id),old=card.box
+  const seen=[]
+  list.fixedHeight=false
+  runtime.natural=(input,bounds)=>{
+    seen.push([input.gallery.gid,input.mode,bounds.minSize.width,bounds.maxSize.width,bounds.maxSize.height])
+    if(input.gallery.gid==='4417407')throw Error('native measure failed')
+    return {width:bounds.minSize.width,height:input.mode==='list'?738:444}
+  }
+  feed.mode='list';c.changed()
+  assert.ok(seen.length>0)
+  assert.equal(runtime.disposed,seen.length)
+  assert.ok(!c.measured.has(cell('4417407').measureKey))
+  const [,mode,min,max,h]=seen.find(r=>r[0]===id)
+  assert.equal(mode,'list');close(min,1192*2/3);close(max,min);assert.equal(h,Infinity)
+  step()
+  assert.equal(card.mode,'waterfall')
+  close(card.box.coverWidth,old.coverWidth)
+  close(c.plane.boxes.get(id).height,738/3.5)
+  settle()
+  feed.mode='waterfall';c.changed();settle()
+  close(card.box.height-card.box.textY,444/3.5)
+  const count=seen.filter(r=>r[0]===id).length
+  feed.mode='list';c.changed();step();step()
+  feed.mode='waterfall';c.changed();settle()
+  assert.equal(cell(id),card)
+  assert.equal(seen.filter(r=>r[0]===id).length,count)
+  assert.equal(runtime.disposed,seen.length)
+})
+
+test('retained favorite and pushed search share no subscription or population motion',()=>{
+  const {GalleryCoverPrefetchDataSource: Source}=module('utils/GalleryCoverPrefetchDataSource',{
+    BasicDataSource:module('utils/BasicDataSource'),
+    '@kit.ArkUI':{FrameCallback:class {},BasicPrefetcher:class {}}
+  })
+  const {c,feed,cell,step,settle}=fixture()
+  const fav=new Source(), search=new Source()
+  const other=new GalleryFeedCard.GalleryFeedLayout()
+  const rows=[...feed.rows.values()]
+  fav.setData(rows.slice())
+  search.setData(rows.slice())
+  feed.bind(fav,'fav','grid')
+  other.bind(search,'search','grid')
+  c.reloaded()
+  const id='4417407', original=cell(id), revision=feed.revision
+  assert.notEqual(fav.keyForData(rows[100]),search.keyForData(rows[100]))
+  feed.bind(fav,'fav','waterfall')
+  assert.equal(feed.revision,revision)
+  let settled=0
+  c.onLayoutSettled=()=>settled++
+  c.changed();step();step()
+  assert.ok(feed.moving && !other.moving)
+  fav.removeDataAt(99)
+  fav.replaceDataAt(99,{...rows[100],favNote:'updated'})
+  c.reloaded();settle()
+  assert.equal(settled,1)
+  assert.equal(feed.moving,false)
+  assert.equal(cell(id),original)
+  assert.equal(feed.rows.get(id).favNote,'updated')
+  assert.equal(other.rows.get(id).favNote,'')
+  assert.ok(other.rows.has('99') && !feed.rows.has('99'))
+  fav.prependData([rows[99]])
+  c.reloaded()
+  close(feed.position(100),c.plane.boxes.get(id).y)
+  // R68 lost the visible window when a menu choice detached it. Simple
+  // rows are also a menu choice. Keep native detach/rebind coverage outside it.
+  other.bind(search,'search','thumbnailGrid')
+  search.appendData([{...rows[0],gid:'new',renderKey:()=> 'native'}])
+  assert.equal(other.rows.size,0)
+  assert.equal(search.keyForData(search.getData(400)),'native')
+  other.bind(search,'search','list')
+  assert.equal(other.rows.size,401)
+  feed.detach(fav)
+  fav.setData(rows)
+  assert.equal(feed.rows.size,0)
+})
+
+test('filter replacement prepares the retained card before scroll commit ends, without a native readback',()=>{
+  const {c,feed,cell,runtime,snap}=fixture('grid')
+  const rows=Array.from(feed.rows.values())
+  const id='4417407', node=cell(id), old=snap(id), y=runtime.y
+  let version=0
+  c.populationVersion=()=>version
+  c.scope='filter'
+  const events=[]
+  c.reorder.prepare=(_,from,to)=>{
+    const a=from.get('filter:'+id), b=to.get('filter:'+id)
+    assert.equal(cell(id),node)
+    assert.equal(c.updating,true)
+    close(a.x,old[0]);close(a.y,old[1])
+    close(b.x,node.box.x);close(b.y,node.box.y-c.scrollY)
+    assert.notEqual(a.x,b.x)
+    events.push('prepare')
+    return ()=>{assert.equal(c.updating,false);events.push('start')}
+  }
+  version++
+  feed.replace(rows.slice(4))
+  c.reloaded()
+  assert.notEqual(y,runtime.y)
+  assert.deepEqual(events,['prepare','start'])
+  c.reloaded()
+  runtime.animated=false
+  version++
+  feed.replace(rows)
+  c.reloaded()
+  assert.equal(events.length,2)
+})
+
+test('R59 retained item attributes consume the inverse pose before the spring writes identity',()=>{
+  const {c,feed,cell,step,snap}=fixture('grid')
+  const timers=[], delays=[]
+  const {GalleryListReorderState}=module('state/GalleryListReorderState',{
+    setTimeout:f=>timers.push(f),
+    '@kit.ArkUI':{curves:{springMotion:()=>1}},
+    MotionSettings:{connectMotionSettings:()=>({layoutMotion:'staggered'}),appMotion:()=>({}),
+      MotionPolicy:{delayFor:i=>i*22,totalWindowMs:()=>1120}}
+  })
+  c.reorder=new GalleryListReorderState()
+  c.scope='fav'
+  const ui=c.getUIContext()
+  ui.animateTo=(options,apply)=>{if(options.curve)delays.push(options.delay);apply()}
+  c.getUIContext=()=>ui
+  const rows=[...feed.rows.values()], id=rows[100].gid, retained=cell(id), old=snap(id)
+  const mod=c.reorder.modifierFor('fav:'+id)
+  const read=m=>{
+    const value={x:0,alpha:1}
+    m.applyNormalAttribute({translate:t=>value.x=t.x,opacity:a=>value.alpha=a})
+    return value
+  }
+  c.populationVersion=()=>1
+  const other=rows[101]
+  rows[101]=rows[100]
+  rows[100]=other
+  rows[102]={...rows[102],gid:'new'}
+  feed.replace(rows)
+  c.reloaded()
+  assert.equal(cell(id),retained)
+  assert.notEqual(old[0],snap(id)[0])
+  step() // A frame without an attribute pass cannot acknowledge the start.
+  assert.deepEqual(delays,[])
+  const fresh=c.reorder.modifierFor('fav:new')
+  close(read(mod).x,old[0]-snap(id)[0])
+  close(read(c.reorder.modifierFor('fav:'+other.gid)).x,snap(id)[0]-old[0])
+  assert.equal(read(fresh).alpha,0)
+  step()
+  assert.deepEqual(delays,[0,22,44])
+  assert.equal(read(mod).x,0)
+  assert.equal(read(fresh).alpha,1)
+  timers.shift()()
+  assert.equal(mod.state.active,false)
+})
+
+
+test('all six menu choices keep the visible work and its painted cover across both edges',()=>{
+  const {c,feed,cell,snap,step,settle,runtime}=fixture('waterfall')
+  runtime.y=0
+  c.scroll(0)
+  const first=cell('0')
+  for (const extra of ['waterfallCompact','coverWall','simpleList','grid','list']) {
+    for(const mode of [extra,'waterfall']) {
+      const before=snap('0')
+      feed.mode=mode
+      c.changed()
+      assert.equal(cell('0'),first)
+      assert.deepEqual(snap('0'),before)
+      step();step();step()
+      assert.equal(cell('0'),first)
+      settle()
+      assert.equal(cell('0'),first)
+      const box=first.box
+      assert.equal(box.mode,mode)
+      if(mode==='simpleList') {
+        assert.equal(box.coverWidth,72)
+        assert.equal(box.coverHeight,102)
+        close(cell('1').box.y-box.y,box.height)
+      } else if(mode==='coverWall'||mode==='waterfallCompact') {
+        close(box.height,box.coverHeight)
+        assert.equal(first.measureKey,'')
+      }
+    }
+  }
+})
+
+test('R69/R73 favorites sort retains the old ink under an opaque, clipped replacement',()=>{
+  // f84 leaves one survivor. f287/288 have no visible old or new card.
+  for (const [survivors, mode] of [[0,'grid'],[1,'grid'],[1,'waterfall']]) {
+    const {c,feed,step,runtime}=fixture(mode)
+    const {GalleryListReorderState}=module('state/GalleryListReorderState',{
+      setTimeout:()=>{},'@kit.ArkUI':{curves:{springMotion:()=>1}},
+      MotionSettings:{connectMotionSettings:()=>({layoutMotion:'staggered'}),appMotion:()=>({}),
+        MotionPolicy:{delayFor:i=>i*22,totalWindowMs:()=>1120}}
+    })
+    c.reorder=new GalleryListReorderState()
+    c.scope='favorites'
+    runtime.y=0
+    c.scroll(0)
+    const starts=[], finishes=[], ui=c.getUIContext()
+    ui.animateTo=(opt,apply)=>{starts.push(opt.delay);if(opt.onFinish)finishes.push(opt.onFinish);apply()}
+    c.getUIContext=()=>ui
+    const rows=[...feed.rows.values()]
+    const old=c.cells.filter(cell=>cell.box.y<c.viewportHeight)
+    const next=rows.map(row=>({...row,gid:'new'+row.gid}))
+    if(survivors) next[1]=rows[mode==='waterfall'?5:0]
+    if(mode==='waterfall') next[1]={...rows[1],gid:next[1].gid}
+    let version=1
+    c.populationVersion=()=>version
+    c.retainPrevious=v=>v===1
+    feed.replace(next)
+    c.reloaded()
+    step()
+    assert.equal(starts.length,0)
+    const painted=c.renderCells()
+    assert.equal(new Set(painted.map(x=>x.id)).size,painted.length)
+    for(const item of old) {
+      assert.ok(painted.includes(item))
+      assert.equal(item.leaving,!c.cells.includes(item))
+    }
+    // R73 posted 10–14: fading even the covers alone mixes the two works.
+    const paint=item=>{
+      const result={height:item.box.height,clip:false}
+      c.reorder.modifierFor('favorites:'+item.id).applyNormalAttribute({
+        translate:()=>{},opacity:a=>result.alpha=a,height:h=>result.height=h,clip:b=>result.clip=b
+      })
+      return result
+    }
+    const receipts=c.cells.map(paint)
+    assert.equal(receipts.filter(r=>r.height>0).length,survivors)
+    assert.ok(receipts.some(r=>r.height===0&&r.clip))
+    assert.ok(receipts.every(r=>r.alpha===1))
+    step()
+    assert.equal(finishes.length,1)
+    assert.ok(c.cells.every(item=>paint(item).height===item.box.height))
+    assert.ok(Math.max(...starts)>0)
+    assert.ok(c.leaving.length)
+    finishes[0]()
+    assert.equal(c.renderCells().length,c.cells.length)
+    version++
+    feed.replace(rows)
+    c.reloaded()
+    assert.equal(c.leaving.length,0)
+    c.foreground()
+  }
+})

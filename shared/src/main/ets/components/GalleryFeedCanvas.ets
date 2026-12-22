@@ -1,0 +1,759 @@
+import { common } from '@kit.AbilityKit'
+import { FrameCallback, UIUtils } from '@kit.ArkUI'
+import { ThemeConstants as T } from '../theme/ThemeConstants'
+import { EhGallery } from '../model/EhGallery'
+import { connectLayoutSafeArea, LayoutSafeAreaState, LayoutSafeAreaBridge } from '../state/LayoutSafeAreaState'
+import { connectListMode, isFeedOverlay, isFeedRow, ListMode, ListModeState } from '../state/ListModeState'
+import { ListModeSettings } from '../settings/ListModeSettings'
+import { connectGalleryListReorder, ReorderRect } from '../state/GalleryListReorderState'
+import { UserTagSignal } from '../state/UserTagSignal'
+import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
+import { MotionPolicy, appMotion } from '../state/MotionSettings'
+import { FeedAnchor, FeedBox, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside } from '../state/GalleryFeedPlane'
+import { galleryCompactCoverRatio, galleryClampedCoverRatio, galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
+import { isUserScrollSource } from '../utils/ScrollUserInput'
+import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption } from './GalleryFeedCard'
+import { LoadingFooter } from './LoadingFooter'
+import { PullRefresh, PullRefreshController } from './PullRefresh'
+import { WATERFALL_TAG_STRIP_HEIGHT } from './GalleryWaterfallCard'
+
+class FeedClock extends FrameCallback {
+  private tick: (time: number) => void
+  constructor(tick: (time: number) => void) {
+    super()
+    this.tick = tick
+  }
+  onFrame(time: number): void { this.tick(time) }
+}
+
+// Scroll owns only the vertical offset. Every ordinary home mode uses the same
+// positioned children, including for touch, accessibility and detail transitions.
+@ComponentV2
+export struct GalleryFeedCanvas {
+  @Require @Param feed: GalleryFeedLayout
+  @Require @Param scope: string
+  @Require @Param tagSig: UserTagSignal
+  @Require @Param tagTranslation: TagTranslationSettingsState
+  @Require @Param scroller: Scroller
+  @Require @Param controller: PullRefreshController
+  @Param highlightPrimary: boolean = true
+  @Event populationVersion: () => number = () => 0
+  @Event retainPrevious: (version: number) => boolean = () => false
+  @Event allowReorder: () => boolean = () => true
+  @Event onLayoutSettled: () => void = () => {}
+  @Param active: boolean = false
+  @Param backToTop: boolean = true
+  @Param topPadding: number = 0
+  @Param bottomPadding: number = 0
+  @Param footerIsLoading: boolean = false
+  @Param footerHasMore: boolean = true
+  @Param footerIsError: boolean = false
+  @Event onRefresh: () => Promise<void> = async () => {}
+  @Event onBottomRefresh: () => Promise<void> = async () => {}
+  @Event canStartBottomRefresh: () => boolean = () => false
+  @Event onLoad: () => void = () => {}
+  @Event onFooterRetry: () => void = () => {}
+  @Event onScrollIndex: (first: number, last: number) => void = () => {}
+  @Event onDidScroll: (offset: number, state: ScrollState) => void = () => {}
+  @Event onUserScroll: () => void = () => {}
+  @Event open: (row: EhGallery, mode: string, sourceCurrent: () => boolean) => void = () => {}
+
+  @Local private list: ListModeState = connectListMode()
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea()
+  private pendingReorder?: () => void
+  private lastPopulation: number = -1
+  private reorder = connectGalleryListReorder()
+  @Local private leaving: FeedCell[] = []
+  @Local private cells: FeedCell[] = []
+  @Local private extent: number = 1
+  @Local private footer: number = 0
+  @Local private scrollEnabled: boolean = true
+  @Local private edges: number = EffectEdge.START | EffectEdge.END
+  private viewportWidth: number = 0
+  private viewportHeight: number = 0
+  private columns: number = 0
+  private mode: string = ''
+  private scrollY: number = 0
+  private revision: number = 0
+  // Per-page ownership: a retained tab must not suppress another page's
+  // population animation just because the global reorder sink is busy.
+  private get moving(): boolean { return this.feed.moving }
+  private set moving(value: boolean) { this.feed.moving = value }
+  private retarget?: (plane: FeedPlane, origins: Map<string, FeedBox>) => void
+  private deferredPose?: (id: string) => FeedBox | undefined
+  private viewportMoved?: () => void
+  private updating: boolean = false
+  private mounted: boolean = false
+  private plane?: FeedPlane
+  private indices: Map<string, number> = new Map<string, number>()
+  private measured: Map<string, number> = new Map<string, number>()
+  private fixed: boolean = false
+  private estimates: Map<string, number> = new Map<string, number>()
+  private shape: string = ''
+  private range: string = ''
+  private pinch?: FeedAnchor
+  private lastPinch?: FeedAnchor
+  private pinchX: number = 0
+  private startWidth: number = 0
+  private committed: boolean = false
+  private pinchChange: boolean = false
+  private anchor?: FeedAnchor
+  private pendingMeasure: boolean = false
+
+  aboutToAppear(): void {
+    this.mounted = true
+    this.feed.position = (index: number): number => {
+      const plan = this.plane
+      return plan?.boxes.get(plan.order[index])?.y ?? 0
+    }
+  }
+
+  aboutToDisappear(): void {
+    this.stopPendingReorder()
+    this.mounted = false
+    this.pendingMeasure = false
+    this.feed.position = undefined
+    this.cancel()
+  }
+
+  // R69 f287: window replacement removed the last painted cards before
+  // incoming opacity had even been applied. Keep only visible departures
+  // in the SAME keyed ForEach, below the new interactive window.
+  private clearLeaving(): void {
+    if (this.leaving.length) this.leaving = []
+  }
+
+  private stopPendingReorder(): void {
+    this.clearLeaving()
+    this.pendingReorder?.()
+    this.pendingReorder = undefined
+  }
+
+  private cancel(): void {
+    this.retarget = undefined
+    this.deferredPose = undefined
+    this.viewportMoved = undefined
+    this.revision++
+    if (this.moving) this.reorder.releaseHold()
+    this.moving = false
+  }
+
+  private minimum(): number {
+    const value = this.list.overrideWidthFor(this.feed.mode)
+    if (value > 0) return value
+    if (this.feed.mode === ListMode.COVER_WALL) return T.GALLERY_COVER_WALL_MIN_W
+    if (this.feed.mode === ListMode.WATERFALL_COMPACT) return T.GALLERY_WATERFALL_COMPACT_MIN_W
+    return this.feed.mode === ListMode.GRID ? T.GALLERY_GRID_MIN_W : T.GALLERY_WATERFALL_MIN_W
+  }
+
+  private count(minimum: number): number {
+    return isFeedRow(this.feed.mode) ? 1 :
+      galleryWaterfallColumnCount(this.viewportWidth, minimum, T.GALLERY_GRID_GAP, T.GALLERY_GRID_GAP)
+  }
+
+  private current(): Map<string, FeedBox> {
+    const boxes = new Map<string, FeedBox>()
+    for (const cell of this.cells) boxes.set(cell.id, this.deferredPose?.(cell.id) ?? cell.box)
+    return boxes
+  }
+
+  private center(): FeedAnchor | undefined {
+    if (this.scrollY <= 0) return undefined
+    return feedAnchor(this.current(), this.scrollY, this.viewportWidth / 2, this.viewportHeight / 2)
+  }
+
+  // Only unseen widths need an estimate. Real text is measured once, at the
+  // destination width, and its result stays local to this mode and work.
+  private caption(row: EhGallery, width: number): number {
+    if (isFeedOverlay(this.mode) || this.mode === ListMode.SIMPLE_LIST) return 0
+    if (this.mode === ListMode.GRID) return T.GALLERY_GRID_INFO_HEIGHT
+    const measured = this.measured.get(this.shape + row.gid)
+    if (this.mode === ListMode.LIST) {
+      if (this.list.fixedHeight) return T.LIST_CARD_FIXED_HEIGHT
+      return Math.max(measured ?? 0, Math.min(width / 3, T.LIST_CARD_WIDE_COVER_WIDTH) / T.LIST_CARD_COVER_ASPECT)
+    }
+    if (measured !== undefined) return measured
+    const key = this.shape + row.gid
+    const cached = this.estimates.get(key)
+    if (cached !== undefined) return cached
+    const ui = this.getUIContext()
+    const measure = ui.getMeasureUtils()
+    const title = measure.measureTextSize({ textContent: row.title(), fontSize: T.FONT_SIZE_BODY,
+      constraintWidth: width - 2 * T.SPACE_SM, maxLines: 3 })
+    const line = measure.measureTextSize({ textContent: '0', fontSize: T.FONT_SIZE_CAPTION })
+    const meta = ui.px2vp(Number(line.height))
+    const value = meta + T.SPACE_XS + ui.px2vp(Number(title.height)) + T.SPACE_SM +
+      (row.favNote.length ? meta + T.SPACE_XS : 0) +
+      (row.simpleTags.length ? WATERFALL_TAG_STRIP_HEIGHT + T.SPACE_XS : 0)
+    this.estimates.set(key, value)
+    return value
+  }
+
+  private makePlane(): FeedPlane {
+    const row = isFeedRow(this.mode)
+    const gap = row ? T.SPACE_SM : T.GALLERY_GRID_GAP
+    const inset = row ? T.SPACE_MD : gap
+    const width = (this.viewportWidth - 2 * inset - (this.columns - 1) * gap) / this.columns
+    this.fixed = this.list.fixedHeight
+    this.shape = this.mode + ':' + width + ':' + this.list.fixedHeight + ':'
+    const works: FeedWork[] = []
+    this.indices.clear()
+    this.feed.rows.forEach((item: EhGallery, id: string): void => {
+      this.indices.set(id, works.length)
+      works.push({ id: id, source: item.imgHeight > 0 ? item.imgWidth / item.imgHeight : 0,
+        ratio: this.mode === ListMode.WATERFALL_COMPACT ? galleryCompactCoverRatio(item.imgWidth, item.imgHeight) :
+          galleryClampedCoverRatio(item.imgWidth, item.imgHeight),
+        caption: this.caption(item, width) })
+    })
+    return new FeedPlane(works, this.mode, this.viewportWidth, this.columns,
+      this.layout.topAvoidHeight + T.TITLE_BAR_HEIGHT + this.topPadding,
+      this.layout.bottomAvoidHeight + this.bottomPadding)
+  }
+
+  @Monitor('feed.mode', 'list.gridColW', 'list.waterfallColW', 'list.waterfallCompactColW', 'list.coverWallColW', 'list.fixedHeight')
+  changed(): void {
+    if (this.columns !== this.count(this.minimum()) || this.mode !== this.feed.mode ||
+      this.fixed !== this.list.fixedHeight) {
+      // Observe the actual commit before relayout cancels the previous clock.
+      if (this.active && this.pinchChange && this.columns !== this.count(this.minimum())) {
+        this.reorder.feedCommit?.(this.scope, this.columns, this.count(this.minimum()), this.moving, this.revision)
+      }
+      this.relayout(true, this.pinchChange ? this.pinch : this.center())
+      this.pinchChange = false
+      this.pinch = undefined
+    }
+  }
+
+  @Monitor('feed.revision', 'topPadding', 'bottomPadding', 'layout.topAvoidHeight', 'layout.bottomAvoidHeight')
+  reloaded(): void {
+    this.range = ''
+    // New pages can replace content under the same identity. Measurements
+    // of an old title or tag set must not survive that replacement.
+    if (this.plane && this.plane.order.length > 0 && !this.feed.rows.has(this.plane.order[0])) {
+      this.measured.clear()
+      this.lastPinch = undefined
+    }
+    this.estimates.clear()
+    this.relayout(this.moving, this.moving ? this.anchor : this.center())
+  }
+
+  @Monitor('active')
+  foreground(): void {
+    if (!this.active) this.stopPendingReorder()
+    if (!this.active && this.moving) this.relayout(false, this.center())
+  }
+
+  private record(key: string, height: number): void {
+    if (!this.mounted || !key.startsWith(this.shape) ||
+      (this.mode === ListMode.LIST && this.list.fixedHeight) || !(height > 0)) return
+    if (this.measured.get(key) === height) return
+    this.measured.set(key, height)
+    const id = key.slice(this.shape.length)
+    const box = this.plane?.boxes.get(id)
+    const row = this.feed.rows.get(id)
+    // Compare the effective layout, not an animated minimum or a stale
+    // sub-floor measurement. No new plane if the actual row is unchanged.
+    if (box && row && box.textY + this.caption(row, box.width) === box.height) {
+      const live = this.cells.find((cell: FeedCell): boolean => cell.id === id)
+      if (live && live.measureKey === key) live.targetKnown = true
+      return
+    }
+    if (this.pendingMeasure) return
+    this.pendingMeasure = true
+    // ArkUI can drain promises between siblings (r32 rev9). The current
+    // spring consumes the whole batch before advancing any work.
+    if (this.moving) return
+    Promise.resolve().then((): void => {
+      if (!this.mounted || this.moving || !this.pendingMeasure) return
+      this.pendingMeasure = false
+      this.relayout(this.moving, this.moving ? this.anchor : this.center(), true)
+    })
+  }
+
+  private reorderRects(boxes: Map<string, FeedBox>, offset: number): Map<string, ReorderRect> {
+    const rects = new Map<string, ReorderRect>()
+    boxes.forEach((box: FeedBox, id: string): void => {
+      rects.set(this.scope + ':' + id, { x: box.x, y: box.y - offset, width: box.width, height: box.height })
+    })
+    return rects
+  }
+
+  private relayout(animate: boolean, anchor?: FeedAnchor, measurement: boolean = false): void {
+    if (!this.mounted || this.viewportWidth <= 0 || this.viewportHeight <= 0) return
+    this.pendingMeasure = false
+    const before = this.current()
+    const old = this.scrollY
+    // Read the VM at publication, independent of parent monitor ordering.
+    // Appends, caption corrections and active layout springs keep their own paths.
+    const version = this.populationVersion()
+    const reorder = version !== this.lastPopulation && this.lastPopulation >= 0 && before.size > 0 &&
+      !animate && !this.moving && this.active && this.mode === this.feed.mode && this.allowReorder() &&
+      MotionPolicy.animated()
+    const outgoing = reorder && this.retainPrevious(version) ? this.cells : undefined
+    const previous = this.pendingReorder
+    const superseded = animate || version !== this.lastPopulation || !this.active || !this.feed.rows.size
+    if (superseded) this.pendingReorder = undefined
+    this.lastPopulation = version
+    let startReorder: () => void = (): void => {}
+    // R59: animateTo can write identity before V2 applies the inverse pose.
+    // Arm inside publication; leave the attribute pass before starting springs.
+    const stage = (cancel: () => void): () => void => {
+      this.pendingReorder = cancel
+      let queued = false
+      return (): void => {
+        if (queued || this.pendingReorder !== cancel) return
+        queued = true
+        this.getUIContext().postFrameCallback(new FeedClock((): void => {
+          if (this.pendingReorder !== cancel) return
+          this.pendingReorder = undefined
+          if (this.mounted && this.active && version === this.populationVersion() &&
+            !this.moving && MotionPolicy.animated()) startReorder()
+          else {
+            cancel()
+            this.clearLeaving()
+          }
+        }))
+      }
+    }
+    const play = animate && this.active && before.size > 0 && MotionPolicy.animated()
+    const resume = measurement && play && this.mode === this.feed.mode &&
+      this.columns === this.count(this.minimum()) && this.fixed === this.list.fixedHeight ? this.retarget : undefined
+    const interrupted = this.moving && this.pinchChange
+    if (!resume) this.cancel()
+    this.anchor = anchor
+    this.columns = this.count(this.minimum())
+    this.mode = this.feed.mode
+    const next = this.makePlane()
+    const offset = next.offset(anchor, old, this.viewportHeight)
+    this.plane = next
+    this.updating = true
+    const origins = play ? feedOrigins(before, next, old, offset, this.viewportHeight) : new Map<string, FeedBox>()
+    this.moving = play
+    if (play && !resume) this.reorder.hold(origins.size)
+    // A taller document can require a larger scroll range. Extend it while
+    // the old nodes still own their old positions. Publish the new content
+    // origin and all compensated live boxes in one native transaction.
+    const publish = (): void => {
+      this.scrollY = offset
+      this.extent = next.height
+      this.footer = next.footer
+      // R74 posted f19–22: a cached destination below the viewport
+      // pulled a visible cover away one row before its replacement.
+      // During a retained swap plan against painted endpoints only.
+      // Leave that same node below the reveal until its handoff.
+      this.window(origins, outgoing || (!superseded && this.leaving.length > 0) ? 0 : this.viewportHeight)
+      if (superseded) this.clearLeaving()
+      if (reorder) {
+        // Capture this batch only. A superseded spring must not release newer cards.
+        let batch: FeedCell[] = []
+        const finish = (): void => {
+          if (this.leaving === batch) {
+            this.clearLeaving()
+            if (this.mounted && !this.moving) this.window()
+          }
+        }
+        const painted = this.reorderRects(before, old)
+        if (outgoing) {
+          painted.forEach((rect: ReorderRect, key: string): void => {
+            if (rect.y >= this.viewportHeight || rect.y + (rect.height ?? 0) <= 0) painted.delete(key)
+          })
+        }
+        startReorder = this.reorder.prepare(this.getUIContext(), painted,
+          this.reorderRects(this.current(), offset),
+          (key: string): number => this.indices.get(key.slice(this.scope.length + 1)) ?? 0,
+          { x: 0, y: 0, width: this.viewportWidth, height: this.viewportHeight }, stage,
+          outgoing ? finish : undefined)
+        if (outgoing && this.pendingReorder) {
+          this.leaving = outgoing.filter((cell: FeedCell): boolean =>
+            cell.box.y + cell.box.height > old && cell.box.y < old + this.viewportHeight &&
+            !this.cells.includes(cell))
+          batch = this.leaving
+          for (const cell of this.leaving) {
+            cell.leaving = true
+            cell.measureKey = ''
+            if (offset !== old) cell.box = feedAt(cell.box, cell.box.y + offset - old)
+          }
+        }
+      }
+      if (offset !== old) this.scroller.scrollTo({ xOffset: 0, yOffset: offset, animation: false })
+    }
+    try {
+      if (offset === old) {
+        publish()
+      } else {
+        this.getUIContext().animateTo({ duration: 0 }, (): void => {
+          if (this.extent < offset + this.viewportHeight && offset > old) {
+            try {
+              UIUtils.applySync((): void => { this.extent = next.height })
+              UIUtils.flushUIUpdates()
+            } catch (_error) {
+              this.extent = next.height
+            }
+          }
+          let published = false
+          try {
+            UIUtils.applySync((): void => {
+              published = true
+              publish()
+            })
+          } catch (error) {
+            if (published) throw error as Error
+            publish()
+          }
+        })
+      }
+    } finally {
+      this.updating = false
+    }
+    if (previous !== this.pendingReorder) previous?.()
+    if (!this.pendingReorder) startReorder()
+    // Run outside the scroll transaction. All target heights enter the
+    // same pending batch before the spring advances, even on reversal.
+    if (play) {
+      for (const cell of this.cells) {
+        if (!cell.incoming) continue
+        const height = measureFeedCaption(this.getUIContext(), cell, this.feed.rows.get(cell.id)!,
+          this.tagSig, this.tagTranslation)
+        if (this.reorder.feedTick) this.reorder.feedExtraMeasures++
+        if (height > 0) this.record(cell.measureKey, height)
+      }
+    }
+    if (resume) resume(next, origins)
+    else if (play) this.play(next, origins, interrupted)
+  }
+
+  private window(origins?: Map<string, FeedBox>, reserve: number = this.viewportHeight): void {
+    const plane = this.plane
+    if (!plane) return
+    const ids = plane.window(this.scrollY, this.viewportHeight, reserve)
+    if (origins) origins.forEach((_box: FeedBox, id: string): void => {
+      if (ids.indexOf(id) < 0) ids.push(id)
+    })
+    ids.sort((a: string, b: string): number => this.indices.get(a)! - this.indices.get(b)!)
+    const existing = new Map<string, FeedCell>()
+    for (const cell of this.leaving) existing.set(cell.id, cell)
+    for (const cell of this.cells) existing.set(cell.id, cell)
+    const cells: FeedCell[] = []
+    for (const id of ids) {
+      const end = plane.boxes.get(id)!
+      const box = origins?.get(id) ?? end
+      const row = this.feed.rows.get(id)!
+      const cell = existing.get(id) ?? new FeedCell(id, box, this.shape + id, row)
+      cell.row = row
+      if (cell.leaving) {
+        cell.leaving = false
+      }
+      if (cell.box !== box) cell.box = box
+      cell.inMotion = this.moving
+      cell.focused = this.moving && this.anchor?.id === id
+      this.destination(cell, end)
+      cells.push(cell)
+    }
+    if (cells.length !== this.cells.length || cells.some((cell: FeedCell, i: number) => cell !== this.cells[i])) {
+      this.cells = cells
+    }
+    if (!this.moving) this.report()
+  }
+
+  private report(): void {
+    const plan = this.plane
+    if (!plan) return
+    const visible = plan.window(this.scrollY, this.viewportHeight)
+    if (!visible.length) return
+    const indices = visible.map((id: string): number => this.indices.get(id)!)
+    const first = Math.min(...indices)
+    const last = Math.max(...indices)
+    const range = first + ':' + last
+    if (range === this.range) return
+    this.range = range
+    this.onScrollIndex(first, last)
+    const lead = isFeedRow(this.mode) ? 0 : this.mode === ListMode.GRID ? 4 : Math.max(4, 2 * this.columns)
+    if (last >= this.feed.rows.size - 1 - lead && this.canStartBottomRefresh()) this.onLoad()
+  }
+
+  private destination(cell: FeedCell, end: FeedBox): void {
+    if (end.mode === ListMode.LIST) cell.targetWidth = end.width
+    cell.measureWidth = end.width - end.textX
+    const natural = this.mode === ListMode.WATERFALL || (this.mode === ListMode.LIST && !this.fixed)
+    cell.measureKey = natural ? this.shape + cell.id : ''
+    cell.targetKnown = this.measured.has(cell.measureKey)
+  }
+
+  private play(next: FeedPlane, origins: Map<string, FeedBox>, interrupted: boolean): void {
+    const rev = this.revision
+    const profile = appMotion()
+    let first = -1
+    let rank = 0
+    const delays = this.cells.map((cell: FeedCell): number => {
+      const box = cell.box
+      const target = next.boxes.get(cell.id)!
+      const visible = (value: FeedBox): boolean =>
+        value.y < this.scrollY + this.viewportHeight && value.y + value.height > this.scrollY
+      const delay = visible(box) || visible(target) ? MotionPolicy.delayFor(rank++) : 0
+      // R69 213–221: only a fresh start should queue. A live neighbour
+      // has already spent its stagger slot and must follow the reversal.
+      const resume = interrupted && (cell.focused || cell.advancing)
+      cell.advancing = false
+      return resume ? 0 : delay
+    })
+    const progress = (elapsed: number, i: number): number => {
+      const age = Math.max(0, elapsed - delays[i])
+      const phase = 2 * Math.PI * age / (1000 * profile.response)
+      const f = Math.sqrt(Math.max(0, 1 - profile.damping * profile.damping))
+      const wave = f > 0 ? Math.cos(f * phase) + profile.damping * Math.sin(f * phase) / f : 1 + phase
+      return age >= profile.duration(900) ? 1 : Math.min(1, 1 - Math.exp(-profile.damping * phase) * wave)
+    }
+    // Late natural measurements can change lanes and the scroll origin.
+    // Rebase from what is painted, keeping the original clock, deadlines
+    // and per-work stagger even if the retained window changes order.
+    const indices = new Map<string, number>()
+    this.cells.forEach((cell: FeedCell, i: number): void => { indices.set(cell.id, i) })
+    const phaseFor = (id: string, elapsed: number): number => {
+      const index = indices.get(id)
+      return progress(elapsed, index ?? 0)
+    }
+    const base = new Map<string, number>()
+    let lastElapsed = 0
+    let retargets = 0
+    // Keep all nodes and their destination measurements. Only publish
+    // geometry for paths that can reach this viewport. A rebase or
+    // interruption needs the logical pose, not the last offscreen write.
+    const deferred = new Set<string>()
+    const progressSinceBase = (id: string, phase: number): number => {
+      const start = base.get(id) ?? 0
+      return phase >= 1 ? 1 : (phase - start) / (1 - start)
+    }
+    const pose = (id: string): FeedBox => feedInterpolate(origins.get(id)!, next.boxes.get(id)!,
+      progressSinceBase(id, phaseFor(id, lastElapsed)))
+    this.deferredPose = (id: string): FeedBox | undefined => deferred.has(id) ? pose(id) : undefined
+    const classify = (): void => {
+      for (const cell of this.cells) {
+        const id = cell.id
+        if (!cell.focused && feedOutside(origins.get(id)!, next.boxes.get(id)!,
+          this.scrollY, this.scrollY + this.viewportHeight)) {
+          deferred.add(id)
+        } else if (deferred.delete(id)) {
+          // Scrolling may expose a retained node between spring ticks.
+          cell.box = pose(id)
+        }
+      }
+    }
+    classify()
+    this.viewportMoved = classify
+    this.retarget = (plane: FeedPlane, live: Map<string, FeedBox>): void => {
+      retargets++
+      next = plane
+      origins = live
+      for (const cell of this.cells) base.set(cell.id, phaseFor(cell.id, lastElapsed))
+      deferred.clear()
+      classify()
+    }
+    const tick = (time: number): void => {
+      if (rev !== this.revision) return
+      if (this.pendingMeasure) {
+        this.relayout(true, this.anchor, true)
+        if (rev !== this.revision) return
+      }
+      if (first < 0) first = time
+      const elapsed = (time - first) / 1000000
+      let done = true
+      const interval = elapsed - lastElapsed
+      lastElapsed = elapsed
+      const record = this.active ? this.reorder.feedTick : undefined
+      const at = record ? Date.now() : 0
+      let poses = ''
+      this.cells.forEach((cell: FeedCell): void => {
+        const phase = phaseFor(cell.id, elapsed)
+        if (phase < 1) done = false
+        cell.advancing = false
+        if (deferred.has(cell.id)) return
+        const t = progressSinceBase(cell.id, phase)
+        // Crossings are intentional. Both axes and cover geometry follow
+        // the same spring from the live pose, independent of neighbours.
+        if (t > 0) {
+          const from = cell.box
+          cell.box = feedInterpolate(origins.get(cell.id)!, next.boxes.get(cell.id)!, t)
+          cell.advancing = phase < 1 && (from.x !== cell.box.x || from.y !== cell.box.y ||
+            from.width !== cell.box.width || from.height !== cell.box.height)
+        }
+        if (record && cell.box.y < this.scrollY + this.viewportHeight &&
+          cell.box.y + cell.box.height > this.scrollY) {
+          const box = cell.box
+          poses += cell.id + ',' + box.x.toFixed(2) + ',' + (box.y - this.scrollY).toFixed(2) + ',' +
+            box.width.toFixed(2) + ',' + box.height.toFixed(2) + ',' + phase.toFixed(4) + '|'
+        }
+        if (cell.focused && this.reorder.feedSample) {
+          const index = indices.get(cell.id) ?? 0
+          this.reorder.feedSample(this.scope, cell.id, rev, elapsed, delays[index], retargets,
+            cell.box.x, cell.box.coverWidth, phase)
+        }
+      })
+      if (record) {
+        record(this.scope, at, rev, elapsed, interval, retargets, this.reorder.feedMeasures,
+          this.reorder.feedExtraMeasures, poses)
+        this.reorder.feedMeasures = 0
+        this.reorder.feedExtraMeasures = 0
+      }
+      if (!done) {
+        this.getUIContext().postFrameCallback(new FeedClock(tick))
+        return
+      }
+      this.cancel()
+      this.window()
+      this.onLayoutSettled()
+    }
+    this.getUIContext().postFrameCallback(new FeedClock(tick))
+  }
+
+  private beginPinch(x: number, y: number): void {
+    this.startWidth = this.minimum()
+    this.committed = false
+    this.pinch = undefined
+    if (this.scrollY <= 0 || isFeedRow(this.mode)) return
+    const boxes = this.current()
+    const previous = Math.abs(x - this.pinchX) < T.GALLERY_GRID_GAP ? this.lastPinch?.id : undefined
+    this.pinchX = x
+    const anchor = feedAnchor(boxes, this.scrollY, x, y, previous)
+    if (!anchor) return
+    const box = boxes.get(anchor.id)!
+    if (anchor.id !== previous && (x < box.x || x > box.x + box.coverWidth)) return
+    if (y + this.scrollY < box.y || y + this.scrollY > box.y + box.coverHeight) return
+    this.pinch = anchor
+  }
+
+  private updatePinch(scale: number): void {
+    if (isFeedRow(this.mode) || this.committed || !this.startWidth) return
+    const value = clampColumnWidth(this.startWidth * scale)
+    const count = this.count(value)
+    if (count !== this.columns) {
+      this.committed = true
+      this.pinchChange = true
+      this.lastPinch = this.pinch
+      try {
+        this.getUIContext().getPromptAction().showToast({ message: count > this.columns ?
+          $r('app.string.column_density_more') : $r('app.string.column_density_fewer') })
+      } catch (_error) {
+        // Width persistence does not depend on the optional toast.
+      }
+    }
+    this.list.setWidthFor(this.mode, value)
+  }
+
+  private scroll(state: ScrollState): void {
+    if (!this.mounted || this.updating) return
+    const y = this.scroller.currentOffset().yOffset
+    if (y !== this.scrollY) {
+      this.stopPendingReorder()
+      this.scrollY = y
+      if (this.moving) {
+        this.anchor = undefined
+        this.viewportMoved?.()
+        // An actual scroll can run during a spring. Keep every in-flight
+        // node and admit rows entering the extended destination window.
+        const plan = this.plane
+        if (plan && plan.window(y, this.viewportHeight).some((id: string): boolean =>
+          !this.cells.some((cell: FeedCell): boolean => cell.id === id))) {
+          this.relayout(true, undefined)
+        }
+      } else this.window()
+    }
+    this.onDidScroll(y, state)
+  }
+
+  private renderCells(): FeedCell[] {
+    if (!this.leaving.length) return this.cells
+    return this.cells.concat(this.leaving.filter((cell: FeedCell): boolean => cell.leaving))
+  }
+
+  build() {
+    PullRefresh({
+      scroller: this.scroller,
+      controller: this.controller,
+      indicatorTop: this.layout.topAvoidHeight + T.TITLE_BAR_HEIGHT / 2 + this.topPadding,
+      bottomIndicatorBottom: this.layout.bottomAvoidHeight + this.bottomPadding,
+      onRefresh: () => this.onRefresh(),
+      onBottomRefresh: () => this.onBottomRefresh(),
+      canStartBottomRefresh: () => this.canStartBottomRefresh(),
+      onScrollEnableChange: (enabled: boolean) => { this.scrollEnabled = enabled },
+      onNativeSpringEdgesChange: (edges: number) => { this.edges = edges },
+    }) {
+      Scroll(this.scroller) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          ForEach(this.renderCells(), (cell: FeedCell) => {
+            Stack({ alignContent: Alignment.TopStart }) {
+              GalleryFeedCard({ highlightPrimary: this.highlightPrimary, cell: cell, feed: this.feed, scope: this.scope,
+                tagSig: this.tagSig, tagTranslation: this.tagTranslation,
+                measured: (key: string, height: number) => this.record(key, height) })
+            }
+            // The data-reorder modifier only owns ordinary page replacement.
+            // No column or mode transition publishes a pose to this modifier.
+            .id(this.scope + ':' + cell.id + ':item')
+            .width(cell.box.width)
+            .height(cell.box.height)
+            .attributeModifier(this.reorder.modifierFor(this.scope + ':' + cell.id))
+            .zIndex(cell.leaving ? -1 : cell.focused ? 1 : 0)
+            .hitTestBehavior(cell.leaving ? HitTestMode.None : HitTestMode.Default)
+            .accessibilityLevel(cell.leaving ? 'no-hide-descendants' : 'auto')
+            .position({ x: cell.box.x, y: cell.box.y })
+            .onClick(() => {
+              if (cell.leaving) return
+              const row = this.feed.rows.get(cell.id)
+              if (!row) return
+              // A retained page can lose the foreground without a Navigation push.
+              // Paging may replace the row object while keeping the same work.
+              const gid = cell.id
+              const token = row.token
+              this.open(row, cell.mode, (): boolean =>
+                this.mounted && this.active && this.feed.rows.get(gid)?.token === token)
+            })
+          }, (cell: FeedCell): string => this.scope + ':' + cell.id)
+          LoadingFooter({ isLoading: this.footerIsLoading, hasMore: this.footerHasMore,
+            isError: this.footerIsError, onRetry: () => this.onFooterRetry() })
+            .position({ x: 0, y: this.footer })
+        }
+        .width('100%')
+        .height(this.extent)
+      }
+      .width('100%')
+      .height('100%')
+      .align(Alignment.TopStart)
+      .scrollBar(BarState.Off)
+      .backToTop(this.backToTop)
+      .enableScrollInteraction(this.scrollEnabled)
+      .edgeEffect(this.edges === 0 ? EdgeEffect.None : EdgeEffect.Spring,
+        { alwaysEnabled: true, effectEdge: this.edges || EffectEdge.END })
+      .clip(false)
+      .gesture(PinchGesture({ fingers: 2 })
+        .onActionStart((event: GestureEvent) => this.beginPinch(event.pinchCenterX, event.pinchCenterY))
+        .onActionUpdate((event: GestureEvent) => this.updatePinch(event.scale))
+        .onActionEnd(() => {
+          if (!isFeedRow(this.mode)) {
+            ListModeSettings.setColumnWidth(this.getUIContext().getHostContext() as common.UIAbilityContext,
+              this.mode, this.minimum())
+          }
+          if (!this.committed) this.pinch = undefined
+        })
+        .onActionCancel(() => { this.pinch = undefined }))
+      .onAreaChange((_old: Area, area: Area) => {
+        const width = Number.parseFloat(`${area.width}`)
+        const height = Number.parseFloat(`${area.height}`)
+        if (width <= 0 || height <= 0 || (width === this.viewportWidth && height === this.viewportHeight)) return
+        const anchor = this.center()
+        this.estimates.clear()
+        this.measured.clear()
+        this.viewportWidth = width
+        this.viewportHeight = height
+        LayoutSafeAreaBridge.publishGalleryContentWidth(width)
+        this.relayout(false, anchor)
+      })
+      .onReachEnd(() => { if (this.plane && this.canStartBottomRefresh()) this.onLoad() })
+      .onDidScroll((_x: number, _y: number, state: ScrollState) => this.scroll(state))
+      .onWillScroll((_x: number, _y: number, _state: ScrollState, source: ScrollSource) => {
+        if (isUserScrollSource(source)) {
+          this.lastPinch = undefined
+          this.onUserScroll()
+        }
+      })
+    }
+  }
+}

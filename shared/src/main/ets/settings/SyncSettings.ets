@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { StorageKeys } from '../constants/StorageKeys'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import {
   SYNC_STATUS_FAILED,
   SYNC_STATUS_IDLE,
@@ -358,6 +359,15 @@ export class SyncSettings {
     lastStatus: string,
     lastDetail: string,
   ): Promise<void> {
+    if (TestLayoutIsolation.isEnabled()) {
+      // ohosTest isolation: the product's own startup sync scheduler still updates its in-memory
+      // state, but its run-status writes stay in the process-local overlay so the real product
+      // entry preferences file stays byte-identical across the test run.
+      TestLayoutIsolation.putNumber(StorageKeys.SYNC_LAST_RUN_AT, lastRunAt)
+      TestLayoutIsolation.putString(StorageKeys.SYNC_LAST_STATUS, lastStatus)
+      TestLayoutIsolation.putString(StorageKeys.SYNC_LAST_DETAIL, lastDetail)
+      return
+    }
     try {
       const store: preferences.Preferences = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
       store.putSync(StorageKeys.SYNC_LAST_RUN_AT, lastRunAt)
@@ -376,6 +386,13 @@ export class SyncSettings {
     cloudDisabled: boolean,
     lastDetail: string,
   ): Promise<void> {
+    if (TestLayoutIsolation.isEnabled()) {
+      TestLayoutIsolation.putNumber(StorageKeys.SYNC_HUAWEI_CLOUD_LAST_RUN_AT, lastRunAt)
+      TestLayoutIsolation.putString(StorageKeys.SYNC_HUAWEI_CLOUD_LAST_STATUS, lastStatus)
+      TestLayoutIsolation.putString(StorageKeys.SYNC_HUAWEI_CLOUD_LAST_DETAIL, lastDetail)
+      TestLayoutIsolation.putBoolean(StorageKeys.SYNC_HUAWEI_CLOUD_LAST_CLOUD_DISABLED, cloudDisabled)
+      return
+    }
     try {
       const store: preferences.Preferences = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
       store.putSync(StorageKeys.SYNC_HUAWEI_CLOUD_LAST_RUN_AT, lastRunAt)

@@ -3,17 +3,17 @@ import { EhGallery } from '../model/EhGallery'
 import { EhUsertag } from '../model/EhMytags'
 import { SimpleTag } from '../model/SimpleTag'
 import { connectSearchAction } from '../state/SearchActionState'
+import { connectGalleryListReorder, GalleryListReorderState, ReorderPoseModifier } from '../state/GalleryListReorderState'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { UserTagSignal } from '../state/UserTagSignal'
 import { UserTagStore } from '../state/UserTagStore'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhThumbnail } from './EhThumbnail'
 import { GalleryCategoryCornerBadge } from './GalleryCategoryCornerBadge'
+import { galleryClampedCoverRatio, galleryCompactCoverRatio, GALLERY_COVER_RATIO_MIN } from '../utils/GalleryColumns'
 
-const WATERFALL_MIN_COVER_RATIO: number = 0.5
-const WATERFALL_MAX_COVER_RATIO: number = 1.35
 const WATERFALL_TAG_LIMIT: number = 8
-const WATERFALL_TAG_STRIP_HEIGHT: number = 48
+export const WATERFALL_TAG_STRIP_HEIGHT: number = 48
 const WATERFALL_NO_TEXT_SHADOWS: Array<ShadowOptions> = []
 const WATERFALL_COMPACT_TAG_TEXT_SHADOWS: Array<ShadowOptions> = [{
   radius: ThemeConstants.COMPACT_TAG_TEXT_SHADOW_RADIUS,
@@ -48,7 +48,7 @@ export function galleryWaterfallReuseId(gallery: EhGallery): string {
   const sourceRatio: number = gallery.imgWidth > 0 && gallery.imgHeight > 0
     ? gallery.imgWidth / gallery.imgHeight
     : ThemeConstants.GALLERY_GRID_COVER_RATIO
-  const coverShape: string = sourceRatio < WATERFALL_MIN_COVER_RATIO ? 'contain' : 'cover'
+  const coverShape: string = sourceRatio < GALLERY_COVER_RATIO_MIN ? 'contain' : 'cover'
   const favoriteShape: string = gallery.favcat.length > 0 || gallery.favTitle.length > 0
     ? 'favorite'
     : 'plain'
@@ -77,13 +77,34 @@ export function galleryWaterfallCompactReuseId(gallery: EhGallery): string {
 @ComponentV2
 export struct GalleryWaterfallCard {
   @Require @Param gallery: EhGallery;
+  @Param captionOnly: boolean = false;
   @Param selected: boolean = false;
   @Param compact: boolean = false;
   @Param transitionCoverId: string = '';
+  // Stable reorder key for this card (scope + gallery id); empty disables reorder part poses.
+  @Param reorderKey: string = '';
+  @Event onCoverReady: () => void = () => {};
+  @Event onCoverFailed: () => void = () => {};
   // Page-owned shared signals avoid reconnecting AppStorageV2 for every prebuilt/reused card.
   @Require @Param tagSig: UserTagSignal;
   @Require @Param tagTranslation: TagTranslationSettingsState;
   private tagScroller: Scroller = new Scroller();
+  private reorder: GalleryListReorderState = connectGalleryListReorder();
+
+  // Cover part: translate + old/new aspect scale + corner-radius compensation. Title part: translate only.
+  private coverReorderModifier(): ReorderPoseModifier {
+    return this.reorder.coverModifierFor(this.reorderKey, ThemeConstants.THUMB_RADIUS)
+  }
+
+  private imageReorderModifier(): ReorderPoseModifier {
+    return this.reorder.imageModifierFor(this.reorderKey, ThemeConstants.RADIUS_CARD,
+      this.compact ? ThemeConstants.RADIUS_CARD : ThemeConstants.THUMB_RADIUS)
+  }
+
+  private titleReorderModifier(): ReorderPoseModifier {
+    return this.reorder.titleModifierFor(this.reorderKey)
+  }
+
   // Reused component instances keep these handlers. Each handler resolves the tag through the current
   // @Param gallery when tapped, so recycling does not capture data from the card that first owned a slot.
   private tagClickHandlers: Array<() => void> = [
@@ -108,17 +129,7 @@ export struct GalleryWaterfallCard {
   }
 
   private coverRatio(): number {
-    if (this.gallery.imgWidth <= 0 || this.gallery.imgHeight <= 0) {
-      return ThemeConstants.GALLERY_GRID_COVER_RATIO
-    }
-    const ratio: number = this.gallery.imgWidth / this.gallery.imgHeight
-    if (ratio < WATERFALL_MIN_COVER_RATIO) {
-      return WATERFALL_MIN_COVER_RATIO
-    }
-    if (ratio > WATERFALL_MAX_COVER_RATIO) {
-      return WATERFALL_MAX_COVER_RATIO
-    }
-    return ratio
+    return galleryClampedCoverRatio(this.gallery.imgWidth, this.gallery.imgHeight)
   }
 
   private sourceCoverRatio(): number {
@@ -129,14 +140,11 @@ export struct GalleryWaterfallCard {
   }
 
   private isExtremeTallCover(): boolean {
-    return this.sourceCoverRatio() < WATERFALL_MIN_COVER_RATIO
+    return this.sourceCoverRatio() < GALLERY_COVER_RATIO_MIN
   }
 
   private compactCoverRatio(): number {
-    if (this.gallery.imgWidth <= 0 || this.gallery.imgHeight <= 0) {
-      return ThemeConstants.GALLERY_GRID_COVER_RATIO
-    }
-    return this.gallery.imgWidth / this.gallery.imgHeight
+    return galleryCompactCoverRatio(this.gallery.imgWidth, this.gallery.imgHeight)
   }
 
   private ratingText(): string {
@@ -280,6 +288,7 @@ export struct GalleryWaterfallCard {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
+        .id(this.captionOnly && index === 1 ? this.reorderKey + ':secondTag' : '')
         .onClick(this.tagClickHandlers[index])
     }
   }
@@ -365,9 +374,44 @@ export struct GalleryWaterfallCard {
   }
 
   @Builder
+  private CompactInfo() {
+    Column({ space: ThemeConstants.SPACE_XS }) {
+      this.CompactTags()
+      Text(this.gallery.title())
+        .fontSize(ThemeConstants.FONT_SIZE_BODY)
+        .fontColor(ThemeConstants.TEXT_ON_BRAND)
+        .fontWeight(FontWeight.Medium)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .id(this.reorderKey.length > 0 ? `${this.reorderKey}:title` : '')
+        .attributeModifier(this.titleReorderModifier())
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+    .padding({
+      left: ThemeConstants.SPACE_SM,
+      right: ThemeConstants.SPACE_SM,
+      top: ThemeConstants.SPACE_XL,
+      bottom: ThemeConstants.SPACE_SM,
+    })
+    .linearGradient({
+      direction: GradientDirection.Bottom,
+      colors: [
+        [Color.Transparent, 0.0],
+        [ThemeConstants.OVERLAY_SCRIM, 1.0],
+      ],
+    })
+  }
+
+  @Builder
   private CompactCard() {
     Stack({ alignContent: Alignment.BottomStart }) {
       EhThumbnail({
+        retainCoverBitmap: true,
+        imageLayoutModifier: this.imageReorderModifier(),
+        onCoverReady: this.onCoverReady,
+        onCoverFailed: this.onCoverFailed,
         url: this.gallery.thumbUrl,
         coverRatio: this.compactCoverRatio(),
         radius: ThemeConstants.THUMB_RADIUS,
@@ -377,38 +421,18 @@ export struct GalleryWaterfallCard {
         surfaceId: this.transitionCoverId,
       })
         .brightness(this.selected ? 0.86 : 1)
-      Column({ space: ThemeConstants.SPACE_XS }) {
-        this.CompactTags()
-        Text(this.gallery.title())
-          .fontSize(ThemeConstants.FONT_SIZE_BODY)
-          .fontColor(ThemeConstants.TEXT_ON_BRAND)
-          .fontWeight(FontWeight.Medium)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-      }
-      .width('100%')
-      .alignItems(HorizontalAlign.Start)
-      .padding({
-        left: ThemeConstants.SPACE_SM,
-        right: ThemeConstants.SPACE_SM,
-        top: ThemeConstants.SPACE_XL,
-        bottom: ThemeConstants.SPACE_SM,
-      })
-      .linearGradient({
-        direction: GradientDirection.Bottom,
-        colors: [
-          [Color.Transparent, 0.0],
-          [ThemeConstants.OVERLAY_SCRIM, 1.0],
-        ],
-      })
+      this.CompactInfo()
       GalleryCategoryCornerBadge({
         category: this.gallery.category,
         translated: this.gallery.translated,
+        topRightRadius: ThemeConstants.RADIUS_CARD,
       })
+        .translate({ x: this.reorder.edgeOffset(this.reorderKey, false) })
         .position({ right: 0, top: 0 })
     }
     .width('100%')
+    .id(this.reorderKey.length > 0 ? `${this.reorderKey}:cover` : '')
+    .attributeModifier(this.coverReorderModifier())
     // Match eros_n's outer AspectRatio: the cover determines the masonry height even when a very wide
     // image has less room than the bounded overlay content. Stack clipping then keeps that overlay inside.
     .aspectRatio(this.compactCoverRatio())
@@ -418,7 +442,7 @@ export struct GalleryWaterfallCard {
         ? $r('app.color.navigation_item_selected')
         : $r('app.color.card_background'),
     )
-    .clip(true)
+    .clip(!this.reorder.movingCover(this.reorderKey))
   }
 
   @Builder
@@ -426,6 +450,10 @@ export struct GalleryWaterfallCard {
     Column({ space: ThemeConstants.SPACE_SM }) {
       Stack({ alignContent: Alignment.TopEnd }) {
         EhThumbnail({
+        retainCoverBitmap: true,
+        imageLayoutModifier: this.imageReorderModifier(),
+        onCoverReady: this.onCoverReady,
+        onCoverFailed: this.onCoverFailed,
           url: this.gallery.thumbUrl,
           coverRatio: this.coverRatio(),
           radius: ThemeConstants.THUMB_RADIUS,
@@ -439,7 +467,9 @@ export struct GalleryWaterfallCard {
         GalleryCategoryCornerBadge({
           category: this.gallery.category,
           translated: this.gallery.translated,
+          topRightRadius: ThemeConstants.RADIUS_CARD,
         })
+          .translate({ x: this.reorder.edgeOffset(this.reorderKey, false) })
         Row({ space: ThemeConstants.SPACE_XS }) {
           if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
             SymbolGlyph($r('sys.symbol.heart_fill'))
@@ -460,54 +490,12 @@ export struct GalleryWaterfallCard {
         .borderRadius(ThemeConstants.RADIUS_MD)
         .padding({ left: 7, right: 7, top: 3, bottom: 3 })
         .position({ right: ThemeConstants.SPACE_XS, bottom: ThemeConstants.SPACE_XS })
-      }.width('100%')
-      Column({ space: ThemeConstants.SPACE_XS }) {
-        Row({ space: ThemeConstants.SPACE_XS }) {
-          if (this.ratingText().length > 0) {
-            SymbolGlyph($r('sys.symbol.star_fill'))
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
-            Text(this.ratingText())
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_secondary'))
-          }
-          Blank()
-          Text(this.gallery.postTime.length > 0 ? this.gallery.postTime : this.gallery.category)
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_secondary'))
-            .decoration({
-              type: this.gallery.expunged
-                ? TextDecorationType.LineThrough
-                : TextDecorationType.None,
-            })
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        Text(this.gallery.title())
-          .fontSize(ThemeConstants.FONT_SIZE_BODY)
-          .fontColor($r('sys.color.font_primary'))
-          .maxLines(3)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        if (this.gallery.favNote.length > 0) {
-          Text($r('app.string.gallery_fav_note', this.gallery.favNote))
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-        }
-        this.Tags()
+        .translate({ x: this.reorder.edgeOffset(this.reorderKey, false), y: this.reorder.edgeOffset(this.reorderKey, true) })
       }
       .width('100%')
-      .padding({
-        left: ThemeConstants.SPACE_SM,
-        right: ThemeConstants.SPACE_SM,
-        bottom: ThemeConstants.SPACE_SM,
-      })
+      .id(this.reorderKey.length > 0 ? `${this.reorderKey}:cover` : '')
+      .attributeModifier(this.coverReorderModifier())
+      this.RegularInfo()
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -517,11 +505,72 @@ export struct GalleryWaterfallCard {
         ? $r('app.color.navigation_item_selected')
         : $r('app.color.card_background'),
     )
-    .clip(true)
+    // The static card keeps its original 24vp clip. During relayout the clipped
+    // thumbnail owns the moving bounds, otherwise the new column cuts off the old image.
+    .clip(!this.reorder.movingCover(this.reorderKey))
+  }
+
+  @Builder
+  private RegularInfo() {
+    Column({ space: ThemeConstants.SPACE_XS }) {
+      Row({ space: ThemeConstants.SPACE_XS }) {
+        if (this.ratingText().length > 0) {
+          SymbolGlyph($r('sys.symbol.star_fill'))
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
+          Text(this.ratingText())
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_secondary'))
+        }
+        Blank()
+        Text(this.gallery.postTime.length > 0 ? this.gallery.postTime : this.gallery.category)
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+          .decoration({
+            type: this.gallery.expunged
+              ? TextDecorationType.LineThrough
+              : TextDecorationType.None,
+          })
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      Text(this.gallery.title())
+        .fontSize(ThemeConstants.FONT_SIZE_BODY)
+        .fontColor($r('sys.color.font_primary'))
+        .maxLines(3)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+      if (this.gallery.favNote.length > 0) {
+        Text($r('app.string.gallery_fav_note', this.gallery.favNote))
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+      this.Tags()
+    }
+    .width('100%')
+    .id(this.reorderKey.length > 0 ? `${this.reorderKey}:title` : '')
+    .attributeModifier(this.titleReorderModifier())
+    .padding({
+      left: ThemeConstants.SPACE_SM,
+      right: ThemeConstants.SPACE_SM,
+      bottom: ThemeConstants.SPACE_SM,
+    })
   }
 
   build() {
-    if (this.compact) {
+    if (this.captionOnly) {
+      if (this.compact) {
+        this.CompactInfo()
+      } else {
+        this.RegularInfo()
+      }
+    } else if (this.compact) {
       this.CompactCard()
     } else {
       this.RegularCard()

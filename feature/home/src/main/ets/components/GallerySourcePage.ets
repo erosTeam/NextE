@@ -19,6 +19,7 @@ import {
   connectHomeSource,
   GalleryDetailBackToTopState,
   connectGalleryDetailBackToTop,
+  GALLERY_LAYOUT_ROOT_TAB_HOME,
 } from 'shared'
 import { GalleryListViewModel } from '../viewmodel/GalleryListViewModel'
 import { GalleryListBody } from './GalleryListBody'
@@ -203,7 +204,7 @@ export struct GallerySourcePage {
           .then((ok: boolean) => {
             if (ok) {
               setTimeout(() => {
-                this.scroller.scrollToIndex(0)
+                this.scroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false })
               }, 50)
             }
           })
@@ -219,7 +220,7 @@ export struct GallerySourcePage {
         .then((ok: boolean) => {
           if (ok) {
             setTimeout(() => {
-              this.scroller.scrollToIndex(0)
+              this.scroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false })
             }, 50)
           }
         })
@@ -227,7 +228,7 @@ export struct GallerySourcePage {
         })
       return
     }
-    this.scroller.scrollToIndex(0)
+    this.scroller.scrollTo({ xOffset: 0, yOffset: 0, animation: false })
   }
 
   // A retained page must refetch when the account changes: the cache key and the server response both
@@ -279,6 +280,9 @@ export struct GallerySourcePage {
       topPadding: SELECTOR_BAR_HEIGHT,
       scroller: this.scroller,
       overrideMode: this.displayMode,
+      layoutOwnerKey: this.sourceKey,
+      layoutOwnerActive: this.isActive(),
+      layoutRootTab: GALLERY_LAYOUT_ROOT_TAB_HOME,
       backToTop: this.primaryBackToTopEnabled(),
       onDidScroll: (offset: number, state: ScrollState) => {
         if (this.onDidScroll) {

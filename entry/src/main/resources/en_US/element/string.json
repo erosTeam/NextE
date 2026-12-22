@@ -701,6 +701,46 @@
       "value": "Cover expand"
     },
     {
+      "name": "settings_motion_speed",
+      "value": "Animation speed"
+    },
+    {
+      "name": "settings_motion_speed_hint",
+      "value": "Scales transitions and feedback; reader page turning is unchanged"
+    },
+    {
+      "name": "settings_motion_layout",
+      "value": "Layout switch motion"
+    },
+    {
+      "name": "settings_motion_layout_hint",
+      "value": "How list items move when columns, covers or order change"
+    },
+    {
+      "name": "settings_motion_speed_elegant",
+      "value": "Elegant"
+    },
+    {
+      "name": "settings_motion_speed_balanced",
+      "value": "Balanced"
+    },
+    {
+      "name": "settings_motion_speed_fast",
+      "value": "Fast"
+    },
+    {
+      "name": "settings_motion_layout_staggered",
+      "value": "Staggered"
+    },
+    {
+      "name": "settings_motion_layout_synchronized",
+      "value": "Synchronized"
+    },
+    {
+      "name": "settings_motion_layout_off",
+      "value": "Off"
+    },
+    {
       "name": "settings_reader_thumbnail_transition",
       "value": "Reader thumbnail transition"
     },

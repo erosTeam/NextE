@@ -1,3 +1,4 @@
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { connectSearchHistory } from '../state/SearchHistoryState'
@@ -16,6 +17,7 @@ export class SearchHistorySettings {
   private static mutationRevision: number = 0
 
   static async restore(context: common.UIAbilityContext): Promise<void> {
+    if (TestLayoutIsolation.catalogEnabled()) return
     try {
       await SearchHistorySettings.migrateLegacyPreferences(context)
       await SearchHistorySettings.refreshFromStorage(context)
@@ -46,12 +48,14 @@ export class SearchHistorySettings {
       }
     })
     state.items = next
+    if (TestLayoutIsolation.catalogEnabled()) return
     SearchHistorySettings.mutationRevision = SearchHistorySettings.mutationRevision + 1
     await SearchHistorySettings.persistAdd(context, q)
   }
 
   static async clear(context: common.UIAbilityContext): Promise<void> {
     connectSearchHistory().items = []
+    if (TestLayoutIsolation.catalogEnabled()) return
     SearchHistorySettings.mutationRevision = SearchHistorySettings.mutationRevision + 1
     await SearchHistorySettings.enqueueRdbWrite(
       (): Promise<void> => SearchHistoryRepository.replaceAll(context, []),
@@ -62,6 +66,7 @@ export class SearchHistorySettings {
 
   static async setTranslateEnabled(context: common.UIAbilityContext, enabled: boolean): Promise<void> {
     connectSearchHistory().translateEnabled = enabled
+    if (TestLayoutIsolation.catalogEnabled()) return
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
@@ -87,6 +92,7 @@ export class SearchHistorySettings {
       }
     })
     connectSearchHistory().items = next
+    if (TestLayoutIsolation.catalogEnabled()) return
     SearchHistorySettings.mutationRevision = SearchHistorySettings.mutationRevision + 1
     await SearchHistorySettings.persistRemoval(context, q)
   }
@@ -111,6 +117,7 @@ export class SearchHistorySettings {
   }
 
   static async restoreBackup(context: common.UIAbilityContext, items: string[]): Promise<void> {
+    if (TestLayoutIsolation.catalogEnabled()) return
     SearchHistorySettings.mutationRevision = SearchHistorySettings.mutationRevision + 1
     await SearchHistorySettings.enqueueRdbWrite(
       (): Promise<void> => SearchHistoryRepository.replaceAll(
@@ -124,6 +131,7 @@ export class SearchHistorySettings {
   }
 
   static async migrateLegacyPreferences(context: common.UIAbilityContext): Promise<void> {
+    if (TestLayoutIsolation.catalogEnabled()) return
     const revision: number = SearchHistorySettings.mutationRevision
     const store: preferences.Preferences = await preferences.getPreferences(
       context,

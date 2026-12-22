@@ -701,6 +701,46 @@
       "value": "表紙展開"
     },
     {
+      "name": "settings_motion_speed",
+      "value": "アニメーション速度"
+    },
+    {
+      "name": "settings_motion_speed_hint",
+      "value": "トランジションとフィードバックの長さを調整します。リーダーのページめくりは変わりません"
+    },
+    {
+      "name": "settings_motion_layout",
+      "value": "レイアウト切り替えの動き"
+    },
+    {
+      "name": "settings_motion_layout_hint",
+      "value": "列数、表紙、並び順が変わるときのリスト項目の動き"
+    },
+    {
+      "name": "settings_motion_speed_elegant",
+      "value": "エレガント"
+    },
+    {
+      "name": "settings_motion_speed_balanced",
+      "value": "バランス"
+    },
+    {
+      "name": "settings_motion_speed_fast",
+      "value": "高速"
+    },
+    {
+      "name": "settings_motion_layout_staggered",
+      "value": "スタッガー"
+    },
+    {
+      "name": "settings_motion_layout_synchronized",
+      "value": "同時"
+    },
+    {
+      "name": "settings_motion_layout_off",
+      "value": "オフ"
+    },
+    {
       "name": "settings_reader_thumbnail_transition",
       "value": "リーダーのサムネイル遷移"
     },

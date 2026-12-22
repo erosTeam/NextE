@@ -167,6 +167,8 @@ export {
   immersiveMaterialType,
 } from './components/ImmersiveTitleBar'
 export { EhWebView } from './components/EhWebView'
+export { GalleryFeedCanvas } from './components/GalleryFeedCanvas'
+export { GalleryFeedCard, GalleryFeedLayout } from './components/GalleryFeedCard'
 export { GalleryCard } from './components/GalleryCard'
 export { GalleryDetailTransitionSourceSlot } from './components/GalleryDetailTransitionSourceSlot'
 export { PageLoadingState, PageErrorState, CardEmptyState } from './components/PageState'
@@ -988,6 +990,71 @@ export { ReaderTrialEntryProbe, ReaderTrialEntryFacts } from './navigation/Reade
 export { UserTagStore } from './state/UserTagStore'
 export { UserTagSignal, connectUserTagSignal } from './state/UserTagSignal'
 export { ListMode, ListModeState, connectListMode } from './state/ListModeState'
+export {
+  AnimationSpeed,
+  LayoutMotionMode,
+  MOTION_STAGGER_MAX_RANK,
+  MOTION_STAGGER_STEP_MS,
+  MotionSettingsState,
+  AppMotionProfile,
+  MotionPolicy,
+  appMotion,
+  connectMotionSettings,
+  normalizedAnimationSpeed,
+  normalizedLayoutMotion,
+} from './state/MotionSettings'
+export {
+  GalleryListReorderState,
+  ReorderPoseState,
+  ReorderPoseModifier,
+  ReorderRect,
+  ReorderPlan,
+  planReorder,
+  connectGalleryListReorder,
+} from './state/GalleryListReorderState'
+export {
+  GalleryBox,
+  GalleryLayoutItem,
+  GalleryLayoutMotionMode,
+  GalleryLayoutViewport,
+  GalleryPose,
+  GalleryCardStep,
+  GalleryMotionStep,
+  GalleryMotionPlan,
+  GalleryMotionSink,
+  GalleryLayoutMotionController,
+  galleryMeasuredBox,
+  galleryReadParts,
+  galleryVisibleItems,
+  galleryRadiusScale,
+  galleryPose,
+  galleryRestPose,
+  galleryCardStep,
+  planGalleryMotion,
+  GalleryLayoutOwner,
+  GALLERY_LAYOUT_ROOT_TAB_NONE,
+  GALLERY_LAYOUT_ROOT_TAB_HOME,
+  GALLERY_LAYOUT_ROOT_TAB_FAVORITES,
+  GALLERY_LAYOUT_ROOT_TAB_TOPLIST,
+  galleryLayoutRootTabVisible,
+  setActiveGalleryLayoutOwner,
+  activeGalleryLayoutOwner,
+  galleryLayoutOwnsMotion,
+  GalleryViewportAdapter,
+  GalleryLayoutHost,
+  bindGalleryLayoutHost,
+  unbindGalleryLayoutHost,
+  activeGalleryLayoutHost,
+  runGalleryLayoutChange,
+  GalleryPinchColumnRequest,
+  runGalleryPinchColumnChange,
+} from './state/GalleryLayoutMotion'
+export {
+  GalleryLayoutMotionSink,
+  GalleryLayoutHostAdapter,
+  galleryLayoutPartNodeId,
+  revealGalleryLayoutItems,
+} from './state/GalleryLayoutHostAdapter'
 export { GalleryTitleState, connectGalleryTitle } from './state/GalleryTitleState'
 export {
   ReadMode,
@@ -1217,6 +1284,8 @@ export { AccountListSettings } from './settings/AccountListSettings'
 export { SiteModeSettings } from './settings/SiteModeSettings'
 export { ClipboardLinkSettings } from './settings/ClipboardLinkSettings'
 export { ListModeSettings } from './settings/ListModeSettings'
+export { TestLayoutIsolation } from './settings/TestLayoutIsolation'
+export { MotionSettings } from './settings/MotionSettings'
 export { GalleryDetailTransitionSettings } from './settings/GalleryDetailTransitionSettings'
 export { GalleryTitleSettings } from './settings/GalleryTitleSettings'
 export { ReaderContinuationSettings, ReaderContinuationSettingsState, connectReaderContinuationSettings }
@@ -1294,7 +1363,7 @@ export { ShareUtil } from './utils/ShareUtil'
 export { ImageSaveUtil } from './utils/ImageSaveUtil'
 export { ResponsiveGrid } from './utils/ResponsiveGrid'
 export { RootRefreshRegistry } from './utils/RootRefreshRegistry'
-export { galleryWaterfallColumnCount, clampColumnWidth } from './utils/GalleryColumns'
+export { galleryWaterfallColumnCount, clampColumnWidth, galleryClampedCoverRatio, galleryCompactCoverRatio, GALLERY_COVER_RATIO_MIN, GALLERY_COVER_RATIO_MAX } from './utils/GalleryColumns'
 
 export { ReaderSettingsTabs } from './components/ReaderSettingsTabs'
 export { ReaderDisplaySettingsContent } from './components/ReaderDisplaySettingsContent'

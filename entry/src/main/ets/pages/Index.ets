@@ -109,6 +109,8 @@ import {
   ReaderThumbnailTransitionCoordinator,
   ReaderThumbnailTransitionState,
   connectReaderThumbnailTransition,
+  appMotion,
+  AppMotionProfile,
 } from 'shared'
 import { MainTabIcon } from '../components/MainTabIcon'
 import { HomeSourceBarCCBuilder } from '../components/HomeSourceBar'
@@ -190,6 +192,19 @@ const GALLERY_DETAIL_COVER_OPEN_CARD_EXIT_END_PROGRESS: number = 0.5
 const GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_START_PROGRESS: number = 0.5
 const GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_END_PROGRESS: number = 0.75
 const GALLERY_DETAIL_CURVE_INVERSE_ITERATIONS: number = 16
+
+/**
+ * The detail transition reads the shared app motion profile once per operation.
+ * Every sub-animation of that operation keeps its base proportion, so a speed
+ * change scales the whole flight as one clock instead of shifting handoffs.
+ */
+function detailTransitionDuration(motion: AppMotionProfile): number {
+  return motion.duration(GALLERY_DETAIL_OPEN_DURATION_MS)
+}
+
+function detailTransitionCloseDuration(motion: AppMotionProfile): number {
+  return motion.duration(GALLERY_DETAIL_CLOSE_DURATION_MS)
+}
 
 function galleryDetailTimeAtProgress(curve: curves.ICurve, targetProgress: number): number {
   const boundedTarget: number = Math.max(0, Math.min(1, targetProgress))
@@ -296,30 +311,110 @@ function IndexReaderOverlayBackdropRoute(style: window.SystemBarStyle | undefine
 struct IndexReaderThumbnailTransitionProxy {
   @Require @Param state: ReaderThumbnailTransitionState;
 
+  private verticalMaterialSource(): boolean {
+    return ReaderThumbnailTransitionCoordinator.usesVerticalMaterialSource(
+      this.state.directSurfaceKind, this.state.directGeometryInset,
+      this.state.directLabelWidth, this.state.directLabelHeight)
+  }
+
   build() {
     if (this.state.rootProxyVisible()) {
       Stack({ alignContent: Alignment.Center }) {
         if (this.state.closingProxyVisible()) {
           if (this.state.readerSnapshot !== undefined) {
             Image(this.state.readerSnapshot)
-              .width(this.state.proxyContentWidth())
-              .height(this.state.proxyContentHeight())
-              .objectFit(ImageFit.Fill)
+              .width(this.state.closeOnLiveButton() ? '100%' : this.state.proxyContentWidth())
+              .height(this.state.closeOnLiveButton() ? '100%' : this.state.proxyContentHeight())
+              .objectFit(this.state.closeOnLiveButton() ? ImageFit.Cover : ImageFit.Fill)
               .syncLoad(true)
-          } else if (this.state.closeTargetSnapshot !== undefined) {
+              .opacity(this.verticalMaterialSource() && this.state.closeTargetSnapshot !== undefined
+                ? 1 - this.state.closeTargetSnapshotOpacity : 1)
+          } else if (this.state.closeTargetSnapshot !== undefined && !this.verticalMaterialSource()) {
             Image(this.state.closeTargetSnapshot)
               .width(this.state.proxyContentWidth())
               .height(this.state.proxyContentHeight())
               .objectFit(ImageFit.Fill)
               .syncLoad(true)
           }
-          if (this.state.readerSnapshot !== undefined && this.state.closeTargetSnapshot !== undefined) {
+          if (this.verticalMaterialSource() && this.state.closeTargetSnapshot !== undefined &&
+            !this.state.closeOnLiveButton()) {
+            // The measured target may have a different resume label or height after reading.
+            Image(this.state.closeTargetSnapshot)
+              .width(this.state.sourceWidth)
+              .height(this.state.sourceHeight)
+              .objectFit(ImageFit.Contain)
+              .syncLoad(true)
+              .opacity(this.state.readerSnapshot === undefined ? 1 : this.state.closeTargetSnapshotOpacity)
+          } else if (!this.verticalMaterialSource() && this.state.readerSnapshot !== undefined &&
+            this.state.closeTargetSnapshot !== undefined) {
             Image(this.state.closeTargetSnapshot)
               .width('100%')
               .height('100%')
               .objectFit(ImageFit.Fill)
               .syncLoad(true)
               .opacity(this.state.closeTargetSnapshotOpacity)
+          }
+        } else if (this.verticalMaterialSource() && this.state.sourceSnapshot !== undefined) {
+          // Only the material follows the changing aspect ratio. Keep the actual source
+          // label at native size throughout the flight, including an interrupted reverse.
+          if (this.state.openingReverse() && this.state.openingReverseSnapshot !== undefined) {
+            Image(this.state.openingReverseSnapshot)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .syncLoad(true)
+              .opacity(this.state.overlayOpacity)
+          }
+          if (this.state.directMaterial !== undefined) {
+            Image(this.state.directMaterial)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Fill)
+              .syncLoad(true)
+              .opacity(1 - this.state.overlayOpacity)
+          }
+          Image(this.state.sourceSnapshot)
+            .width(this.state.directLabelWidth)
+            .height(this.state.directLabelHeight)
+            .objectFit(ImageFit.Contain)
+            .syncLoad(true)
+            .opacity(1 - this.state.overlayOpacity)
+        } else if (this.state.isDirectSurface()) {
+          if (this.state.openingReverse() && this.state.openingReverseSnapshot !== undefined) {
+            Image(this.state.openingReverseSnapshot)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .syncLoad(true)
+          } else if (
+            this.state.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD &&
+            this.state.sourceSnapshot !== undefined
+          ) {
+            Image(this.state.sourceSnapshot)
+              .width('100%')
+              .height('100%')
+              .objectFit(ImageFit.Cover)
+              .syncLoad(true)
+          } else if (this.state.sourceSnapshot !== undefined) {
+            // Mirror Koma's read-button surface: the measured capsule becomes a tinted plate whose
+            // captured label scales with the expanding window, then hands off to the real page.
+            Stack({ alignContent: Alignment.Center }) {
+              Column() {}
+                .width('100%')
+                .height('100%')
+                .backgroundColor(this.state.directTint)
+              Image(this.state.sourceSnapshot)
+                .width(this.state.directLabelWidth)
+                .height(this.state.directLabelHeight)
+                .objectFit(ImageFit.Contain)
+                .syncLoad(true)
+                .scale({
+                  x: this.state.directLabelScaleX(),
+                  y: this.state.directLabelScaleY(),
+                })
+            }
+            .width('100%')
+            .height('100%')
           }
         } else if (this.state.openingReverse() && this.state.openingReverseSnapshot !== undefined) {
           // Once the decoded Reader image has begun taking ownership, reverse from those exact
@@ -1374,6 +1469,7 @@ struct Index {
     this.productionReaderEntryToken = 0
     this.retireProductionReaderEntry()
     setDownloadQueuePageActive(false)
+    this.navStackHolder.setRootTab(-1)
     this.clearHomeTabAnimationGuardTimer()
   }
 
@@ -1720,6 +1816,7 @@ struct Index {
   private syncDownloadQueuePageActive(): void {
     const active: boolean = this.currentTab === this.downloadTabIndex()
     setDownloadQueuePageActive(active)
+    this.navStackHolder.setRootTab(this.logicalCurrentTab())
     if (active) {
       DownloadQueueSettings.syncActiveGalleryProgressToQueue()
     }
@@ -1867,6 +1964,7 @@ struct Index {
   // limiting this slice to the reliable active-scroller "back to top" action.
   private searchMenu(): Record<string, Object> {
     const searchInner: Record<string, Object> = {
+      'componentId': 'nexte-home-search',
       'label': $r('app.string.tab_search'),
       'icon': $r('sys.symbol.magnifyingglass'),
       'isEnabled': true,
@@ -1963,6 +2061,7 @@ struct Index {
       },
     }
     const orderInner: Record<string, Object> = {
+      'componentId': 'nexte-favorites-sort',
       'label': $r('app.string.fav_order_title'),
       'icon': $r('sys.symbol.sort'),
       'isEnabled': true,
@@ -2297,7 +2396,7 @@ struct Index {
     const finish = (animated: boolean): void => { this.readerOverlay.close(animated) }
     if (context === null || image === null || context.unit.scope !== this.currentReaderEntrySite() ||
       context.unit.work !== galleryId || context.contentAspectRatio <= 0 ||
-      !this.readerThumbnailTransition.normalCloseReadyFor(galleryId)) {
+      !this.readerThumbnailTransition.closeAllowedFor(galleryId)) {
       finish(true)
       return
     }
@@ -2308,6 +2407,28 @@ struct Index {
           context.contentAspectRatio, 1, finish)) return
         finish(true)
       })
+  }
+
+  @Builder
+  private readerOverlayNavigation() {
+    HdsNavigation(this.readerOverlay.stack) {
+      Column() {}
+    }
+    .navDestination(this.readerOverlayRouterMap)
+    .systemBarStyle(this.readerSourceSystemBarStyle(), this.readerSourceSystemBarStyle())
+    .hideNavBar(true)
+    .width(this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.rootWidth : '100%')
+    .height(this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.rootHeight : '100%')
+    .position({
+      x: this.readerThumbnailTransition.directReaderClip() ? -this.readerThumbnailTransition.proxyX : 0,
+      y: this.readerThumbnailTransition.directReaderClip() ? -this.readerThumbnailTransition.proxyY : 0,
+    })
+    .backgroundColor(Color.Transparent)
+    .opacity(this.readerThumbnailTransition.overlayOpacity)
+    .onAppear(() => {
+      this.readerOverlay.presentPendingReader()
+    })
+    .id('reader-overlay-navigation')
   }
 
   @Builder
@@ -2509,7 +2630,7 @@ struct Index {
     })
     .borderRadius(ThemeConstants.RADIUS_CARD)
     .clip(true)
-    .opacity(this.galleryDetailTransition.cardOpacity)
+    .opacity(this.galleryDetailTransition.independentPopSurfaceActive ? 1 : this.galleryDetailTransition.cardOpacity)
     .zIndex(2)
     .hitTestBehavior(HitTestMode.None)
   }
@@ -2595,8 +2716,10 @@ struct Index {
             UIUtils.applySync((): void => { this.galleryDetailTransition.useSeamlessFallback() })
           }
           const coverExpand: boolean = this.galleryDetailTransition.isCoverExpand()
+          const openMotion: AppMotionProfile = appMotion()
+          const openDuration: number = detailTransitionDuration(openMotion)
           uiContext.animateTo({
-            duration: GALLERY_DETAIL_OPEN_DURATION_MS,
+            duration: openDuration,
             curve: GALLERY_DETAIL_OPEN_CURVE,
             onFinish: (): void => {
               if (isCurrent()) {
@@ -2615,7 +2738,7 @@ struct Index {
             })
           })
           uiContext.animateTo({
-            duration: GALLERY_DETAIL_OPEN_DURATION_MS * GALLERY_DETAIL_OPEN_DIM_END_TIME,
+            duration: openDuration * GALLERY_DETAIL_OPEN_DIM_END_TIME,
             curve: Curve.Linear,
           }, (): void => {
             UIUtils.applySync((): void => {
@@ -2624,8 +2747,8 @@ struct Index {
           })
           if (!coverExpand) {
             uiContext.animateTo({
-              delay: GALLERY_DETAIL_OPEN_DURATION_MS * GALLERY_DETAIL_OPEN_CARD_EXIT_START_TIME,
-              duration: GALLERY_DETAIL_OPEN_DURATION_MS * (
+              delay: openDuration * GALLERY_DETAIL_OPEN_CARD_EXIT_START_TIME,
+              duration: openDuration * (
                 GALLERY_DETAIL_OPEN_CARD_EXIT_END_TIME - GALLERY_DETAIL_OPEN_CARD_EXIT_START_TIME
               ),
               curve: Curve.Linear,
@@ -2634,8 +2757,8 @@ struct Index {
             })
           } else {
             uiContext.animateTo({
-              delay: GALLERY_DETAIL_OPEN_DURATION_MS * GALLERY_DETAIL_COVER_OPEN_CARD_EXIT_START_TIME,
-              duration: GALLERY_DETAIL_OPEN_DURATION_MS * (
+              delay: openDuration * GALLERY_DETAIL_COVER_OPEN_CARD_EXIT_START_TIME,
+              duration: openDuration * (
                 GALLERY_DETAIL_COVER_OPEN_CARD_EXIT_END_TIME -
                   GALLERY_DETAIL_COVER_OPEN_CARD_EXIT_START_TIME
               ),
@@ -2673,8 +2796,9 @@ struct Index {
             this.galleryDetailTransition.sourceSurfaceBrightness = GALLERY_DETAIL_SOURCE_BRIGHTNESS
           })
           const coverExpand: boolean = this.galleryDetailTransition.isCoverExpand()
+          const closeDuration: number = detailTransitionCloseDuration(appMotion())
           uiContext.animateTo({
-            duration: GALLERY_DETAIL_CLOSE_DURATION_MS,
+            duration: closeDuration,
             curve: GALLERY_DETAIL_CLOSE_CURVE,
             onFinish: (): void => {
               if (isCurrent()) {
@@ -2688,8 +2812,8 @@ struct Index {
             })
           })
           uiContext.animateTo({
-            delay: GALLERY_DETAIL_CLOSE_DURATION_MS * GALLERY_DETAIL_CLOSE_UNDIM_START_TIME,
-            duration: GALLERY_DETAIL_CLOSE_DURATION_MS * (
+            delay: closeDuration * GALLERY_DETAIL_CLOSE_UNDIM_START_TIME,
+            duration: closeDuration * (
               GALLERY_DETAIL_CLOSE_UNDIM_END_TIME - GALLERY_DETAIL_CLOSE_UNDIM_START_TIME
             ),
             curve: Curve.Linear,
@@ -2698,8 +2822,8 @@ struct Index {
           })
           if (!coverExpand) {
             uiContext.animateTo({
-              delay: GALLERY_DETAIL_CLOSE_DURATION_MS * GALLERY_DETAIL_CLOSE_CARD_ENTRY_START_TIME,
-              duration: GALLERY_DETAIL_CLOSE_DURATION_MS * (
+              delay: closeDuration * GALLERY_DETAIL_CLOSE_CARD_ENTRY_START_TIME,
+              duration: closeDuration * (
                 GALLERY_DETAIL_CLOSE_CARD_ENTRY_END_TIME - GALLERY_DETAIL_CLOSE_CARD_ENTRY_START_TIME
               ),
               curve: Curve.Linear,
@@ -2708,8 +2832,8 @@ struct Index {
             })
           } else {
             uiContext.animateTo({
-              delay: GALLERY_DETAIL_CLOSE_DURATION_MS * GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_START_TIME,
-              duration: GALLERY_DETAIL_CLOSE_DURATION_MS * (
+              delay: closeDuration * GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_START_TIME,
+              duration: closeDuration * (
                 GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_END_TIME -
                   GALLERY_DETAIL_COVER_CLOSE_CARD_ENTRY_START_TIME
               ),
@@ -3071,7 +3195,7 @@ struct Index {
         .shadow(ShadowStyle.OUTER_DEFAULT_MD)
         .borderRadius(this.galleryDetailTransition.radius)
         .clip(true)
-        .zIndex(1)
+        .zIndex(3)
         .hitTestBehavior(HitTestMode.None)
       }
       if (
@@ -3108,7 +3232,7 @@ struct Index {
             })
             .borderRadius(ThemeConstants.RADIUS_CARD)
             .clip(true)
-            .opacity(this.galleryDetailTransition.cardOpacity)
+            .opacity(this.galleryDetailTransition.independentPopSurfaceActive ? 1 : this.galleryDetailTransition.cardOpacity)
             .zIndex(2)
             .hitTestBehavior(HitTestMode.None)
         } else {
@@ -3167,7 +3291,7 @@ struct Index {
         })
         .borderRadius(this.galleryDetailTransition.radius)
         .clip(true)
-        .zIndex(3)
+        .zIndex(4)
         .hitTestBehavior(HitTestMode.None)
       }
       if (
@@ -3189,24 +3313,37 @@ struct Index {
           .borderRadius(this.galleryDetailTransition.sourceCoverRadius)
           .clip(true)
           .opacity(this.galleryDetailTransition.fallbackCoverOpacity)
-          .zIndex(3)
+          .zIndex(4)
           .hitTestBehavior(HitTestMode.None)
       }
       if (this.readerOverlay.visible) {
-        HdsNavigation(this.readerOverlay.stack) {
-          Column() {}
+        if (this.readerThumbnailTransition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD ||
+          ReaderThumbnailTransitionCoordinator.usesVerticalMaterialSource(
+          this.readerThumbnailTransition.directSurfaceKind, this.readerThumbnailTransition.directGeometryInset,
+          this.readerThumbnailTransition.directLabelWidth, this.readerThumbnailTransition.directLabelHeight)) {
+          // Clip the live route too. Its viewport stays in window coordinates, so the bitmap
+          // never scales with the capsule or paints outside the moving proxy.
+          Stack({ alignContent: Alignment.TopStart }) {
+            this.readerOverlayNavigation()
+          }
+          .width(this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.proxyWidth : '100%')
+          .height(this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.proxyHeight : '100%')
+          .position({
+            x: this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.proxyX : 0,
+            y: this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.proxyY : 0,
+          })
+          .borderRadius(this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.proxyRadius : 0)
+          .clip(this.readerThumbnailTransition.directReaderClip())
+          // A component snapshot cannot carry HDS's live backdrop filter. Blur only the
+          // detail behind this moving clip while the real glass button is hidden. Keep
+          // the live page and both label snapshots above the filter, sharp and unscaled.
+          .backdropBlur(this.readerThumbnailTransition.verticalReaderClip() && (this.readerThumbnailTransition.targetVisible() ||
+            (this.readerThumbnailTransition.closingProxyVisible() && !this.readerThumbnailTransition.closeHandoff() &&
+              !this.readerThumbnailTransition.closeOnLiveButton())) ?
+            ThemeConstants.FROSTED_SURFACE_BLUR_RADIUS : 0)
+        } else {
+          this.readerOverlayNavigation()
         }
-        .navDestination(this.readerOverlayRouterMap)
-        .systemBarStyle(this.readerSourceSystemBarStyle(), this.readerSourceSystemBarStyle())
-        .hideNavBar(true)
-        .width('100%')
-        .height('100%')
-        .backgroundColor(Color.Transparent)
-        .opacity(this.readerThumbnailTransition.overlayOpacity)
-        .onAppear(() => {
-          this.readerOverlay.presentPendingReader()
-        })
-        .id('reader-overlay-navigation')
       }
       if (this.readerTrialRequest !== null) {
         ForEach([this.readerTrialEpoch], (_epoch: number) => {

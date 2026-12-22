@@ -1,3 +1,4 @@
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { StorageKeys } from '../constants/StorageKeys'
@@ -35,6 +36,10 @@ class FavcatSnapshotEnvelope {
  */
 export class FavcatListSettings {
   static async restore(context: common.UIAbilityContext): Promise<void> {
+    if (TestLayoutIsolation.catalogEnabled()) {
+      connectFavSelection().favList = FavcatListSettings.defaultRemoteSlots()
+      return
+    }
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
@@ -58,6 +63,7 @@ export class FavcatListSettings {
   }
 
   static async persist(context: common.UIAbilityContext, favcats: Favcat[]): Promise<void> {
+    if (TestLayoutIsolation.catalogEnabled()) return
     // The parsed list belongs to the account that initiated this persistence. Capture its identity
     // before Preferences yields so an A → B switch cannot write A's metadata under B's key.
     const memberId: string = FavcatListSettings.activeMemberId()

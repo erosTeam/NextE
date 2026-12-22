@@ -14,6 +14,7 @@ import {
   Priority,
 } from '@ohos/imageknifepro'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
+import { galleryCoverBitmapCache } from './GalleryCoverBitmapCache'
 import { ImageKnifeProRuntime } from './ImageKnifeProRuntime'
 import { EhImageContentSource } from '../components/EhThumbnailSnapshotSource'
 import {
@@ -53,6 +54,8 @@ export struct ImageKnifeProImageAdapter {
   @Param connectTimeoutMs: number = 0;
   @Param readTimeoutMs: number = 0;
   @Param reloadToken: number = 0;
+  // Gallery covers retain their decoded bitmap in the shared cover cache after display (Koma lease model).
+  @Param retainBitmap: boolean = false;
   @Event onComplete: () => void = () => {};
   @Event onImageInfo: (width: number, height: number) => void = (_width: number, _height: number) => {};
   @Event onError: () => void = () => {};
@@ -76,9 +79,15 @@ export struct ImageKnifeProImageAdapter {
   private nativeComponentId: string = '';
   private nativeRootAttached: boolean = false;
   private nativeRootSlot: NodeContent = new NodeContent();
+  // The source currently bound to the native image root. A reuse that changes it is an owner change:
+  // the old work's bitmap must not cross-fade into the new work (Koma releases the old lease).
+  private appliedSrc: string = '';
+  private appliedTransition: ContentTransitionType = ContentTransitionType.IDENTITY;
+
 
   aboutToAppear(): void {
     this.nativeComponentId = this.getUniqueId().toString()
+    this.appliedTransition = this.contentTransition
     this.applyOption()
     nativeNode.createNativeRoot(
       this.nativeRootSlot,
@@ -96,7 +105,8 @@ export struct ImageKnifeProImageAdapter {
   }
 
   aboutToReuse(): void {
-    this.applyOption()
+    const ownerChanged: boolean = this.appliedSrc.length > 0 && this.appliedSrc !== this.src
+    this.applyOption(ownerChanged)
   }
 
   aboutToDisappear(): void {
@@ -135,7 +145,8 @@ export struct ImageKnifeProImageAdapter {
     'reloadToken',
   )
   onOptionInputChanged(): void {
-    this.applyOption()
+    const ownerChanged: boolean = this.appliedSrc.length > 0 && this.appliedSrc !== this.src
+    this.applyOption(ownerChanged)
   }
 
   @Monitor('contentTransition')
@@ -143,10 +154,19 @@ export struct ImageKnifeProImageAdapter {
     if (!this.nativeRootAttached || this.nativeComponentId.length === 0) {
       return
     }
+    this.appliedTransition = this.contentTransition
     nativeNode.updateNodeContentTransition(this.nativeComponentId, this.contentTransition)
   }
 
-  private applyOption(): void {
+  private applyOption(ownerChanged: boolean = false): void {
+    // Identity swap on owner change: the native content must replace atomically instead of fading the
+    // previous work's bitmap into the new card (fresh nodes keep the existing OPACITY fade-in).
+    const transition: ContentTransitionType = ownerChanged ? ContentTransitionType.IDENTITY : this.contentTransition
+    if (this.nativeRootAttached && this.nativeComponentId.length > 0 && transition !== this.appliedTransition) {
+      this.appliedTransition = transition
+      nativeNode.updateNodeContentTransition(this.nativeComponentId, transition)
+    }
+    this.appliedSrc = this.src
     this.clearTimers()
     this.requestEpoch += 1
     const epoch: number = this.requestEpoch
@@ -207,6 +227,9 @@ export struct ImageKnifeProImageAdapter {
         }
         if (imageInfo.imageWidth > 0 && imageInfo.imageHeight > 0) {
           this.onImageInfo(imageInfo.imageWidth, imageInfo.imageHeight)
+          if (this.retainBitmap) {
+            galleryCoverBitmapCache.remember(this.src, option, this.signature)
+          }
         }
         this.markComplete(epoch)
         if (this.contentInputCurrent(epoch, inputKey) && this.requestId.length > 0 && imageInfo.requestId === this.requestId &&

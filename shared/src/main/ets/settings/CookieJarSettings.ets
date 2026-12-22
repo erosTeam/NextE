@@ -1,3 +1,4 @@
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { webview } from '@kit.ArkWeb'
@@ -539,6 +540,7 @@ export class CookieJarSettings {
         CookieJarSettings.applyFromHeader(serialized)
       }
       CookieJarSettings.syncAuthState(false)
+      if (TestLayoutIsolation.catalogEnabled()) return
       await SiteModeSettings.reconcileActiveJar(context)
       await AccountListSettings.load(context)
       await AccountListSettings.recordActive(context)

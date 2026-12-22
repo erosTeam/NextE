@@ -9,6 +9,7 @@ import { UserTagStore } from '../state/UserTagStore'
 import { connectUserTagSignal, UserTagSignal } from '../state/UserTagSignal'
 import { connectListMode, ListModeState } from '../state/ListModeState'
 import { connectSearchAction } from '../state/SearchActionState'
+import { connectGalleryListReorder, GalleryListReorderState, ReorderPoseModifier } from '../state/GalleryListReorderState'
 import {
   connectTagTranslationSettings,
   TagTranslationSettingsState,
@@ -32,11 +33,14 @@ const CARD_TAG_LIMIT: number = 8
 @ComponentV2
 export struct GalleryCard {
   @Require @Param gallery: EhGallery;
+  @Param captionOnly: boolean = false;
   @Param selected: boolean = false;
   @Param transitionCoverId: string = '';
   // Current list content width (vp), measured by PullRefreshListScaffold after horizontal padding. This is
   // pane-local so fold/unfold and split-pane changes recompute in the same app process.
   @Param listContentWidth: number = 0;
+  // Stable reorder key for the Koma container-swap motion (empty disables part poses).
+  @Param reorderKey: string = '';
   // Reactive bump from the usertag loader; read while calculating chip colors after a late My Tags load.
   @Local tagSig: UserTagSignal = connectUserTagSignal();
   @Local tagTranslation: TagTranslationSettingsState = connectTagTranslationSettings();
@@ -44,7 +48,20 @@ export struct GalleryCard {
   // title/tags clipped and the meta foot-anchored (uniform list rhythm); ADAPTIVE → the row grows with its
   // content. Read reactively (@Trace) so flipping the setting re-lays the visible cards live.
   private listMode: ListModeState = connectListMode();
+  private reorder: GalleryListReorderState = connectGalleryListReorder();
   @Local coverSlotHeight: number = 0;
+
+  private coverReorderModifier(): ReorderPoseModifier {
+    return this.reorder.coverModifierFor(this.reorderKey, 0)
+  }
+
+  private imageReorderModifier(): ReorderPoseModifier {
+    return this.reorder.imageModifierFor(this.reorderKey, 0)
+  }
+
+  private titleReorderModifier(): ReorderPoseModifier {
+    return this.reorder.titleModifierFor(this.reorderKey)
+  }
 
   private coverWidth(): number {
     const contentWidth: number =
@@ -70,6 +87,10 @@ export struct GalleryCard {
   private activeCoverHeight(): number {
     if (!this.listMode.fixedHeight && this.coverSlotHeight > 0) {
       return this.coverSlotHeight
+    }
+    const synced: number = this.reorder.coverHeightFor(this.reorderKey)
+    if (!this.listMode.fixedHeight && synced > 0) {
+      return synced
     }
     return this.coverHeight()
   }
@@ -173,7 +194,145 @@ export struct GalleryCard {
     }
   }
 
-  build() {
+  @Builder
+  private ListInfo() {
+    Column({ space: ThemeConstants.SPACE_XS }) {
+      Text(this.gallery.title())
+        .fontSize(ThemeConstants.FONT_SIZE_BODY)
+        .fontColor($r('sys.color.font_primary'))
+        .lineHeight(ThemeConstants.LINE_HEIGHT_TITLE)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .id(this.reorderKey.length > 0 ? `${this.reorderKey}:title` : '')
+        .attributeModifier(this.titleReorderModifier())
+
+      if (this.gallery.displayUploader().length > 0) {
+        Text(this.gallery.displayUploader())
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .onClick(() => {
+            connectSearchAction().publishUploader(this.gallery.displayUploader())
+          })
+      } else if (this.gallery.favNote.length === 0) {
+        Text('')
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .width('100%')
+      }
+      // The name can arrive after the card is visible. Keep the user's note visible in either state.
+      if (this.gallery.favNote.length > 0) {
+        Text($r('app.string.gallery_fav_note', this.gallery.favNote))
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor($r('sys.color.font_emphasize'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+      }
+
+      // Middle (tags). FIXED: the tag block fills the uniform row's slack and CLIPS overflow so the row
+      // stays one cover height with the meta foot-anchored (eros_fe's fixed-height tag waterfall truncates
+      // the same way). ADAPTIVE: the tags float centered between two springs (eros_fe's two Spacers) and
+      // the card grows to fit every wrapped row.
+      if (this.listMode.fixedHeight) {
+        Column() {
+          this.tagChips()
+        }
+        .width('100%')
+        .layoutWeight(1)
+        .clip(true)
+        .alignItems(HorizontalAlign.Start)
+      } else {
+        Blank()
+        this.tagChips()
+        Blank()
+      }
+      // Meta row 1 — rating stars (left, fills) · favcat heart · translated-language + page count.
+      // eros_fe puts the favcat heart here (between rating and filecount), shows stars only (no number).
+      Row({ space: ThemeConstants.SPACE_XS }) {
+        // eros_fe StaticRatingBar (gallery_item.dart:478-482): stars tinted by colorRatingMap[colorRating]
+        // (community orange / personal-rating variant), NOT system yellow. RatingStars is an intrinsic
+        // 5-star cluster (width = 5·starSize), so the bar stays tight like eros_fe — no layoutWeight spread.
+        RatingStars({
+          rating: this.gallery.ratingFallBack,
+          colorRating: this.gallery.colorRating,
+          starSize: 16,
+        })
+        Blank()
+        if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
+          SymbolGlyph($r('sys.symbol.heart_fill'))
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .fontColor([
+              this.gallery.favcat.length > 0
+                ? EhConstants.favCatColor(this.gallery.favcat)
+                : ThemeConstants.FAV_HEART_DEFAULT,
+            ])
+        }
+        if (this.gallery.translated.length > 0) {
+          Text(this.gallery.translated)
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .fontColor($r('sys.color.font_tertiary'))
+        }
+        Text(`${this.gallery.fileCount}P`)
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      // Meta row 2 — category badge (left, solid, white text), post date (right).
+      Row() {
+        if (this.gallery.category.length > 0) {
+          Text(this.gallery.category)
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(ThemeConstants.TEXT_ON_BRAND)
+            .backgroundColor(EhConstants.categoryColor(this.gallery.category))
+            .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
+            .padding({
+              left: ThemeConstants.SPACE_SM,
+              right: ThemeConstants.SPACE_SM,
+              top: 3,
+              bottom: 3,
+            })
+        }
+        Blank()
+        Text(this.gallery.postTime)
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor($r('sys.color.font_tertiary'))
+          // Expunged/replaced galleries show a struck-through date (eros_fe PostTime lineThrough).
+          .decoration({
+            type: this.gallery.expunged
+              ? TextDecorationType.LineThrough
+              : TextDecorationType.None,
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .layoutWeight(1)
+    .alignItems(HorizontalAlign.Start)
+    .padding({
+      left: ThemeConstants.SPACE_SM,
+      right: ThemeConstants.SPACE_MD,
+      top: ThemeConstants.SPACE_SM,
+      bottom: ThemeConstants.SPACE_SM,
+    })
+    // FIXED → pin every row to eros_fe's kFixedHeight rhythm (min=max);
+    // ADAPTIVE → floor at a responsive cover slot height so sparse cards don't collapse, but grow past it
+    // for a 2-line title + wrapped tags. The cover stays in its slot instead of driving row height.
+    .constraintSize(
+      this.listMode.fixedHeight
+        ? {
+            minHeight: ThemeConstants.LIST_CARD_FIXED_HEIGHT,
+            maxHeight: ThemeConstants.LIST_CARD_FIXED_HEIGHT,
+          }
+        : { minHeight: this.adaptiveMinHeight() },
+    )
+  }
+
+  @Builder
+  private FullCard() {
     // Flex with ItemAlign.Stretch: the text column defines the card height (its content, responsive min).
     // The cover itself is an explicit slot; otherwise a very tall EH cover can feed intrinsic height back
     // into the row before the right column's fixed-height constraint settles.
@@ -182,6 +341,8 @@ export struct GalleryCard {
       // real container height after tags/title have laid out. The thumbnail still receives explicit numbers.
       Stack({ alignContent: Alignment.Center }) {
         EhThumbnail({
+          retainCoverBitmap: true,
+          imageLayoutModifier: this.imageReorderModifier(),
           url: this.gallery.thumbUrl,
           thumbWidth: this.coverWidth(),
           thumbHeight: this.activeCoverHeight(),
@@ -196,6 +357,8 @@ export struct GalleryCard {
         })
       }
       .width(this.coverWidth())
+      .id(this.reorderKey.length > 0 ? `${this.reorderKey}:cover` : '')
+      .attributeModifier(this.coverReorderModifier())
       .onAreaChange((_oldArea: Area, area: Area) => {
         if (this.listMode.fixedHeight) {
           return
@@ -205,145 +368,22 @@ export struct GalleryCard {
           this.coverSlotHeight = height
         }
       })
-      Column({ space: ThemeConstants.SPACE_XS }) {
-        Text(this.gallery.title())
-          .fontSize(ThemeConstants.FONT_SIZE_BODY)
-          .fontColor($r('sys.color.font_primary'))
-          .lineHeight(ThemeConstants.LINE_HEIGHT_TITLE)
-          .maxLines(2)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-
-        if (this.gallery.displayUploader().length > 0) {
-          Text(this.gallery.displayUploader())
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .onClick(() => {
-              connectSearchAction().publishUploader(this.gallery.displayUploader())
-            })
-        } else if (this.gallery.favNote.length === 0) {
-          Text('')
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .width('100%')
-        }
-        // The name can arrive after the card is visible. Keep the user's note visible in either state.
-        if (this.gallery.favNote.length > 0) {
-          Text($r('app.string.gallery_fav_note', this.gallery.favNote))
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_emphasize'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .width('100%')
-        }
-
-        // Middle (tags). FIXED: the tag block fills the uniform row's slack and CLIPS overflow so the row
-        // stays one cover height with the meta foot-anchored (eros_fe's fixed-height tag waterfall truncates
-        // the same way). ADAPTIVE: the tags float centered between two springs (eros_fe's two Spacers) and
-        // the card grows to fit every wrapped row.
-        if (this.listMode.fixedHeight) {
-          Column() {
-            this.tagChips()
-          }
-          .width('100%')
-          .layoutWeight(1)
-          .clip(true)
-          .alignItems(HorizontalAlign.Start)
-        } else {
-          Blank()
-          this.tagChips()
-          Blank()
-        }
-        // Meta row 1 — rating stars (left, fills) · favcat heart · translated-language + page count.
-        // eros_fe puts the favcat heart here (between rating and filecount), shows stars only (no number).
-        Row({ space: ThemeConstants.SPACE_XS }) {
-          // eros_fe StaticRatingBar (gallery_item.dart:478-482): stars tinted by colorRatingMap[colorRating]
-          // (community orange / personal-rating variant), NOT system yellow. RatingStars is an intrinsic
-          // 5-star cluster (width = 5·starSize), so the bar stays tight like eros_fe — no layoutWeight spread.
-          RatingStars({
-            rating: this.gallery.ratingFallBack,
-            colorRating: this.gallery.colorRating,
-            starSize: 16,
-          })
-          Blank()
-          if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
-            SymbolGlyph($r('sys.symbol.heart_fill'))
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontColor([
-                this.gallery.favcat.length > 0
-                  ? EhConstants.favCatColor(this.gallery.favcat)
-                  : ThemeConstants.FAV_HEART_DEFAULT,
-              ])
-          }
-          if (this.gallery.translated.length > 0) {
-            Text(this.gallery.translated)
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontColor($r('sys.color.font_tertiary'))
-          }
-          Text(`${this.gallery.fileCount}P`)
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_secondary'))
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        // Meta row 2 — category badge (left, solid, white text), post date (right).
-        Row() {
-          if (this.gallery.category.length > 0) {
-            Text(this.gallery.category)
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(ThemeConstants.TEXT_ON_BRAND)
-              .backgroundColor(EhConstants.categoryColor(this.gallery.category))
-              .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
-              .padding({
-                left: ThemeConstants.SPACE_SM,
-                right: ThemeConstants.SPACE_SM,
-                top: 3,
-                bottom: 3,
-              })
-          }
-          Blank()
-          Text(this.gallery.postTime)
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_tertiary'))
-            // Expunged/replaced galleries show a struck-through date (eros_fe PostTime lineThrough).
-            .decoration({
-              type: this.gallery.expunged
-                ? TextDecorationType.LineThrough
-                : TextDecorationType.None,
-            })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-      }
-      .layoutWeight(1)
-      .alignItems(HorizontalAlign.Start)
-      .padding({
-        left: ThemeConstants.SPACE_SM,
-        right: ThemeConstants.SPACE_MD,
-        top: ThemeConstants.SPACE_SM,
-        bottom: ThemeConstants.SPACE_SM,
-      })
-      // FIXED → pin every row to eros_fe's kFixedHeight rhythm (min=max);
-      // ADAPTIVE → floor at a responsive cover slot height so sparse cards don't collapse, but grow past it
-      // for a 2-line title + wrapped tags. The cover stays in its slot instead of driving row height.
-      .constraintSize(
-        this.listMode.fixedHeight
-          ? {
-              minHeight: ThemeConstants.LIST_CARD_FIXED_HEIGHT,
-              maxHeight: ThemeConstants.LIST_CARD_FIXED_HEIGHT,
-            }
-          : { minHeight: this.adaptiveMinHeight() },
-      )
+      this.ListInfo()
     }
     .width('100%')
     .borderRadius(ThemeConstants.RADIUS_MD)
-    .clip(true)
     .backgroundColor(
       this.selected
         ? $r('app.color.navigation_item_selected')
         : $r('app.color.card_background'),
     )
+  }
+
+  build() {
+    if (this.captionOnly) {
+      this.ListInfo()
+    } else {
+      this.FullCard()
+    }
   }
 }

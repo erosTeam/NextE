@@ -73,6 +73,10 @@ export class GalleryListViewModel {
   // Stable ref; LazyForEach subscribes to its listeners directly, so NOT @Trace.
   dataSource: GalleryCoverPrefetchDataSource = new GalleryCoverPrefetchDataSource()
   @Trace itemCount: number = 0
+  // Bumped each time the whole list is replaced (first page commit, refresh, filter/sort rebuild).
+  // List items read it as their entrance group token so a new population animates once, while
+  // paging appends and scrolling reuse leave it alone.
+  @Trace populationVersion: number = 0
   @Trace isLoading: boolean = false
   @Trace isLoadingMore: boolean = false
   @Trace hasMore: boolean = true
@@ -386,6 +390,7 @@ export class GalleryListViewModel {
     const renderVersion: number = this.cacheRenderVersion
     this.dataSource.setData(rows)
     this.itemCount = this.dataSource.totalCount()
+    this.populationVersion = this.populationVersion + 1
     this.nextGid = cached.nextGid
     this.prevGid = cached.prevGid
     this.maxPage = cached.maxPage
@@ -419,6 +424,7 @@ export class GalleryListViewModel {
     }
     this.dataSource.setData(translated)
     this.itemCount = this.dataSource.totalCount()
+    this.populationVersion = this.populationVersion + 1
     if (cacheSnapshot !== null) {
       const snapshot: GalleryList = cacheSnapshot.copy()
       snapshot.gallerys = translated
@@ -451,6 +457,7 @@ export class GalleryListViewModel {
       }
       this.dataSource.setData(translated)
       this.itemCount = this.dataSource.totalCount()
+      this.populationVersion = this.populationVersion + 1
       if (saveCache) {
         const snapshot: GalleryList = visibleList.copy()
         snapshot.gallerys = translated
@@ -463,6 +470,7 @@ export class GalleryListViewModel {
     }
     this.dataSource.setData(displayRows)
     this.itemCount = this.dataSource.totalCount()
+    this.populationVersion = this.populationVersion + 1
     if (connectTagTranslationSettings().enabled) {
       this.translateCachedRowsLater(displayRows, renderVersion, run, saveCache ? visibleList : null)
     } else if (saveCache) {

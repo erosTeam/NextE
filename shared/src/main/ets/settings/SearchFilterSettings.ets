@@ -1,3 +1,4 @@
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { connectSearchFilter } from '../state/SearchFilterState'
@@ -83,6 +84,7 @@ export class SearchFilterSettings {
   private static readonly persistScheduler: SearchFilterPersistScheduler = new SearchFilterPersistScheduler()
 
   static async restore(context: common.UIAbilityContext): Promise<void> {
+    if (TestLayoutIsolation.catalogEnabled()) return
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
@@ -115,6 +117,7 @@ export class SearchFilterSettings {
 
   /** Queue the newest filter snapshot; live text edits share one durable write instead of flushing each key. */
   static persist(context: common.UIAbilityContext): void {
+    if (TestLayoutIsolation.catalogEnabled()) return
     const serialized: string = SearchFilterSettings.serializedCurrent()
     SearchFilterSettings.persistScheduler.schedule(
       (): Promise<void> => SearchFilterSettings.writeSerialized(context, serialized),
@@ -123,6 +126,7 @@ export class SearchFilterSettings {
 
   /** Force the latest known snapshot durable before leaving the filter/search surface. */
   static async flush(context: common.UIAbilityContext): Promise<void> {
+    if (TestLayoutIsolation.catalogEnabled()) return
     SearchFilterSettings.persist(context)
     await SearchFilterSettings.persistScheduler.flush()
   }
@@ -144,6 +148,7 @@ export class SearchFilterSettings {
   }
 
   private static async writeSerialized(context: common.UIAbilityContext, serialized: string): Promise<void> {
+    if (TestLayoutIsolation.catalogEnabled()) return
     try {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,

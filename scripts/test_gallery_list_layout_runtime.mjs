@@ -67,6 +67,7 @@ function fixture(reply, profileReady = true, galleryData = null) {
       getText: url => get(url, false), getTextOnce: url => get(url, true),
     }) } }
     if (name === '../services/EhAppProfileService') return { EhAppProfileService: { ensureSelected: async () => profileReady, listFailure: () => new errors.EhError(errors.EhErrorKind.RateLimited, 'fixture profile rate limit') } }
+    if (name === '../settings/TestLayoutIsolation') return actual('shared/src/main/ets/settings/TestLayoutIsolation.ets')
     if (name === './EhError') return errors
     if (name === './EhApiPhpService') return { EhApiPhpService: { galleryData } }
     if (name === './EhErrorClassifier') return classifier

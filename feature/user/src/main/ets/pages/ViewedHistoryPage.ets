@@ -1,5 +1,5 @@
 import { common } from '@kit.AbilityKit'
-import { ComponentContent } from '@kit.ArkUI'
+import { ComponentContent, UIContext } from '@kit.ArkUI'
 import { BottomBuilderShowType, HdsNavDestination } from '@kit.UIDesignKit'
 import {
   AppStrings,
@@ -22,6 +22,9 @@ import {
   immersiveTitleBarOpts,
   GalleryDetailTransitionCoordinator,
   SwipeDeleteAction,
+  GalleryListReorderState,
+  connectGalleryListReorder,
+  ReorderRect,
 } from 'shared'
 import {
   ViewedHistoryDayGroup,
@@ -56,6 +59,19 @@ export struct ViewedHistoryPage {
   // Window coordinate of the List viewport. Group rectangles from Scroller are relative to this
   // viewport, so this is the only conversion needed to compare them with the HDS pin surface.
   private historyListGlobalY: number = -1
+  // Continuous list reorder motion: a survivor of a data change is moved from its old measured window
+  // position to the new one; a fresh item fades in at its landing spot. Shared coordinator, so the
+  // same stagger/speed profile and settle window as every other gallery list (see MotionPolicy).
+  private listReorder: GalleryListReorderState = connectGalleryListReorder();
+  // Rolling snapshot of every mounted row's window position, keyed by stable gallery id. Refreshed
+  // when scrolling rests and after each reorder, so it is the "before" geometry for the next change.
+  private reorderBaseline: Map<string, ReorderRect> = new Map<string, ReorderRect>();
+  // Only measure/animate while the destination is on screen; a reload that happens behind the
+  // detail page must not measure hidden geometry or move rows nobody can see.
+  private historyVisible: boolean = false;
+  // Latest scheduled reorder wins: a newer population change supersedes an older pending tick so one
+  // data change never plays the same movement twice.
+  private reorderSeq: number = 0;
 
   aboutToAppear(): void {
     this.resetPinnedDayHeader()
@@ -70,6 +86,108 @@ export struct ViewedHistoryPage {
       clearTimeout(this.dayRolloverTimer)
       this.dayRolloverTimer = -1
     }
+  }
+
+  // Measure every currently mounted history row's window position under its stable gallery id. Rows
+  // that are virtualized off-screen are not mounted, so they have no measurable origin and are skipped.
+  // Day headers participate under their own stable key (day:<YYYY-MM-DD>), as Koma moves the date
+  // label with its rows when a record crosses days.
+  private measureOne(id: string, key: string, ui: UIContext, out: Map<string, ReorderRect>): void {
+    try {
+      const info = ui.getComponentUtils().getRectangleById(id)
+      const width: number = ui.px2vp(info.size.width)
+      const height: number = ui.px2vp(info.size.height)
+      if (width <= 0 || height <= 0) {
+        return
+      }
+      out.set(key, {
+        x: ui.px2vp(info.windowOffset.x),
+        y: ui.px2vp(info.windowOffset.y),
+      })
+    } catch (_error) {
+      // Not mounted (virtualized). Skip; it has no measurable origin.
+    }
+  }
+
+  private historyDayKey(dayKey: string): string {
+    return `${this.galleryDetailTransitionScope}:day:${dayKey}`
+  }
+
+  // Reorder pose keys are namespaced with this page's transition scope: the reorder coordinator is
+  // shared across every list in the process, and the same gallery can be mounted here and in the
+  // retained home/favorites pages at once.
+  private historyRowKey(gid: string): string {
+    return `${this.galleryDetailTransitionScope}:row:${gid}`
+  }
+
+  private historyDayHeaderId(dayKey: string): string {
+    return `history-day-${dayKey}`
+  }
+
+  private measureVisibleHistory(): Map<string, ReorderRect> {
+    const out: Map<string, ReorderRect> = new Map<string, ReorderRect>()
+    const ui: UIContext = this.getUIContext()
+    this.vm.dayGroups.forEach((group: ViewedHistoryDayGroup) => {
+      this.measureOne(this.historyDayHeaderId(group.key), this.historyDayKey(group.key), ui, out)
+      group.dataSource.getAll().forEach((row: ViewedHistoryListRow) => {
+        const g: EhGallery = row.gallery
+        this.measureOne(this.galleryDetailSourceId(g), this.historyRowKey(g.gid), ui, out)
+      })
+    })
+    return out
+  }
+
+  private refreshReorderBaseline(): void {
+    this.reorderBaseline = this.measureVisibleHistory()
+  }
+
+  // New visible order across day groups, used for the staggered start rank only.
+  private reorderRankOf(): (key: string) => number {
+    const order: Map<string, number> = new Map<string, number>()
+    let rank: number = 0
+    this.vm.dayGroups.forEach((group: ViewedHistoryDayGroup) => {
+      order.set(this.historyDayKey(group.key), rank)
+      rank++
+      group.dataSource.getAll().forEach((row: ViewedHistoryListRow) => {
+        order.set(this.historyRowKey(row.gallery.gid), rank)
+        rank++
+      })
+    })
+    return (key: string): number => {
+      const r: number | undefined = order.get(key)
+      return r === undefined ? 0 : r
+    }
+  }
+
+  // Compare the geometry stored before the data change with the freshly laid-out geometry: survivors
+  // spring from their old spot to the new one, fresh ids fade in at their landing spot. Deferred one
+  // tick so the new layout has been measured. A first load (no baseline) fades nothing in.
+  private scheduleHistoryReorder(): void {
+    const before: Map<string, ReorderRect> = this.reorderBaseline
+    this.reorderSeq = this.reorderSeq + 1
+    const seq: number = this.reorderSeq
+    setTimeout(() => {
+      if (seq !== this.reorderSeq) {
+        return
+      }
+      if (!this.historyVisible) {
+        // Reload happened behind another destination: leave the last visible baseline alone; the
+        // next onShown re-measures once the destination is back at rest.
+        return
+      }
+      const after: Map<string, ReorderRect> = this.measureVisibleHistory()
+      if (before.size > 0 && after.size > 0) {
+        this.listReorder.apply(this.getUIContext(), before, after, this.reorderRankOf())
+      }
+      this.reorderBaseline = after
+    }, 0)
+  }
+
+  // A new population (first page, refresh, day-group rebuild, row removal) replaced the rows: the
+  // survivors move in place, fresh ids fade in. Paging appends do not bump the version.
+  @Monitor('vm.populationVersion')
+  private onHistoryPopulationReorder(): void {
+    this.scheduleHistoryReorder()
   }
 
   private ctx(): common.UIAbilityContext {
@@ -214,6 +332,15 @@ export struct ViewedHistoryPage {
     this.syncPinnedDayHeader()
   }
 
+  // Refresh the "before" geometry once scrolling rests, so the next data change measures from the
+  // current window positions. Idle only; never per-frame work.
+  private handleHistoryDidScroll(offset: number, state: ScrollState): void {
+    this.onHistoryDidScroll(offset)
+    if (state === ScrollState.Idle) {
+      this.refreshReorderBaseline()
+    }
+  }
+
   private resetPinnedDayHeader(): void {
     this.pinnedDayHeaderState.visible = false
   }
@@ -348,6 +475,7 @@ export struct ViewedHistoryPage {
                 }
               }
               .id(this.galleryDetailSourceId(row.gallery))
+              .attributeModifier(this.listReorder.modifierFor(this.historyRowKey(row.gallery.gid)))
               .swipeAction({
                 end: () => {
                   this.DeleteSwipe(row.gallery.gid)
@@ -375,6 +503,8 @@ export struct ViewedHistoryPage {
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontWeight(FontWeight.Bold)
         .fontColor(ThemeConstants.BRAND_PRIMARY)
+      .id(this.historyDayHeaderId(group.key))
+      .attributeModifier(this.listReorder.modifierFor(this.historyDayKey(group.key)))
       .width('100%')
       .padding({
         left: ThemeConstants.SPACE_SM,
@@ -421,8 +551,8 @@ export struct ViewedHistoryPage {
           onReachEnd: () => {
             this.vm.loadMore()
           },
-          onDidScroll: (offset: number, _state: ScrollState) => {
-            this.onHistoryDidScroll(offset)
+          onDidScroll: (offset: number, state: ScrollState) => {
+            this.handleHistoryDidScroll(offset, state)
           },
           onListAreaChange: (area: Area) => {
             this.onHistoryListArea(area)
@@ -447,6 +577,16 @@ export struct ViewedHistoryPage {
       this.refreshCurrentDay()
       this.scheduleCurrentDayRefresh()
       this.vm.reloadIfChanged(this.history.revision)
+    })
+    // Measure and animate only once the destination is fully shown: during the pop transition the
+    // list is still moving, so a measurement there would not be the resting position.
+    .onShown(() => {
+      this.historyVisible = true
+      this.refreshReorderBaseline()
+    })
+    .onHidden(() => {
+      this.historyVisible = false
+      this.reorderSeq = this.reorderSeq + 1
     })
   }
 }

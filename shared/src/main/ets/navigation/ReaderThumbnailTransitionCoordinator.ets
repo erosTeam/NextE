@@ -3,6 +3,7 @@ import { image } from '@kit.ImageKit'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import { EhGalleryImage } from '../model/EhGalleryImage'
 import { ReaderParams } from '../model/RouteParams'
+import { appMotion, AppMotionProfile } from '../state/MotionSettings'
 import { connectGalleryDetailTransitionSettings } from '../state/GalleryDetailTransitionSettingsState'
 import {
   connectReaderThumbnailTransition,
@@ -12,6 +13,7 @@ import { ThemeConstants } from '../theme/ThemeConstants'
 import { ReaderTrialEntryRelay, ReaderTrialEntrySource } from './ReaderTrialEntryRelay'
 
 const READER_THUMBNAIL_FLIGHT_DURATION_MS: number = 300
+const READER_NEIGHBOR_REVEAL_DURATION_MS: number = 140
 const READER_OPEN_CONTENT_HANDOFF_FRACTION: number = 0.22
 const READER_CLOSE_TARGET_HANDOFF_START: number = 0.55
 const READER_CLOSE_TARGET_HANDOFF_END: number = 0.90
@@ -72,9 +74,25 @@ class ReaderSnapshotCapture {
   }
 }
 
+/**
+ * One shared speed clock for every Reader thumbnail flight segment. The profile is
+ * read once when a flight starts (not per frame) so changing the speed setting
+ * cannot jump an already-running transition. The ratio between segments is kept
+ * identical to the base motion so the handoff stays on the same spatial progress.
+ */
+function readerFlightProfile(): AppMotionProfile {
+  return appMotion()
+}
+
+function readerFlightDuration(motion: AppMotionProfile): number {
+  return motion.duration(READER_THUMBNAIL_FLIGHT_DURATION_MS)
+}
+
 /** Coordinates the real thumbnail node with one root-level Reader flight proxy. */
 export class ReaderThumbnailTransitionCoordinator {
   private static scopeSeed: number = 0
+  static readonly DIRECT_KIND_BUTTON: string = 'button'
+  static readonly DIRECT_KIND_CARD: string = 'card'
 
   static allocateScope(owner: string): string {
     ReaderThumbnailTransitionCoordinator.scopeSeed += 1
@@ -93,15 +111,24 @@ export class ReaderThumbnailTransitionCoordinator {
     return 'reader_key_surface'
   }
 
+  // Both rails translate their parent for handedness. The centered rail also translates vertically.
+  // Sample both axes together on entry, while waiting for layout and again at the return handoff.
+  private static windowPositionPx(ui: UIContext, id: string, kind: string,
+    layoutX: number, layoutY: number): [number, number] {
+    if (kind !== ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON) return [layoutX, layoutY]
+    const position = ui.getFrameNodeById(id)?.getPositionToWindowWithTransform()
+    if (!position || !Number.isFinite(position.x) || !Number.isFinite(position.y)) {
+      throw new Error('Missing read button position')
+    }
+    return [ui.vp2px(position.x), ui.vp2px(position.y)]
+  }
+
   static currentTargetLayoutKey(uiContext: UIContext): string {
     const transition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition()
     if (transition.sourceScope.length === 0) {
       return ''
     }
-    const targetId: string = ReaderThumbnailTransitionCoordinator.sourceId(
-      transition.sourceScope,
-      transition.currentIndex,
-    )
+    const targetId: string = transition.closeTargetComponentId()
     try {
       const targetRect = uiContext.getComponentUtils().getRectangleById(targetId)
       const proxyHostRect = uiContext.getComponentUtils().getRectangleById(
@@ -115,7 +142,9 @@ export class ReaderThumbnailTransitionCoordinator {
       ) {
         return ''
       }
-      return `${Math.round(targetRect.windowOffset.x)},${Math.round(targetRect.windowOffset.y)},` +
+      const painted = ReaderThumbnailTransitionCoordinator.windowPositionPx(uiContext, targetId,
+        transition.directSurfaceKind, targetRect.windowOffset.x, targetRect.windowOffset.y)
+      return `${Math.round(painted[0])},${Math.round(painted[1])},` +
         `${Math.round(targetRect.size.width)},${Math.round(targetRect.size.height)};` +
         `${Math.round(proxyHostRect.windowOffset.x)},${Math.round(proxyHostRect.windowOffset.y)},` +
         `${Math.round(proxyHostRect.size.width)},${Math.round(proxyHostRect.size.height)}`
@@ -205,6 +234,50 @@ export class ReaderThumbnailTransitionCoordinator {
     }
   }
 
+  /** Captures a wrapper snapshot cropped to the visible source rectangle (HDS activity padding). */
+  private static captureSourceImageRegion(
+    uiContext: UIContext,
+    componentId: string,
+    inset: number,
+    materialOnly: boolean = false,
+  ): image.PixelMap | undefined {
+    if (inset <= 0) {
+      return ReaderThumbnailTransitionCoordinator.captureSourceImage(uiContext, componentId)
+    }
+    try {
+      const rect = uiContext.getComponentUtils().getRectangleById(componentId)
+      const insetPx: number = Math.round(uiContext.vp2px(inset))
+      const left: number = insetPx
+      const top: number = insetPx
+      const right: number = Math.round(rect.size.width) - insetPx
+      const bottom: number = Math.round(rect.size.height) - insetPx
+      if (right <= left || bottom <= top) {
+        return undefined
+      }
+      // The bottom content padding below the label is clear of glyphs and the capsule rim.
+      // Stretch only that material sample, never the type or the icon.
+      if (materialOnly) {
+        const center = Math.round((left + right) / 2)
+        const pad = Math.round(uiContext.vp2px(ThemeConstants.SPACE_XS))
+        return uiContext.getComponentSnapshot().getSync(componentId, {
+          waitUntilRenderFinished: true,
+          region: { left: center - pad, right: center + pad, top: bottom - pad * 2, bottom: bottom - pad },
+        })
+      }
+      return uiContext.getComponentSnapshot().getSync(componentId, {
+        waitUntilRenderFinished: true,
+        region: { left: left, top: top, right: right, bottom: bottom },
+      })
+    } catch (error) {
+      DiagnosticLogger.info(
+        'reader-transition',
+        'source_snapshot_failed',
+        `component=${componentId} error=${error}`,
+      )
+      return undefined
+    }
+  }
+
   private static readerSnapshotRegion(
     uiContext: UIContext,
     componentId: string,
@@ -278,6 +351,26 @@ export class ReaderThumbnailTransitionCoordinator {
     if (!transition.openingHandoff()) {
       return
     }
+    const motion: AppMotionProfile = readerFlightProfile()
+    if (transition.isDirectSurface()) {
+      // The root proxy is the only owner above the already observed Reader frame. Fade it out so
+      // the first real frame is revealed without an empty or duplicated frame.
+      const directHandoffDuration: number = motion.duration(
+        ThemeConstants.ANIM_DURATION * READER_OPEN_CONTENT_HANDOFF_FRACTION,
+      )
+      uiContext.animateTo({
+        duration: directHandoffDuration,
+        curve: Curve.EaseOut,
+        onFinish: () => {
+          if (transition.finishOpeningHandoff()) {
+            DiagnosticLogger.info('reader-transition', 'open_finished_direct', `index=${transition.currentIndex}`)
+          }
+        },
+      }, () => {
+        transition.startDirectOpeningHandoff()
+      })
+      return
+    }
     if (transition.closeProxyOwnedByRoot()) {
       // onComplete can precede the first painted original. Compose the full
       // opacity Reader image for one frame under the still-opaque outer
@@ -299,8 +392,11 @@ export class ReaderThumbnailTransitionCoordinator {
     // Keep the decoded image above an opaque thumbnail placeholder while it fades in. This makes
     // Image.onComplete's early callback harmless: an unpainted Image node is transparent, so it
     // cannot expose the black Reader canvas before its first bitmap reaches the display.
+    const handoffDuration: number = motion.duration(
+      ThemeConstants.ANIM_DURATION * READER_OPEN_CONTENT_HANDOFF_FRACTION,
+    )
     uiContext.animateTo({
-      duration: ThemeConstants.ANIM_DURATION * READER_OPEN_CONTENT_HANDOFF_FRACTION,
+      duration: handoffDuration,
       curve: Curve.EaseOut,
       onFinish: () => {
         if (transition.finishOpeningHandoff()) {
@@ -430,6 +526,119 @@ export class ReaderThumbnailTransitionCoordinator {
     }
   }
 
+  static usesVerticalMaterialSource(kind: string, inset: number, width: number, height: number): boolean {
+    return kind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON && inset > 0 && height > width
+  }
+
+  /**
+   * Opens Reader from one existing visible control (the detail Read button or a completed
+   * download card). No source candidate, off-screen geometry or snapshot failure falls back to
+   * the normal animated route, so URL/deep-link/continuation entries are never routed here.
+   */
+  static openDirect(
+    uiContext: UIContext,
+    componentId: string,
+    labelId: string,
+    kind: string,
+    tint: ResourceColor,
+    radius: number,
+    inset: number,
+    galleryId: string,
+    index: number,
+    image: EhGalleryImage,
+    params: ReaderParams,
+    openReader: (animated: boolean) => void,
+  ): void {
+    const transition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition()
+    transition.reset()
+    const isCard: boolean = kind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD
+    const isButton: boolean = kind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON
+    if (
+      !connectGalleryDetailTransitionSettings().readerThumbnailEnabled ||
+      componentId.length === 0 || (!isCard && !isButton) || (isButton && labelId.length === 0) ||
+      galleryId.length === 0 || params.gid !== galleryId || index < 0 || params.index !== index ||
+      !ReaderThumbnailTransitionCoordinator.componentAvailable(uiContext, componentId)
+    ) {
+      openReader(true)
+      return
+    }
+    try {
+      const rootRect = uiContext.getComponentUtils().getRectangleById('nexte-root-navigation')
+      const componentRect = uiContext.getComponentUtils().getRectangleById(componentId)
+      const rootWidth: number = uiContext.px2vp(rootRect.size.width)
+      const rootHeight: number = uiContext.px2vp(rootRect.size.height)
+      const insetPx: number = inset > 0 ? uiContext.vp2px(inset) : 0
+      const sourceWidthPx: number = componentRect.size.width - insetPx * 2
+      const sourceHeightPx: number = componentRect.size.height - insetPx * 2
+      const painted = ReaderThumbnailTransitionCoordinator.windowPositionPx(uiContext, componentId, kind,
+        componentRect.windowOffset.x, componentRect.windowOffset.y)
+      const sourceX: number = uiContext.px2vp(painted[0] + insetPx - rootRect.windowOffset.x)
+      const sourceY: number = uiContext.px2vp(painted[1] + insetPx - rootRect.windowOffset.y)
+      const sourceWidth: number = uiContext.px2vp(sourceWidthPx)
+      const sourceHeight: number = uiContext.px2vp(sourceHeightPx)
+      if (
+        rootWidth <= 0 || rootHeight <= 0 || sourceWidth <= 0 || sourceHeight <= 0 ||
+        sourceX < -1 || sourceY < -1 || sourceX + sourceWidth > rootWidth + 1 ||
+        sourceY + sourceHeight > rootHeight + 1
+      ) {
+        openReader(true)
+        return
+      }
+      // HDS uses brand-coloured glyphs. Keep their actual material behind them, excluding
+      // activity padding, instead of drawing them over a second plate of the same colour.
+      const materialSource = ReaderThumbnailTransitionCoordinator.usesVerticalMaterialSource(
+        kind, inset, sourceWidth, sourceHeight)
+      if (materialSource) {
+        transition.directMaterial = ReaderThumbnailTransitionCoordinator.captureSourceImageRegion(
+          uiContext, componentId, inset, true)
+      }
+      const sourceSnapshot = ReaderThumbnailTransitionCoordinator.captureSourceImage(
+        uiContext, isCard ? componentId : labelId)
+      if (sourceSnapshot === undefined) {
+        transition.reset()
+        openReader(true)
+        return
+      }
+      const entryImage: EhGalleryImage = image.copy()
+      if (entryImage.page !== index + 1) {
+        entryImage.page = index + 1
+      }
+      const scope: string = ReaderThumbnailTransitionCoordinator.allocateScope('direct')
+      transition.armDirect(
+        scope,
+        componentId,
+        kind,
+        tint,
+        galleryId,
+        index,
+        entryImage,
+        rootWidth,
+        rootHeight,
+        sourceX,
+        sourceY,
+        sourceWidth,
+        sourceHeight,
+        radius,
+        sourceSnapshot,
+        inset,
+        isButton ? sourceWidth : 0,
+        isButton ? sourceHeight : 0,
+      )
+      // The shared Reader has no local close proxy; the root overlay keeps the return flight.
+      transition.adoptRootCloseProxy()
+      DiagnosticLogger.info(
+        'reader-transition',
+        'direct_armed',
+        `gid=${galleryId} index=${index} kind=${kind} source=${componentId}`,
+      )
+      openReader(false)
+    } catch (error) {
+      transition.reset()
+      DiagnosticLogger.info('reader-transition', 'open_fallback', `${error}`)
+      openReader(true)
+    }
+  }
+
   /** Arms only a future return flight; ReaderEntryTransition remains the forward-flight owner. */
   static armSharedReturn(uiContext: UIContext, source: ReaderTrialEntrySource): boolean {
     const transition = connectReaderThumbnailTransition()
@@ -512,58 +721,64 @@ export class ReaderThumbnailTransitionCoordinator {
     // First render the proxy at the source rectangle with the real thumbnail already hidden. Start
     // the flight only on the next frame so no implicit source snapshot or opacity interpolation can
     // create a second copy.
-    uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
-      if (!transition.opening()) {
-        return
-      }
-      uiContext.animateTo({
-        duration: READER_THUMBNAIL_FLIGHT_DURATION_MS,
-        curve: Curve.Friction,
-        onFinish: () => {
-          if (!transition.opening()) {
-            return
-          }
-          if (!transition.finishOpeningFlight()) {
-            return
-          }
-          if (onProxyAtTarget !== null) {
-            // ReaderEntryTransition owns per-part opacity. Start its neighbour
-            // reveal only after this root proxy has reached the selected image.
-            const revealNeighbor = onProxyAtTarget
-            uiContext.animateTo({ duration: 140, curve: Curve.Linear }, (): void => {
-              revealNeighbor()
-            })
-          }
-          DiagnosticLogger.info(
-            'reader-transition',
-            'open_proxy_handoff_started',
-            `index=${transition.currentIndex}`,
-          )
-          // The Reader-owned placeholder and its loading/chrome layers render underneath the still
-          // opaque root proxy. On the next frame, remove only the root proxy; Reader is already
-          // interactive even if the full image takes seconds to decode.
-          uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
-            if (!transition.openingProxyHandoff()) {
+    const motion: AppMotionProfile = readerFlightProfile()
+    const flightDuration: number = readerFlightDuration(motion)
+    const scope = transition.sourceScope
+    transition.scheduleOpeningFlight((): void => {
+      uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
+        if (!transition.opening() || transition.sourceScope !== scope) return
+        uiContext.animateTo({
+          duration: flightDuration,
+          curve: Curve.Friction,
+          onFinish: () => {
+            if (!transition.opening()) {
               return
             }
-            const decodedHandoff: boolean = transition.finishOpeningProxyHandoff()
-            transition.markPresentationSettled(galleryId)
+            if (!transition.finishOpeningFlight()) {
+              return
+            }
+            if (onProxyAtTarget !== null) {
+              // ReaderEntryTransition owns per-part opacity. Start its neighbour
+              // reveal only after this root proxy has reached the selected image.
+              const revealNeighbor = onProxyAtTarget
+              uiContext.animateTo({
+                duration: motion.duration(READER_NEIGHBOR_REVEAL_DURATION_MS),
+                curve: Curve.Linear,
+              }, (): void => {
+                revealNeighbor()
+              })
+            }
             DiagnosticLogger.info(
               'reader-transition',
-              decodedHandoff ? 'open_content_handoff_started' : 'open_flight_finished_waiting',
+              'open_proxy_handoff_started',
               `index=${transition.currentIndex}`,
             )
-            if (decodedHandoff) {
-              ReaderThumbnailTransitionCoordinator.startOpeningHandoff(uiContext, transition)
-            }
-          }))
-        },
-      }, () => {
-        transition.startOpeningFlight()
-        DiagnosticLogger.info('reader-transition', 'open_flight_started',
-          `index=${transition.currentIndex}${diagnosticTrace.length > 0 ? ` ${diagnosticTrace}` : ''}`)
-      })
-    }))
+            // The Reader-owned placeholder and its loading/chrome layers render underneath the still
+            // opaque root proxy. On the next frame, remove only the root proxy; Reader is already
+            // interactive even if the full image takes seconds to decode.
+            uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
+              if (!transition.openingProxyHandoff()) {
+                return
+              }
+              const decodedHandoff: boolean = transition.finishOpeningProxyHandoff()
+              transition.markPresentationSettled(galleryId)
+              DiagnosticLogger.info(
+                'reader-transition',
+                decodedHandoff ? 'open_content_handoff_started' : 'open_flight_finished_waiting',
+                `index=${transition.currentIndex}`,
+              )
+              if (decodedHandoff) {
+                ReaderThumbnailTransitionCoordinator.startOpeningHandoff(uiContext, transition)
+              }
+            }))
+          },
+        }, () => {
+          transition.startOpeningFlight()
+          DiagnosticLogger.info('reader-transition', 'open_flight_started',
+            `index=${transition.currentIndex}${diagnosticTrace.length > 0 ? ` ${diagnosticTrace}` : ''}`)
+        })
+      }))
+    }, flightDuration)
   }
 
   static reverseOpening(
@@ -604,8 +819,9 @@ export class ReaderThumbnailTransitionCoordinator {
       if (!transition.openingReverse()) {
         return
       }
+      const motion: AppMotionProfile = readerFlightProfile()
       uiContext.animateTo({
-        duration: READER_THUMBNAIL_FLIGHT_DURATION_MS,
+        duration: readerFlightDuration(motion),
         curve: Curve.Friction,
         onFinish: () => {
           if (!transition.openingReverse()) {
@@ -662,13 +878,10 @@ export class ReaderThumbnailTransitionCoordinator {
       transition.reset()
       return false
     }
-    if (!transition.normalCloseReadyFor(galleryId)) {
+    if (!transition.closeAllowedFor(galleryId)) {
       return false
     }
-    const targetId: string = ReaderThumbnailTransitionCoordinator.sourceId(
-      transition.sourceScope,
-      currentIndex,
-    )
+    const targetId: string = transition.closeTargetComponentId()
     if (!ReaderThumbnailTransitionCoordinator.componentAvailable(uiContext, targetId)) {
       DiagnosticLogger.info(
         'reader-transition',
@@ -688,10 +901,13 @@ export class ReaderThumbnailTransitionCoordinator {
       const targetRect = uiContext.getComponentUtils().getRectangleById(targetId)
       const proxyHostRect = uiContext.getComponentUtils().getRectangleById(transition.closeProxyOwnedByRoot()
         ? 'nexte-root-navigation' : ReaderThumbnailTransitionCoordinator.closeProxyHostId())
-      targetX = uiContext.px2vp(targetRect.windowOffset.x - proxyHostRect.windowOffset.x)
-      targetY = uiContext.px2vp(targetRect.windowOffset.y - proxyHostRect.windowOffset.y)
-      targetWidth = uiContext.px2vp(targetRect.size.width)
-      targetHeight = uiContext.px2vp(targetRect.size.height)
+      const targetInset: number = transition.isDirectSurface() ? transition.directGeometryInset : 0
+      const painted = ReaderThumbnailTransitionCoordinator.windowPositionPx(uiContext, targetId,
+        transition.directSurfaceKind, targetRect.windowOffset.x, targetRect.windowOffset.y)
+      targetX = uiContext.px2vp(painted[0] - proxyHostRect.windowOffset.x) + targetInset
+      targetY = uiContext.px2vp(painted[1] - proxyHostRect.windowOffset.y) + targetInset
+      targetWidth = uiContext.px2vp(targetRect.size.width) - targetInset * 2
+      targetHeight = uiContext.px2vp(targetRect.size.height) - targetInset * 2
       proxyHostWidth = uiContext.px2vp(proxyHostRect.size.width)
       proxyHostHeight = uiContext.px2vp(proxyHostRect.size.height)
       if (transition.closeProxyOwnedByRoot()) transition.updateRootSize(proxyHostWidth, proxyHostHeight)
@@ -702,10 +918,24 @@ export class ReaderThumbnailTransitionCoordinator {
         transition.reset()
         return false
       }
+      if (
+        transition.isDirectSurface() &&
+        (targetX < -1 || targetY < -1 ||
+          targetX + targetWidth > proxyHostWidth + 1 ||
+          targetY + targetHeight > proxyHostHeight + 1)
+      ) {
+        DiagnosticLogger.info(
+          'reader-transition',
+          'direct_source_offscreen',
+          `index=${currentIndex} target=${targetId} local=${targetX},${targetY},${targetWidth},${targetHeight}`,
+        )
+        transition.reset()
+        return false
+      }
       DiagnosticLogger.info(
         'reader-transition',
         'close_target_measured',
-        `targetWindow=${Math.round(targetRect.windowOffset.x)},${Math.round(targetRect.windowOffset.y)} ` +
+        `targetWindow=${Math.round(painted[0])},${Math.round(painted[1])} ` +
           `proxyHostWindow=${Math.round(proxyHostRect.windowOffset.x)},` +
           `${Math.round(proxyHostRect.windowOffset.y)} ` +
           `local=${targetX},${targetY} size=${targetWidth},${targetHeight}`,
@@ -753,16 +983,25 @@ export class ReaderThumbnailTransitionCoordinator {
         readerStartHeight = 0
       }
     }
-    const closeTargetSnapshotComponentId: string =
-      ReaderThumbnailTransitionCoordinator.sourceSnapshotId(targetId)
-    const closeTargetSnapshotId: string = ReaderThumbnailTransitionCoordinator.componentAvailable(
-      uiContext,
-      closeTargetSnapshotComponentId,
-    )
-      ? closeTargetSnapshotComponentId
-      : targetId
-    const closeTargetSnapshot: image.PixelMap | undefined =
-      ReaderThumbnailTransitionCoordinator.captureSourceImage(uiContext, closeTargetSnapshotId)
+    let closeTargetSnapshot: image.PixelMap | undefined = undefined
+    if (transition.isDirectSurface()) {
+      closeTargetSnapshot = ReaderThumbnailTransitionCoordinator.captureSourceImageRegion(
+        uiContext,
+        targetId,
+        transition.directGeometryInset,
+      )
+    } else {
+      const closeTargetSnapshotComponentId: string =
+        ReaderThumbnailTransitionCoordinator.sourceSnapshotId(targetId)
+      const closeTargetSnapshotId: string = ReaderThumbnailTransitionCoordinator.componentAvailable(
+        uiContext,
+        closeTargetSnapshotComponentId,
+      )
+        ? closeTargetSnapshotComponentId
+        : targetId
+      closeTargetSnapshot =
+        ReaderThumbnailTransitionCoordinator.captureSourceImage(uiContext, closeTargetSnapshotId)
+    }
     if (readerSnapshot === undefined && closeTargetSnapshot === undefined) {
       DiagnosticLogger.info(
         'reader-transition',
@@ -780,6 +1019,9 @@ export class ReaderThumbnailTransitionCoordinator {
           `targetSnapshot=${closeTargetSnapshot !== undefined}`,
       )
     }
+    const targetRadius: number = transition.isDirectSurface()
+      ? transition.sourceRadius
+      : ThemeConstants.THUMB_RADIUS
     transition.prepareClose(
       targetId,
       currentIndex,
@@ -790,7 +1032,7 @@ export class ReaderThumbnailTransitionCoordinator {
       targetY,
       targetWidth,
       targetHeight,
-      ThemeConstants.THUMB_RADIUS,
+      targetRadius,
       readerSnapshot,
       readerSnapshot !== undefined && readerIntrinsicHeight > 0
         ? readerIntrinsicWidth / readerIntrinsicHeight
@@ -808,38 +1050,44 @@ export class ReaderThumbnailTransitionCoordinator {
         if (!transition.active() || transition.sourceComponentId !== targetId) {
           return
         }
+        const motion: AppMotionProfile = readerFlightProfile()
+        const flightDuration: number = readerFlightDuration(motion)
         DiagnosticLogger.info('reader-transition', 'close_proxy_prepared', `index=${currentIndex}`)
-        uiContext.animateTo({
-          duration: READER_THUMBNAIL_FLIGHT_DURATION_MS,
-          curve: Curve.Friction,
-          onFinish: () => {
-            DiagnosticLogger.info('reader-transition', 'close_finished', `index=${currentIndex}`)
-            if (!transition.finishClosingFlight()) {
+        const live = transition.closeOnLiveButton()
+        const finish = (): void => {
+          DiagnosticLogger.info('reader-transition', 'close_finished', `index=${currentIndex}`)
+          if (!transition.finishClosingFlight()) {
+            return
+          }
+          // The state change above unhides the real thumbnail while the endpoint proxy still
+          // covers it. Remove Reader only after that underlying frame has actually rendered.
+          uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
+            if (!transition.closeHandoff()) {
               return
             }
-            // The state change above unhides the real thumbnail while the endpoint proxy still
-            // covers it. Remove Reader only after that underlying frame has actually rendered.
-            uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
-              if (!transition.closeHandoff()) {
-                return
-              }
-              DiagnosticLogger.info('reader-transition', 'close_handoff_ready', `index=${currentIndex}`)
-              closeReader(false)
-            }))
-          },
-        }, () => {
-          transition.startClosing()
-        })
-        if (closeTargetSnapshot !== undefined) {
+            DiagnosticLogger.info('reader-transition', 'close_handoff_ready', `index=${currentIndex}`)
+            closeReader(false)
+          }))
+        }
+        const handoff = (delay: number, settled: () => void): void => {
           uiContext.animateTo({
-            delay: READER_THUMBNAIL_FLIGHT_DURATION_MS * READER_CLOSE_TARGET_HANDOFF_START,
-            duration: READER_THUMBNAIL_FLIGHT_DURATION_MS * (
-              READER_CLOSE_TARGET_HANDOFF_END - READER_CLOSE_TARGET_HANDOFF_START
-            ),
+            delay: delay,
+            duration: flightDuration * (READER_CLOSE_TARGET_HANDOFF_END - READER_CLOSE_TARGET_HANDOFF_START),
             curve: Curve.EaseInOut,
-          }, () => {
-            transition.showCloseTargetSnapshot()
-          })
+            onFinish: settled,
+          }, (): void => { transition.showCloseTargetSnapshot() })
+        }
+        // R73 route 80–83: the live glass rim must not emerge inside a still larger page.
+        uiContext.animateTo({
+          duration: flightDuration,
+          curve: Curve.Friction,
+          onFinish: (): void => {
+            if (live) handoff(0, finish)
+            else finish()
+          },
+        }, (): void => { transition.startClosing() })
+        if (!live && closeTargetSnapshot !== undefined) {
+          handoff(flightDuration * READER_CLOSE_TARGET_HANDOFF_START, (): void => {})
         }
       }))
     }))

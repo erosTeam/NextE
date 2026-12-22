@@ -4,9 +4,10 @@ import { EhConstants } from '../constants/EhConstants'
 import { EhThumbnail } from './EhThumbnail'
 import { RatingStars } from './RatingStars'
 import { connectSearchAction } from '../state/SearchActionState'
+import { connectGalleryListReorder, GalleryListReorderState, ReorderPoseModifier } from '../state/GalleryListReorderState'
 
-const SIMPLE_THUMB_W: number = 72
-const SIMPLE_THUMB_H: number = 102
+const SIMPLE_THUMB_W: number = ThemeConstants.SIMPLE_THUMB_W
+const SIMPLE_THUMB_H: number = ThemeConstants.SIMPLE_THUMB_H
 
 // Reuse only rows with matching optional text/icon nodes. The thumbnail and rating subtree are otherwise
 // fixed for every simple row, and all gallery values arrive through @Param on reuse.
@@ -30,109 +31,139 @@ export function gallerySimpleReuseId(gallery: EhGallery, viewedTime: string = ''
 @ComponentV2
 export struct GallerySimpleCard {
   @Require @Param gallery: EhGallery;
+  @Param captionOnly: boolean = false;
   @Param selected: boolean = false;
   @Param viewedTime: string = '';
   @Param transitionCoverId: string = '';
+  @Param reorderKey: string = '';
+  private reorder: GalleryListReorderState = connectGalleryListReorder();
 
-  build() {
-    Row({ space: ThemeConstants.SPACE_SM }) {
-      EhThumbnail({
-        url: this.gallery.thumbUrl,
-        coverRatio: SIMPLE_THUMB_W / SIMPLE_THUMB_H,
-        radius: ThemeConstants.THUMB_RADIUS,
-        sourceWidth: this.gallery.imgWidth,
-        sourceHeight: this.gallery.imgHeight,
-        letterboxBackground: true,
-        surfaceId: this.transitionCoverId,
-      })
-        .width(SIMPLE_THUMB_W)
-      Column({ space: ThemeConstants.SPACE_XS }) {
-        Text(this.gallery.title())
-          .fontSize(ThemeConstants.FONT_SIZE_META)
-          .fontColor($r('sys.color.font_primary'))
-          .lineHeight(ThemeConstants.LINE_HEIGHT_BODY)
-          .maxLines(2)
+  private coverReorderModifier(): ReorderPoseModifier {
+    return this.reorder.coverModifierFor(this.reorderKey, ThemeConstants.THUMB_RADIUS)
+  }
+
+  private imageReorderModifier(): ReorderPoseModifier {
+    return this.reorder.imageModifierFor(this.reorderKey, ThemeConstants.THUMB_RADIUS)
+  }
+
+  private titleReorderModifier(): ReorderPoseModifier {
+    return this.reorder.titleModifierFor(this.reorderKey)
+  }
+
+  @Builder
+  private Info() {
+    Column({ space: ThemeConstants.SPACE_XS }) {
+      Text(this.gallery.title())
+        .fontSize(ThemeConstants.FONT_SIZE_META)
+        .fontColor($r('sys.color.font_primary'))
+        .lineHeight(ThemeConstants.LINE_HEIGHT_BODY)
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width('100%')
+        .id(this.reorderKey.length > 0 ? `${this.reorderKey}:title` : '')
+        .attributeModifier(this.titleReorderModifier())
+      // eros_fe's simple item shows the uploader under the title (fills the fixed-height row).
+      if (this.gallery.displayUploader().length > 0) {
+        Text(this.gallery.displayUploader())
+          .fontSize(ThemeConstants.FONT_SIZE_TINY)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .width('100%')
-        // eros_fe's simple item shows the uploader under the title (fills the fixed-height row).
-        if (this.gallery.displayUploader().length > 0) {
-          Text(this.gallery.displayUploader())
-            .fontSize(ThemeConstants.FONT_SIZE_TINY)
-            .fontColor($r('sys.color.font_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .onClick(() => {
-              connectSearchAction().publishUploader(this.gallery.displayUploader())
-            })
+          .onClick(() => {
+            connectSearchAction().publishUploader(this.gallery.displayUploader())
+          })
+      }
+      Blank()
+      Row({ space: ThemeConstants.SPACE_XS }) {
+        RatingStars({
+          rating: this.gallery.ratingFallBack,
+          colorRating: this.gallery.colorRating,
+          starSize: 12,
+        })
+        Text(this.gallery.ratingFallBack.toFixed(2))
+          .fontSize(ThemeConstants.FONT_SIZE_TINY)
+          .fontColor($r('sys.color.font_tertiary'))
+        if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
+          SymbolGlyph($r('sys.symbol.heart_fill'))
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .fontColor([
+              this.gallery.favcat.length > 0
+                ? EhConstants.favCatColor(this.gallery.favcat)
+                : ThemeConstants.FAV_HEART_DEFAULT,
+            ])
         }
         Blank()
-        Row({ space: ThemeConstants.SPACE_XS }) {
-          RatingStars({
-            rating: this.gallery.ratingFallBack,
-            colorRating: this.gallery.colorRating,
-            starSize: 12,
-          })
-          Text(this.gallery.ratingFallBack.toFixed(2))
+        if (this.gallery.translated.length > 0) {
+          Text(this.gallery.translated)
             .fontSize(ThemeConstants.FONT_SIZE_TINY)
             .fontColor($r('sys.color.font_tertiary'))
-          if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
-            SymbolGlyph($r('sys.symbol.heart_fill'))
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontColor([
-                this.gallery.favcat.length > 0
-                  ? EhConstants.favCatColor(this.gallery.favcat)
-                  : ThemeConstants.FAV_HEART_DEFAULT,
-              ])
-          }
-          Blank()
-          if (this.gallery.translated.length > 0) {
-            Text(this.gallery.translated)
+            .margin({ right: ThemeConstants.SPACE_XS })
+        }
+        Text(`${this.gallery.fileCount}P`)
+          .fontSize(ThemeConstants.FONT_SIZE_TINY)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+      Row() {
+        Text(this.gallery.category)
+          .fontSize(ThemeConstants.FONT_SIZE_TINY)
+          .fontColor(ThemeConstants.TEXT_ON_BRAND)
+          .backgroundColor(EhConstants.categoryColor(this.gallery.category))
+          .borderRadius(ThemeConstants.RADIUS_SM)
+          .padding({ left: 6, right: 6, top: 1, bottom: 1 })
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Blank()
+        if (this.viewedTime.length > 0) {
+          Row({ space: 2 }) {
+            SymbolGlyph($r('sys.symbol.clock'))
+              .fontSize(ThemeConstants.FONT_SIZE_TINY)
+              .fontColor([$r('sys.color.font_tertiary')])
+            Text(this.viewedTime)
               .fontSize(ThemeConstants.FONT_SIZE_TINY)
               .fontColor($r('sys.color.font_tertiary'))
-              .margin({ right: ThemeConstants.SPACE_XS })
           }
-          Text(`${this.gallery.fileCount}P`)
-            .fontSize(ThemeConstants.FONT_SIZE_TINY)
-            .fontColor($r('sys.color.font_secondary'))
+          .margin({ right: ThemeConstants.SPACE_SM })
         }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-        Row() {
-          Text(this.gallery.category)
-            .fontSize(ThemeConstants.FONT_SIZE_TINY)
-            .fontColor(ThemeConstants.TEXT_ON_BRAND)
-            .backgroundColor(EhConstants.categoryColor(this.gallery.category))
-            .borderRadius(ThemeConstants.RADIUS_SM)
-            .padding({ left: 6, right: 6, top: 1, bottom: 1 })
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Blank()
-          if (this.viewedTime.length > 0) {
-            Row({ space: 2 }) {
-              SymbolGlyph($r('sys.symbol.clock'))
-                .fontSize(ThemeConstants.FONT_SIZE_TINY)
-                .fontColor([$r('sys.color.font_tertiary')])
-              Text(this.viewedTime)
-                .fontSize(ThemeConstants.FONT_SIZE_TINY)
-                .fontColor($r('sys.color.font_tertiary'))
-            }
-            .margin({ right: ThemeConstants.SPACE_SM })
-          }
-          Text(this.gallery.postTime)
-            .fontSize(ThemeConstants.FONT_SIZE_TINY)
-            .fontColor($r('sys.color.font_tertiary'))
-            .decoration({
-              type: this.gallery.expunged
-                ? TextDecorationType.LineThrough
-                : TextDecorationType.None,
-            })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
+        Text(this.gallery.postTime)
+          .fontSize(ThemeConstants.FONT_SIZE_TINY)
+          .fontColor($r('sys.color.font_tertiary'))
+          .decoration({
+            type: this.gallery.expunged
+              ? TextDecorationType.LineThrough
+              : TextDecorationType.None,
+          })
       }
-      .layoutWeight(1)
-      .height(SIMPLE_THUMB_H)
-      .alignItems(HorizontalAlign.Start)
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+    }
+    .layoutWeight(1)
+    .height(SIMPLE_THUMB_H)
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  @Builder
+  private FullRow() {
+    Row({ space: ThemeConstants.SPACE_SM }) {
+      Stack() {
+        EhThumbnail({
+          retainCoverBitmap: true,
+          imageLayoutModifier: this.imageReorderModifier(),
+          url: this.gallery.thumbUrl,
+          coverRatio: SIMPLE_THUMB_W / SIMPLE_THUMB_H,
+          radius: ThemeConstants.THUMB_RADIUS,
+          sourceWidth: this.gallery.imgWidth,
+          sourceHeight: this.gallery.imgHeight,
+          letterboxBackground: true,
+          surfaceId: this.transitionCoverId,
+        })
+          .width(SIMPLE_THUMB_W)
+      }
+      .width(SIMPLE_THUMB_W)
+      .id(this.reorderKey.length > 0 ? `${this.reorderKey}:cover` : '')
+      .attributeModifier(this.coverReorderModifier())
+      this.Info()
     }
     .width('100%')
     .alignItems(VerticalAlign.Top)
@@ -142,11 +173,22 @@ export struct GallerySimpleCard {
       top: ThemeConstants.SPACE_SM,
       bottom: ThemeConstants.SPACE_SM,
     })
-    .border({ width: { bottom: 0.5 }, color: ThemeConstants.DIVIDER })
+    .border({ width: { bottom: ThemeConstants.SIMPLE_DIVIDER }, color: ThemeConstants.DIVIDER })
     .backgroundColor(
       this.selected
         ? $r('app.color.navigation_item_selected')
         : Color.Transparent,
     )
+  }
+
+  build() {
+    if (this.captionOnly) {
+      Row() {
+        this.Info()
+      }
+      .width('100%')
+    } else {
+      this.FullRow()
+    }
   }
 }

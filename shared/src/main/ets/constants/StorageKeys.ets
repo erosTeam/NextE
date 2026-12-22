@@ -17,6 +17,9 @@ export class StorageKeys {
   static readonly GALLERY_DETAIL_TRANSITION_MODE: string = 'layout.galleryDetailTransitionMode'
   static readonly READER_THUMBNAIL_TRANSITION_ENABLED: string = 'layout.readerThumbnailTransitionEnabled'
   static readonly LIST_ITEM_FIXED_HEIGHT: string = 'layout.fixedHeightOfListItems' // boolean: fixed(true)/adaptive list rows
+  // Motion (animation speed, layout switch mode and stagger interval). See MotionSettings.
+  static readonly ANIMATION_SPEED: string = 'motion.animationSpeed'
+  static readonly LAYOUT_MOTION: string = 'motion.layoutMotion'
   // Per-mode column min-width (vp) overrides from pinch-zoom / slider. 0 = use base constant.
   static readonly GRID_COLUMN_WIDTH: string = 'layout.gridColumnWidth'
   static readonly WATERFALL_COLUMN_WIDTH: string = 'layout.waterfallColumnWidth'

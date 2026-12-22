@@ -1,3 +1,4 @@
+import { TestLayoutIsolation } from '../settings/TestLayoutIsolation'
 import axios, {
   AxiosAdapter,
   AxiosPromise,
@@ -190,6 +191,7 @@ export class EhHttpClient {
     retryEvent: string,
     captureResponseCookies: boolean,
   ): Promise<EhTextResponse> {
+    if (TestLayoutIsolation.catalogEnabled()) throw new Error('catalog trial blocks EH transport')
     let attempt: number = 0
     let lastError: Error | null = null
     while (attempt < MAX_RETRIES) {
@@ -228,6 +230,7 @@ export class EhHttpClient {
     captureResponseCookies: boolean,
     cookieHeader: string,
   ): Promise<EhTextResponse> {
+    if (TestLayoutIsolation.catalogEnabled()) throw new Error('catalog trial blocks EH transport')
     const header: Record<string, string> = EhHttpClient.textHeader(referer, contentType, cookieHeader)
     const config: AxiosRequestConfig<string> = {
       url: url,

@@ -2,25 +2,16 @@ import {
   ThemeConstants,
   EhGallery,
   GalleryCard,
+  GalleryFeedCanvas,
+  GalleryFeedLayout,
   GalleryDetailTransitionSourceSlot,
-  GalleryGridCard,
-  galleryGridReuseId,
-  GalleryWaterfallCard,
-  galleryWaterfallReuseId,
-  galleryWaterfallCompactReuseId,
   requestGalleryCoverRetry,
-  GalleryCoverWallCard,
-  galleryCoverWallReuseId,
-  GallerySimpleCard,
-  gallerySimpleReuseId,
   GalleryDetailParams,
   PageErrorState,
   PageLoadingState,
   CardEmptyState,
   LoadingFooter,
   PullRefreshListScaffold,
-  PullRefreshGridScaffold,
-  PullRefreshWaterFlowScaffold,
   PullRefreshController,
   connectNavStack,
   NavStackHolder,
@@ -59,9 +50,15 @@ import {
   connectGalleryDetailBackToTop,
   GalleryDetailTransitionCoordinator,
   PageJumpDialogContent,
+  GalleryListReorderState,
+  connectGalleryListReorder,
+  ReorderRect,
+  GalleryLayoutHostAdapter,
+  galleryLayoutRootTabVisible,
+  GALLERY_LAYOUT_ROOT_TAB_FAVORITES,
 } from 'shared'
 import { common } from '@kit.AbilityKit'
-import { CustomContentDialog } from '@kit.ArkUI'
+import { CustomContentDialog, UIContext } from '@kit.ArkUI'
 import { FavoritesViewModel } from '../viewmodel/FavoritesViewModel'
 
 /**
@@ -106,6 +103,47 @@ export struct FavcatPage {
   private loadedOnce: boolean = false;
   private jumpSubmitting: boolean = false;
   private selectedJumpDate: Date = new Date();
+  // Continuous list reorder motion: a survivor of a data change is moved from its old measured window
+  // position to the new one; a fresh item fades in at its landing spot. Shared coordinator, so the
+  // same stagger/speed profile and settle window as every other gallery list (see MotionPolicy).
+  private listReorder: GalleryListReorderState = connectGalleryListReorder();
+  private windowHeight: number = 0;
+  private visibleStart: number = 0;
+  private visibleEnd: number = 0;
+  private appeared: boolean = false;
+  // Unique foreground host identity for this retained favcat page (Koma keeps one controller per list).
+  private layoutOwnerKey: string = 'favcat:' + this.galleryDetailTransitionScope;
+
+  private layoutRootId(): string {
+    return `gallery-list-layout-root-${this.galleryDetailTransitionScope}`
+  }
+
+  private feed: GalleryFeedLayout = new GalleryFeedLayout()
+  private layoutAdapter: GalleryLayoutHostAdapter = new GalleryLayoutHostAdapter(
+    this.listReorder,
+    (): UIContext => this.getUIContext(),
+    (): string => this.galleryDetailTransitionScope,
+    (): string => this.listMode.mode,
+    (): number => this.vm.itemCount,
+    (): number => this.windowHeight,
+    (): Scroller => this.scroller,
+    (index: number): string => this.anchorItemIdAt(index),
+    (id: string): number => this.anchorIndexOfItemId(id),
+    (): number => this.visibleStart,
+    (): number => this.visibleEnd,
+    (): string => this.layoutRootId(),
+    true,
+  );
+  // Rolling snapshot of every mounted card's window position, keyed by stable gallery id. Refreshed
+  // when scrolling rests and after each reorder, so it is the "before" geometry for the next change.
+  private reorderBaseline: Map<string, ReorderRect> = new Map<string, ReorderRect>();
+  // Latest scheduled reorder wins: a newer population change supersedes an older pending tick so one
+  // data change never plays the same movement twice.
+  private reorderSeq: number = 0;
+  // True for the short swipe window after this retained page becomes active: the page is still
+  // moving under the Swiper, so measurements there are not resting positions.
+  private activationPending: boolean = false;
+  private activationToken: number = 0;
   private jumpDialogController: CustomDialogController = new CustomDialogController({
     builder: CustomContentDialog({
       primaryTitle: $r('app.string.favorites_jump_page'),
@@ -138,6 +176,20 @@ export struct FavcatPage {
     return this.active.activeKey === this.favcatKey
   }
 
+  private layoutSurfaceVisible(): boolean {
+    return this.isActive() && galleryLayoutRootTabVisible(this.navStackHolder.rootTab,
+      GALLERY_LAYOUT_ROOT_TAB_FAVORITES, this.navStackHolder.isSplitMode,
+      this.navStackHolder.destinationShowing)
+  }
+
+  private syncLayoutHost(): void {
+    if (this.appeared && this.layoutSurfaceVisible()) {
+      this.layoutAdapter.activate(this.layoutOwnerKey)
+    } else {
+      this.layoutAdapter.deactivate()
+    }
+  }
+
   private primaryBackToTopEnabled(): boolean {
     return this.isActive() && this.galleryDetailBackToTop.primaryEnabled()
   }
@@ -149,10 +201,13 @@ export struct FavcatPage {
   }
 
   aboutToAppear(): void {
+    this.feed.bind(this.vm.dataSource, this.galleryDetailTransitionScope, this.listMode.mode)
+    this.appeared = true
     // Fix this page to its favcat + the current global order before any load.
     this.vm.configure(this.favcatKey, this.favSel.orderByPosted)
     this.vm.setContext(this.ctx())
     this.vm.seedFavList(this.favSel.favList)
+    this.syncLayoutHost()
     if (this.isActive()) {
       this.loadOnce()
     }
@@ -163,6 +218,11 @@ export struct FavcatPage {
   }
 
   aboutToDisappear(): void {
+    this.reorderSeq++
+    this.feed.detach(this.vm.dataSource)
+    this.appeared = false
+    this.syncLayoutHost()
+    this.layoutAdapter.resetMotion()
     RootRefreshRegistry.unregister(this.scroller)
     this.vm.dataSource.cancelQueuedCoverPrefetches()
   }
@@ -170,8 +230,43 @@ export struct FavcatPage {
   // Host's @Trace activeKey reaches cached pages, so first activation (tap or swipe) fires reliably.
   @Monitor('active.activeKey')
   onActiveChange(): void {
+    this.syncLayoutHost()
     if (this.isActive()) {
+      // The retained page comes back into view only after the native swipe settles; measure its
+      // resting geometry then so a later data change has a truthful "before" position. A population
+      // change during the swipe window is deferred until this baseline exists.
+      this.activationPending = true
+      this.activationToken = this.activationToken + 1
+      const token: number = this.activationToken
+      this.reorderBaseline = new Map<string, ReorderRect>()
+      setTimeout(() => {
+        if (token === this.activationToken) {
+          this.activationPending = false
+          this.refreshReorderBaseline()
+        }
+      }, ThemeConstants.ANIM_DURATION + 80)
       this.loadOnce()
+    } else {
+      // The page is retained but off-screen; forget the hidden geometry so the next activation
+      // re-measures instead of animating from positions nobody saw.
+      this.reorderSeq = this.reorderSeq + 1
+      this.activationToken = this.activationToken + 1
+      this.activationPending = false
+      this.reorderBaseline = new Map<string, ReorderRect>()
+    }
+  }
+
+  @Monitor('navStackHolder.rootTab', 'navStackHolder.destinationShowing',
+    'navStackHolder.isSplitMode')
+  onLayoutSurfaceChange(): void {
+    this.syncLayoutHost()
+    // A selected category can still be behind a destination. In split view
+    // the primary pane remains visible and keeps its population baseline.
+    if (!this.layoutSurfaceVisible()) {
+      this.reorderSeq++
+      this.reorderBaseline.clear()
+    } else if (!this.activationPending) {
+      this.refreshReorderBaseline()
     }
   }
 
@@ -279,6 +374,170 @@ export struct FavcatPage {
   async onLocalBlockChange(): Promise<void> {
     if (this.loadedOnce) {
       await this.vm.applyLocalBlockChange()
+    }
+  }
+
+  // The card's own rect (window coords, vp) under a stable component id. Returns undefined when the
+  // node is not mounted (virtualized off-screen) or has no size; that item has no measurable origin
+  // and is skipped.
+  private rectOf(id: string): ReorderRect | undefined {
+    try {
+      const info = this.getUIContext().getComponentUtils().getRectangleById(id)
+      const width: number = this.getUIContext().px2vp(info.size.width)
+      const height: number = this.getUIContext().px2vp(info.size.height)
+      if (width <= 0 || height <= 0) {
+        return undefined
+      }
+      return {
+        x: this.getUIContext().px2vp(info.windowOffset.x),
+        y: this.getUIContext().px2vp(info.windowOffset.y),
+        width,
+        height,
+      }
+    } catch (_error) {
+      return undefined
+    }
+  }
+
+  // Reorder pose keys are namespaced with this retained page's transition scope: the reorder
+  // coordinator is shared across every list in the process, and the same gallery can be mounted in
+  // more than one retained favcat page (and in history/search) at the same time.
+  private reorderKey(gid: string): string {
+    return `${this.galleryDetailTransitionScope}:${gid}`
+  }
+
+  // The shared grid/waterfall cards put the title node at `${reorderKey}:title`; the cover node is
+  // the transition cover surface (`${sourceId}-cover`, set by EhThumbnail's surfaceId).
+  private reorderTitleId(g: EhGallery): string {
+    return `${this.reorderKey(g.gid)}:title`
+  }
+
+  // Pinch-anchor identity mapping (gallery index <-> stable reorder key) for the scaffolds. A pinch
+  // that crosses a column boundary re-lays every card; the scaffold uses this map to scroll the
+  // work under the fingers back to the same vertical fraction instead of jumping rows.
+  private anchorItemIdAt(index: number): string {
+    const rows: EhGallery[] = this.vm.dataSource.getAll()
+    if (index < 0 || index >= rows.length) {
+      return ''
+    }
+    return this.reorderKey(rows[index].gid)
+  }
+
+  private anchorIndexOfItemId(id: string): number {
+    const rows: EhGallery[] = this.vm.dataSource.getAll()
+    for (let i: number = 0; i < rows.length; i++) {
+      if (this.reorderKey(rows[i].gid) === id) {
+        return i
+      }
+    }
+    return -1
+  }
+
+  // Measure the cover and title boxes of every currently mounted card. The cover box doubles as the
+  // card's anchor (the whole card translates with it); the title is its own part (translate only,
+  // text is never stretched). Every card branch publishes its reorder parts through reorderKey.
+  // Width/height are carried so a data-change reorder animates the cover's real old/new geometry
+  // instead of silently degrading to a pure translation.
+  private measureVisibleItems(): Map<string, ReorderRect> {
+    const out: Map<string, ReorderRect> = new Map<string, ReorderRect>()
+    const rows: EhGallery[] = this.vm.dataSource.getAll()
+    for (let i: number = 0; i < rows.length; i++) {
+      const g: EhGallery = rows[i]
+      const key: string = this.reorderKey(g.gid)
+      const image = this.rectOf(this.galleryDetailSourceCoverId(g))
+      const coverId = this.layoutAdapter.partNodeId(key, 'cover')
+      const cover = GalleryFeedLayout.supports(this.listMode.mode) && coverId !== undefined ?
+        this.rectOf(coverId) : image
+      if (cover === undefined) {
+        continue
+      }
+      out.set(key, cover)
+      out.set(key + ':cover', cover)
+      if (image && GalleryFeedLayout.supports(this.listMode.mode)) out.set(key + ':image', image)
+      const title: ReorderRect | undefined = this.rectOf(this.reorderTitleId(g))
+      if (title !== undefined) {
+        out.set(key + ':title', title)
+      }
+    }
+    return out
+  }
+
+  private refreshReorderBaseline(): void {
+    if (GalleryFeedLayout.supports(this.listMode.mode)) {
+      this.reorderBaseline.clear()
+      return
+    }
+    if (this.feed.moving) return
+    if (!this.appeared || !this.layoutSurfaceVisible()) {
+      return
+    }
+    this.reorderBaseline = this.measureVisibleItems()
+  }
+
+  // Compare the geometry stored before the data change with the freshly laid-out geometry: survivors
+  // spring from their old spot to the new one, fresh ids fade in at their landing spot. Deferred one
+  // tick so the new layout has been measured. A first load (no baseline) fades nothing in.
+  private scheduleReorder(): void {
+    const before: Map<string, ReorderRect> = this.reorderBaseline
+    this.reorderSeq = this.reorderSeq + 1
+    const seq: number = this.reorderSeq
+    setTimeout(() => {
+      if (seq !== this.reorderSeq || this.feed.moving) {
+        return
+      }
+      if (!this.appeared || !this.layoutSurfaceVisible()) {
+        return
+      }
+      if (this.activationPending) {
+        // Still settling under the Swiper: the activation timer re-measures the resting geometry.
+        return
+      }
+      const after: Map<string, ReorderRect> = this.measureVisibleItems()
+      if (before.size > 0 && after.size > 0) {
+        const order: Map<string, number> = new Map<string, number>()
+        const rows: EhGallery[] = this.vm.dataSource.getAll()
+        for (let i: number = 0; i < rows.length; i++) {
+          order.set(this.reorderKey(rows[i].gid), i)
+        }
+        const rankOf = (key: string): number => {
+          const r: number | undefined = order.get(key)
+          return r === undefined ? 0 : r
+        }
+        this.listReorder.apply(this.getUIContext(), before, after, rankOf,
+          GalleryFeedLayout.supports(this.listMode.mode) ? this.rectOf(this.layoutRootId()) : undefined)
+      }
+      this.reorderBaseline = after
+    }, 0)
+  }
+
+  // A new population (first-page commit, refresh, favcat/order switch, local filter rebuild, a
+  // favorite removed from this scope) replaced the rows: survivors move in place, fresh ids fade
+  // in. Paging appends/prepends do not bump the version.
+  @Monitor('vm.populationVersion')
+  onPopulationReorder(): void {
+    if (GalleryFeedLayout.supports(this.listMode.mode)) return
+    if (this.appeared && this.layoutSurfaceVisible() && !this.feed.moving) this.scheduleReorder()
+  }
+
+  // A layout commit invalidates a queued population pose. The live canvas
+  // owns motion until settlement, including data published mid-spring.
+  @Monitor('listMode.layoutRevision', 'listMode.mode')
+  onLayoutCommitted(): void {
+    this.reorderSeq++
+    this.feed.bind(this.vm.dataSource, this.galleryDetailTransitionScope, this.listMode.mode)
+    setTimeout(() => {
+      this.refreshReorderBaseline()
+    }, 0)
+  }
+
+  // Forward the scroll callback and refresh the reorder baseline once scrolling rests, so the next
+  // data change has the current "before" geometry. Idle only; never per-frame work.
+  private handleDidScroll(offset: number, state: ScrollState): void {
+    if (this.onDidScroll) {
+      this.onDidScroll(offset, state)
+    }
+    if (state === ScrollState.Idle) {
+      this.refreshReorderBaseline()
     }
   }
 
@@ -443,7 +702,11 @@ export struct FavcatPage {
   private scrollToTopSoon(): void {
     setTimeout(() => {
       try {
-        this.scroller.scrollToIndex(0)
+        if (GalleryFeedLayout.supports(this.listMode.mode)) {
+          this.scroller.scrollTo({ xOffset: 0, yOffset: 0 })
+        } else {
+          this.scroller.scrollToIndex(0)
+        }
       } catch (_error) {
       }
     }, 50)
@@ -479,6 +742,11 @@ export struct FavcatPage {
 
   private restorePrependTarget(targetIndex: number, delayMs: number): void {
     try {
+      if (GalleryFeedLayout.supports(this.listMode.mode)) {
+        // Native lists count the header, FeedPlane starts at the first gallery.
+        if (this.feed.position) this.adjustPrependOffset(this.feed.position(targetIndex - 1))
+        return
+      }
       const before: number = this.safeYOffset()
       this.scroller.scrollToIndex(targetIndex, false, ScrollAlign.START)
       const alignedOffset: number = this.safeYOffset()
@@ -544,34 +812,36 @@ export struct FavcatPage {
     selectGalleryDetailFromPeerList(this.stack, params)
   }
 
-  private galleryDetailSourceId(g: EhGallery): string {
+  private galleryDetailSourceId(g: EhGallery, mode: string = this.listMode.mode): string {
     return GalleryDetailTransitionCoordinator.sourceId(
       this.galleryDetailTransitionScope,
-      this.listMode.mode,
+      mode,
       g.gid,
     )
   }
 
-  private galleryDetailSourceCoverId(g: EhGallery): string {
+  private galleryDetailSourceCoverId(g: EhGallery, mode: string = this.listMode.mode): string {
     return GalleryDetailTransitionCoordinator.sourceCoverId(
       this.galleryDetailTransitionScope,
-      this.listMode.mode,
+      mode,
       g.gid,
     )
   }
 
-  private openGalleryDetail(g: EhGallery): void {
+  private openGalleryDetail(g: EhGallery, mode: string = this.listMode.mode,
+    sourceCurrent: () => boolean = (): boolean => true): void {
     GalleryDetailTransitionCoordinator.open(
       this.getUIContext(),
-      this.galleryDetailSourceId(g),
+      this.galleryDetailSourceId(g, mode),
       g.gid,
       () => {
         this.openDetail(g)
       },
-      this.galleryDetailSourceCoverId(g),
+      this.galleryDetailSourceCoverId(g, mode),
       g.thumbUrl,
       GalleryDetailTransitionCoordinator.ROOT_TABS_SURFACE_ID,
-      this.listMode.mode === ListMode.GRID ? ThemeConstants.THUMB_RADIUS : ThemeConstants.RADIUS_CARD,
+      mode === ListMode.GRID ? ThemeConstants.THUMB_RADIUS : ThemeConstants.RADIUS_CARD,
+      sourceCurrent,
     )
   }
 
@@ -589,6 +859,8 @@ export struct FavcatPage {
   }
 
   private onVisibleGalleryRange(start: number, end: number): void {
+    this.visibleStart = start
+    this.visibleEnd = end
     this.vm.dataSource.visibleAreaChanged(start, end)
   }
 
@@ -612,89 +884,20 @@ export struct FavcatPage {
         })
       } else if (this.vm.itemCount === 0 && this.loadedOnce && !this.vm.isLoading) {
         CardEmptyState({ message: $r('app.string.common_no_content') })
-      } else if (this.listMode.mode === ListMode.GRID) {
-        PullRefreshGridScaffold({
+      } else if (GalleryFeedLayout.supports(this.listMode.mode)) {
+        GalleryFeedCanvas({
+          populationVersion: (): number => this.vm.populationVersion,
+          retainPrevious: (version: number): boolean => version === this.vm.orderPopulation,
+          allowReorder: (): boolean => this.appeared && !this.activationPending && this.layoutSurfaceVisible(),
+          feed: this.feed,
+          scope: this.galleryDetailTransitionScope,
           scroller: this.scroller,
+          tagSig: this.tagSig,
+          tagTranslation: this.tagTranslation,
+          active: this.layoutSurfaceVisible(),
           backToTop: this.primaryBackToTopEnabled(),
-          minColumnWidth: ThemeConstants.GALLERY_GRID_MIN_W,
-          pinchModeKey: ListMode.GRID,
-          gap: ThemeConstants.GALLERY_GRID_GAP,
-          horizontalPadding: ThemeConstants.GALLERY_GRID_GAP,
-          topPadding: SELECTOR_BAR_HEIGHT,
-          bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
-          itemCount: this.vm.itemCount,
-          nearEndThreshold: 4,
-          controller: this.refreshController,
-          onRefresh: async () => {
-            requestGalleryCoverRetry()
-            await this.refreshCurrentList()
-          },
-          onBottomRefresh: async () => {
-            await this.vm.loadMore()
-          },
-          canStartBottomRefresh: () => this.vm.canLoadMore(),
-          onScrollIndex: (start: number, end: number) => {
-            this.onVisibleGalleryRange(start, end)
-          },
-          onReachEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onNearEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
-          },
-          onUserScroll: () => {
-            this.reportPrimaryUserScroll()
-          },
-          showFooter: true,
-          footerIsLoading: this.vm.isLoadingMore || this.vm.isLoading,
-          footerHasMore: this.vm.hasMore,
-          footerIsError: this.vm.errorMessage.length > 0 && this.vm.hasMore,
-          onFooterRetry: () => {
-            this.vm.loadMore()
-          },
-        }) {
-          LazyForEach(
-            this.vm.dataSource,
-            (g: EhGallery, index: number) => {
-              GridItem() {
-                GalleryGridCard({
-                  gallery: g,
-                  selected: this.isGallerySelected(g),
-                  transitionSourceId: this.galleryDetailSourceId(g),
-                  transitionCoverId: this.galleryDetailSourceCoverId(g),
-                })
-                  .reuse({ reuseId: () => galleryGridReuseId(g) })
-              }
-              .onAppear(() => {
-                this.loadMoreIfTailAppeared(index)
-              })
-              .onClick(() => {
-                this.openGalleryDetail(g)
-              })
-            },
-            (g: EhGallery) => g.renderKey(),
-          )
-        }
-      } else if (this.listMode.mode === ListMode.WATERFALL) {
-        PullRefreshWaterFlowScaffold({
-          scroller: this.scroller,
-          backToTop: this.primaryBackToTopEnabled(),
-          minColumnWidth: ThemeConstants.GALLERY_WATERFALL_MIN_W,
-          pinchModeKey: ListMode.WATERFALL,
-          itemCount: this.vm.itemCount,
-          nearEndThreshold: 4,
-          nearEndRows: 2,
-          gap: ThemeConstants.GALLERY_GRID_GAP,
-          horizontalPadding: ThemeConstants.GALLERY_GRID_GAP,
+          open: (row: EhGallery, mode: string, current: () => boolean) => this.openGalleryDetail(row, mode, current),
+          onLayoutSettled: () => this.refreshReorderBaseline(),
           topPadding: SELECTOR_BAR_HEIGHT,
           bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
           controller: this.refreshController,
@@ -709,224 +912,30 @@ export struct FavcatPage {
           onScrollIndex: (start: number, end: number) => {
             this.onVisibleGalleryRange(start, end)
           },
-          onReachEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onNearEnd: () => {
+          onLoad: () => {
             if (this.vm.canLoadMore()) {
               this.vm.loadMore()
             }
           },
           onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
+            this.handleDidScroll(offset, state)
           },
           onUserScroll: () => {
             this.reportPrimaryUserScroll()
           },
-          showFooter: true,
           footerIsLoading: this.vm.isLoadingMore || this.vm.isLoading,
           footerHasMore: this.vm.hasMore,
           footerIsError: this.vm.errorMessage.length > 0 && this.vm.hasMore,
           onFooterRetry: () => {
             this.vm.loadMore()
           },
-        }) {
-          LazyForEach(
-            this.vm.dataSource,
-            (g: EhGallery, index: number) => {
-              FlowItem() {
-                GalleryDetailTransitionSourceSlot({
-                  sourceComponentId: this.galleryDetailSourceId(g),
-                }) {
-                  GalleryWaterfallCard({
-                    gallery: g,
-                    selected: this.isGallerySelected(g),
-                    tagSig: this.tagSig,
-                    tagTranslation: this.tagTranslation,
-                    transitionCoverId: this.galleryDetailSourceCoverId(g),
-                  })
-                    .reuse({ reuseId: () => galleryWaterfallReuseId(g) })
-                }
-              }
-              .width('100%')
-              .id(this.galleryDetailSourceId(g))
-              .onAppear(() => {
-                this.loadMoreIfTailAppeared(index)
-              })
-              .onClick(() => {
-                this.openGalleryDetail(g)
-              })
-            },
-            (g: EhGallery) => g.renderKey(),
-          )
-        }
-      } else if (this.listMode.mode === ListMode.WATERFALL_COMPACT) {
-        PullRefreshWaterFlowScaffold({
-          scroller: this.scroller,
-          backToTop: this.primaryBackToTopEnabled(),
-          minColumnWidth: ThemeConstants.GALLERY_WATERFALL_COMPACT_MIN_W,
-          pinchModeKey: ListMode.WATERFALL_COMPACT,
-          itemCount: this.vm.itemCount,
-          nearEndThreshold: 4,
-          nearEndRows: 2,
-          gap: ThemeConstants.GALLERY_GRID_GAP,
-          horizontalPadding: ThemeConstants.GALLERY_GRID_GAP,
-          topPadding: SELECTOR_BAR_HEIGHT,
-          bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
-          controller: this.refreshController,
-          onRefresh: async () => {
-            requestGalleryCoverRetry()
-            await this.refreshCurrentList()
-          },
-          onBottomRefresh: async () => {
-            await this.vm.loadMore()
-          },
-          canStartBottomRefresh: () => this.vm.canLoadMore(),
-          onScrollIndex: (start: number, end: number) => {
-            this.onVisibleGalleryRange(start, end)
-          },
-          onReachEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onNearEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
-          },
-          onUserScroll: () => {
-            this.reportPrimaryUserScroll()
-          },
-          showFooter: true,
-          footerIsLoading: this.vm.isLoadingMore || this.vm.isLoading,
-          footerHasMore: this.vm.hasMore,
-          footerIsError: this.vm.errorMessage.length > 0 && this.vm.hasMore,
-          onFooterRetry: () => {
-            this.vm.loadMore()
-          },
-        }) {
-          LazyForEach(
-            this.vm.dataSource,
-            (g: EhGallery, index: number) => {
-              FlowItem() {
-                GalleryDetailTransitionSourceSlot({
-                  sourceComponentId: this.galleryDetailSourceId(g),
-                }) {
-                  GalleryWaterfallCard({
-                    gallery: g,
-                    selected: this.isGallerySelected(g),
-                    tagSig: this.tagSig,
-                    tagTranslation: this.tagTranslation,
-                    compact: true,
-                    transitionCoverId: this.galleryDetailSourceCoverId(g),
-                  })
-                    .reuse({ reuseId: () => galleryWaterfallCompactReuseId(g) })
-                }
-              }
-              .width('100%')
-              .id(this.galleryDetailSourceId(g))
-              .onAppear(() => {
-                this.loadMoreIfTailAppeared(index)
-              })
-              .onClick(() => {
-                this.openGalleryDetail(g)
-              })
-            },
-            (g: EhGallery) => g.renderKey(),
-          )
-        }
-      } else if (this.listMode.mode === ListMode.COVER_WALL) {
-        PullRefreshWaterFlowScaffold({
-          scroller: this.scroller,
-          backToTop: this.primaryBackToTopEnabled(),
-          minColumnWidth: ThemeConstants.GALLERY_COVER_WALL_MIN_W,
-          pinchModeKey: ListMode.COVER_WALL,
-          itemCount: this.vm.itemCount,
-          nearEndThreshold: 4,
-          gap: ThemeConstants.GALLERY_GRID_GAP,
-          horizontalPadding: ThemeConstants.GALLERY_GRID_GAP,
-          topPadding: SELECTOR_BAR_HEIGHT,
-          bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
-          controller: this.refreshController,
-          onRefresh: async () => {
-            requestGalleryCoverRetry()
-            await this.refreshCurrentList()
-          },
-          onBottomRefresh: async () => {
-            await this.vm.loadMore()
-          },
-          canStartBottomRefresh: () => this.vm.canLoadMore(),
-          onScrollIndex: (start: number, end: number) => {
-            this.onVisibleGalleryRange(start, end)
-          },
-          onReachEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onNearEnd: () => {
-            if (this.vm.canLoadMore()) {
-              this.vm.loadMore()
-            }
-          },
-          onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
-          },
-          onUserScroll: () => {
-            this.reportPrimaryUserScroll()
-          },
-          showFooter: true,
-          footerIsLoading: this.vm.isLoadingMore || this.vm.isLoading,
-          footerHasMore: this.vm.hasMore,
-          footerIsError: this.vm.errorMessage.length > 0 && this.vm.hasMore,
-          onFooterRetry: () => {
-            this.vm.loadMore()
-          },
-        }) {
-          LazyForEach(
-            this.vm.dataSource,
-            (g: EhGallery, index: number) => {
-              FlowItem() {
-                GalleryDetailTransitionSourceSlot({
-                  sourceComponentId: this.galleryDetailSourceId(g),
-                }) {
-                  GalleryCoverWallCard({
-                    gallery: g,
-                    selected: this.isGallerySelected(g),
-                    transitionCoverId: this.galleryDetailSourceCoverId(g),
-                  })
-                    .reuse({ reuseId: () => galleryCoverWallReuseId(g) })
-                }
-              }
-              .width('100%')
-              .id(this.galleryDetailSourceId(g))
-              .onAppear(() => {
-                this.loadMoreIfTailAppeared(index)
-              })
-              .onClick(() => {
-                this.openGalleryDetail(g)
-              })
-            },
-            (g: EhGallery) => g.renderKey(),
-          )
-        }
+        })
       } else {
         PullRefreshListScaffold({
           scroller: this.scroller,
+          reorderMotion: this.listReorder,
           backToTop: this.primaryBackToTopEnabled(),
-          listSpace: this.listMode.mode === ListMode.SIMPLE_LIST ? 0 : ThemeConstants.SPACE_SM,
+          listSpace: ThemeConstants.SPACE_SM,
           topPadding: SELECTOR_BAR_HEIGHT,
           bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
           itemCount: this.vm.itemCount,
@@ -952,9 +961,7 @@ export struct FavcatPage {
             this.listContentWidth = contentWidth
           },
           onDidScroll: (offset: number, state: ScrollState) => {
-            if (this.onDidScroll) {
-              this.onDidScroll(offset, state)
-            }
+            this.handleDidScroll(offset, state)
           },
           onUserScroll: () => {
             this.reportPrimaryUserScroll()
@@ -967,24 +974,17 @@ export struct FavcatPage {
                 GalleryDetailTransitionSourceSlot({
                   sourceComponentId: this.galleryDetailSourceId(g),
                 }) {
-                  if (this.listMode.mode === ListMode.SIMPLE_LIST) {
-                    GallerySimpleCard({
-                      gallery: g,
-                      selected: this.isGallerySelected(g),
-                      transitionCoverId: this.galleryDetailSourceCoverId(g),
-                    })
-                      .reuse({ reuseId: () => gallerySimpleReuseId(g) })
-                  } else {
-                    GalleryCard({
-                      gallery: g,
-                      selected: this.isGallerySelected(g),
-                      listContentWidth: this.listContentWidth,
-                      transitionCoverId: this.galleryDetailSourceCoverId(g),
-                    })
-                  }
+                  GalleryCard({
+                    gallery: g,
+                    selected: this.isGallerySelected(g),
+                    listContentWidth: this.listContentWidth,
+                    transitionCoverId: this.galleryDetailSourceCoverId(g),
+                    reorderKey: this.reorderKey(g.gid),
+                  })
                 }
               }
               .id(this.galleryDetailSourceId(g))
+              .attributeModifier(this.listReorder.modifierFor(this.reorderKey(g.gid)))
               .onAppear(() => {
                 this.loadMoreIfTailAppeared(index)
               })
@@ -1010,6 +1010,13 @@ export struct FavcatPage {
     }
     .width('100%')
     .height('100%')
+    .id(this.layoutRootId())
     .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
+    .onAreaChange((_oldValue: Area, newValue: Area) => {
+      const h: number = Number.parseFloat(`${newValue.height}`)
+      if (h > 0) {
+        this.windowHeight = h
+      }
+    })
   }
 }

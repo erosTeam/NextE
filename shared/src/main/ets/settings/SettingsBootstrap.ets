@@ -1,3 +1,4 @@
+import { TestLayoutIsolation } from './TestLayoutIsolation'
 import { common } from '@kit.AbilityKit'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import { EhConstants } from '../constants/EhConstants'
@@ -6,6 +7,7 @@ import { SiteModeSettings } from './SiteModeSettings'
 import { EhAppProfileSettings } from './EhAppProfileSettings'
 import { EhAppProfileService } from '../services/EhAppProfileService'
 import { ListModeSettings } from './ListModeSettings'
+import { MotionSettings } from './MotionSettings'
 import { GalleryDetailTransitionSettings } from './GalleryDetailTransitionSettings'
 import { GalleryTitleSettings } from './GalleryTitleSettings'
 import { ReaderContinuationSettings } from './ReaderContinuationSettings'
@@ -92,11 +94,22 @@ export class SettingsBootstrap {
       ])
 
       // Auth must be ready before site mode, favorite slots, and persisted sub-tab selection are normalized.
+      if (TestLayoutIsolation.catalogEnabled()) {
+        // Keep the normal security/login gates, but never migrate a real
+        // profile, open history stores or schedule background account work.
+        await SecuritySettings.restore(context)
+        await CookieJarSettings.restore(context)
+        await ListModeSettings.restore(context)
+        await MotionSettings.restore(context)
+        await FavcatListSettings.restore(context)
+        return
+      }
       await CookieJarSettings.restore(context)
 
       await Promise.all([
         SiteModeSettings.restore(context),
         ListModeSettings.restore(context),
+        MotionSettings.restore(context),
         GalleryDetailTransitionSettings.restore(context),
         GalleryTitleSettings.restore(context),
         ReadModeSettings.restore(context),

@@ -29,6 +29,7 @@ export function verticalReadHeight(uiContext: UIContext, label: Resource): numbe
 /** Fixed thickness in both materials. Text wraps vertically at its original size, including resume pages. */
 @ComponentV2
 export struct GalleryVerticalReadButton {
+  @Require @Param labelId: string = '';
   @Param label: Resource = $r('app.string.detail_read');
   @Param usesHdsMaterial: boolean = true;
   @Event action: () => void = () => {};
@@ -51,6 +52,7 @@ export struct GalleryVerticalReadButton {
     .width(VERTICAL_READ_WIDTH)
     .height(verticalReadHeight(this.getUIContext(), this.label))
     .justifyContent(FlexAlign.Center)
+    .id(this.labelId)
   }
 
   build() {

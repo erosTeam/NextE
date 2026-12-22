@@ -1,0 +1,382 @@
+import { BuilderNode, UIContext } from '@kit.ArkUI'
+import { GalleryCoverPrefetchDataSource } from '../utils/GalleryCoverPrefetchDataSource'
+import { EhGallery } from '../model/EhGallery'
+import { GalleryDetailTransitionCoordinator } from '../navigation/GalleryDetailTransitionCoordinator'
+import { connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
+import { connectGalleryListReorder, GalleryListReorderState } from '../state/GalleryListReorderState'
+import { isGalleryFeedMode, isFeedRow, isFeedOverlay, ListMode } from '../state/ListModeState'
+import { connectNavStack, NavStackHolder } from '../state/NavStackHolder'
+import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
+import { UserTagSignal } from '../state/UserTagSignal'
+import { ThemeConstants } from '../theme/ThemeConstants'
+import { FeedBox } from '../state/GalleryFeedPlane'
+import { EhThumbnail } from './EhThumbnail'
+import { GallerySimpleCard } from './GallerySimpleCard'
+import { GalleryCard } from './GalleryCard'
+import { GalleryCoverCount, GalleryGridCard } from './GalleryGridCard'
+import { GalleryWaterfallCard } from './GalleryWaterfallCard'
+import {
+  CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
+  CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
+  GalleryCategoryCornerBadge,
+} from './GalleryCategoryCornerBadge'
+
+// The window retains this object and its keyed card across layout changes.
+// The caption may change mode. The bitmap, clip and hit target never do.
+@ObservedV2
+export class FeedCell {
+  readonly id: string
+  advancing: boolean = false
+  @Trace box: FeedBox
+  @Trace leaving: boolean = false
+  @Trace row: EhGallery
+  @Trace focused: boolean = false
+  @Trace inMotion: boolean = false
+  get mode(): string { return this.box.mode }
+  get incoming(): string {
+    if (!this.inMotion || this.targetKnown || !this.measureKey || this.measureKey.startsWith(this.mode + ':')) return ''
+    return this.measureKey.split(':')[0]
+  }
+  get textWidth(): number { return this.box.width - this.box.textX }
+  @Trace targetWidth: number
+  @Trace targetKnown: boolean = false
+  @Trace measureWidth: number
+  @Trace measureKey: string
+
+  constructor(id: string, box: FeedBox, key: string, row: EhGallery) {
+    this.row = row
+    this.id = id
+    this.box = box
+    this.targetWidth = box.width
+    this.measureWidth = box.width - box.textX
+    this.measureKey = key
+  }
+}
+
+@ObservedV2
+export class GalleryFeedLayout {
+  @Trace mode: string = ListMode.LIST
+  @Trace rows: Map<string, EhGallery> = new Map<string, EhGallery>()
+  @Trace revision: number = 0
+  position?: (index: number) => number
+
+  // Each retained page owns its subscription. Rebinding between feed modes
+  // would publish a data change in the middle of a layout-only transition.
+  private bound: boolean = false
+  moving: boolean = false
+
+  static supports(mode: string): boolean {
+    return isGalleryFeedMode(mode)
+  }
+
+  bind(source: GalleryCoverPrefetchDataSource, scope: string, mode: string): void {
+    if (!GalleryFeedLayout.supports(mode)) {
+      this.detach(source)
+      return
+    }
+    this.mode = mode
+    if (this.bound) return
+    this.bound = true
+    source.bindFeed((row: EhGallery): string => scope + ':' + row.gid,
+      (rows: EhGallery[]): void => this.replace(rows))
+  }
+
+  detach(source: GalleryCoverPrefetchDataSource): void {
+    if (!this.bound) return
+    this.bound = false
+    source.bindFeed()
+    this.replace([])
+  }
+
+  replace(rows: EhGallery[]): void {
+    const next = new Map<string, EhGallery>()
+    rows.forEach((row: EhGallery): void => { next.set(row.gid, row) })
+    this.rows = next
+    this.revision++
+  }
+}
+
+interface CaptionInput {
+  gallery: EhGallery
+  width: number
+  tagSig: UserTagSignal
+  tagTranslation: TagTranslationSettingsState
+}
+
+// r35 f1377: a hidden sibling still had a layout at the visible origin.
+// This temporary root never joins the render tree. Only its natural height
+// leaves this function. FrameNode constraints and measured sizes are px.
+export function measureFeedCaption(ui: UIContext, cell: FeedCell, gallery: EhGallery,
+  tagSig: UserTagSignal, tagTranslation: TagTranslationSettingsState): number {
+  const width = ui.vp2px(cell.measureWidth)
+  const input: CaptionInput = { gallery: gallery, width: cell.targetWidth,
+    tagSig: tagSig, tagTranslation: tagTranslation }
+  const node = new BuilderNode<[CaptionInput]>(ui)
+  try {
+    if (cell.incoming === ListMode.LIST) {
+      node.build(wrapBuilder<[CaptionInput]>(detachedListCaption), input)
+    } else {
+      node.build(wrapBuilder<[CaptionInput]>(detachedWaterfallCaption), input)
+    }
+    const root = node.getFrameNode()
+    if (!root) return 0
+    root.measure({ minSize: { width: width, height: 0 }, maxSize: { width: width, height: Infinity },
+      percentReference: { width: width, height: 0 } })
+    const size = root.getMeasuredSize()
+    return size.width > 0 && Number.isFinite(size.height) && size.height > 0 ? ui.px2vp(size.height) : 0
+  } catch (_error) {
+    // Never cache an estimate as a measured height. The live caption
+    // still reports a natural size when the actual mode reaches it.
+    return 0
+  } finally {
+    node.dispose()
+  }
+}
+
+// The adaptive list floor belongs to the destination width, even when the
+// same child is placed at the current animated width (r27, 4419204). No animated
+// minHeight/maxHeight on this subtree: ArkUI can retain the previous
+// constraint even after a second measure with an omitted height (r25).
+@ComponentV2
+struct FeedCaption {
+  @Require @Param available: number
+  @Require @Param target: number
+  @Require @Param measurement: string
+  @Event measured: (key: string, height: number) => void = () => {}
+  @BuilderParam content: () => void
+  @Param targetKnown: boolean = false
+  @Param room: number = 0
+  @Param clearance: number = 0
+  private shift: number = 0
+  private stats: GalleryListReorderState = connectGalleryListReorder()
+
+  onMeasureSize(_self: GeometryInfo, children: Measurable[], _constraints: ConstraintSizeOptions): SizeResult {
+    if (!children[0]) return { width: this.available, height: 0 }
+    // The first waterfall frame can have less room than both tag rows.
+    // Never inherit that temporary height when measuring either width.
+    // Only the destination's natural height goes into the plane cache.
+    // Always leave this same child measured at its actual drawing width.
+    const key = this.measurement
+    // During motion the target width is constant. Once sampled, only
+    // remeasure the drawing width. At rest the single real measure still
+    // observes later title/tag changes.
+    // A wrapping title can acquire an extra line between column widths.
+    // Spend only the gap above the caption, never the image or neighbour.
+    const place = (size: SizeResult): SizeResult => {
+      this.shift = Math.min(this.clearance, Math.max(0, Number(size.height) - this.room))
+      return size
+    }
+    if (this.stats?.feedTick) this.stats.feedMeasures++
+    if (key.length > 0 && (!this.targetKnown || this.target === this.available)) {
+      if (this.stats?.feedTick && this.target !== this.available) this.stats.feedExtraMeasures++
+      const size = children[0].measure({ minWidth: this.target, maxWidth: this.target, minHeight: 0, maxHeight: Infinity })
+      const height = Number(size.height)
+      Promise.resolve().then((): void => this.measured(key, height))
+      if (this.target === this.available) return place(size)
+    }
+    return place(children[0].measure({ minWidth: this.available, maxWidth: this.available, minHeight: 0, maxHeight: Infinity }))
+  }
+
+  onPlaceChildren(_self: GeometryInfo, children: Layoutable[], _constraints: ConstraintSizeOptions): void {
+    children[0]?.layout({ x: 0, y: -this.shift })
+  }
+
+  build() {
+    this.content()
+  }
+}
+
+@ComponentV2
+export struct GalleryFeedCard {
+  @Param highlightPrimary: boolean = true;
+  @Require @Param feed: GalleryFeedLayout;
+  @Require @Param scope: string;
+  @Require @Param tagSig: UserTagSignal;
+  @Require @Param tagTranslation: TagTranslationSettingsState;
+  @Local private detailTransition: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  @Local private nav: NavStackHolder = connectNavStack()
+  @Require @Param cell: FeedCell
+  @Event measured: (key: string, height: number) => void = () => {}
+  private reorder: GalleryListReorderState = connectGalleryListReorder()
+
+  @Computed
+  get gallery(): EhGallery {
+    return this.feed.rows.get(this.cell.id) ?? this.cell.row
+  }
+
+  private keyForWork(): string {
+    return `${this.scope}:${this.cell.id}`
+  }
+
+  private row(): boolean {
+    return isFeedRow(this.cell.mode)
+  }
+
+  private simple(): boolean {
+    return this.cell.mode === ListMode.SIMPLE_LIST
+  }
+
+  private wall(): boolean {
+    return this.cell.mode === ListMode.COVER_WALL
+  }
+
+  private selected(): boolean {
+    return this.highlightPrimary && this.nav.isPrimaryPaneGallerySelected(this.gallery.gid, this.gallery.token)
+  }
+
+  private grid(): boolean {
+    return this.cell.mode === ListMode.GRID
+  }
+
+  private source(): string {
+    return GalleryDetailTransitionCoordinator.sourceId(this.scope, this.cell.mode, this.cell.id)
+  }
+
+  private hidden(): boolean {
+    return this.detailTransition.hidesSource(this.source(), this.nav.isSplitMode)
+  }
+
+  private ratio(): number {
+    return this.cell.box.coverWidth / this.cell.box.coverHeight
+  }
+
+  private radius(): number {
+    if (this.simple()) return 0
+    if (this.row()) return ThemeConstants.RADIUS_MD
+    return this.grid() || this.wall() ? ThemeConstants.GALLERY_GRID_CARD_RADIUS : ThemeConstants.RADIUS_CARD
+  }
+
+  // The slot is measured by the real row/column. The image remains its first child in
+  // all six layouts. The thumbnail's clip resizes independently of the row measure.
+  @Builder
+  private Cover() {
+    Stack({ alignContent: Alignment.TopEnd }) {
+      EhThumbnail({
+        url: this.gallery.thumbUrl,
+        retainCoverBitmap: true,
+        feedSlot: true,
+        feedClipId: this.keyForWork() + ':clip',
+        coverRatio: this.ratio(),
+        sourceWidth: this.gallery.imgWidth,
+        sourceHeight: this.gallery.imgHeight,
+        feedBox: this.cell.box,
+        containFit: this.cell.box.imageWidth < this.cell.box.coverWidth ||
+          this.cell.box.imageHeight < this.cell.box.coverHeight,
+        letterboxBackground: true,
+        radius: this.wall() ? ThemeConstants.GALLERY_GRID_CARD_RADIUS :
+          this.cell.mode === ListMode.LIST ? 0 : ThemeConstants.THUMB_RADIUS,
+        surfaceId: GalleryDetailTransitionCoordinator.sourceCoverId(this.scope, this.cell.mode, this.cell.id),
+      })
+        .brightness(isFeedOverlay(this.cell.mode) && this.selected() ? 0.86 : 1)
+      if (this.cell.mode === ListMode.WATERFALL_COMPACT) {
+        Stack({ alignContent: Alignment.BottomStart }) {
+          GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, compact: true,
+            reorderKey: this.keyForWork(), tagSig: this.tagSig, tagTranslation: this.tagTranslation })
+        }
+        .width('100%')
+        .height('100%')
+        .hitTestBehavior(HitTestMode.Transparent)
+      }
+      if (!this.row()) {
+        if (this.grid() || this.wall()) {
+          GalleryCategoryCornerBadge({ category: this.gallery.category, translated: this.gallery.translated,
+            textCenterXRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
+            textCenterYRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO })
+            .translate({ x: this.reorder.edgeOffset(this.keyForWork(), false) })
+        } else {
+          GalleryCategoryCornerBadge({ category: this.gallery.category, translated: this.gallery.translated,
+            topRightRadius: ThemeConstants.RADIUS_CARD })
+            .translate({ x: this.reorder.edgeOffset(this.keyForWork(), false) })
+        }
+        if (!isFeedOverlay(this.cell.mode)) {
+          GalleryCoverCount({ gallery: this.gallery, reorderKey: this.keyForWork() })
+        }
+      }
+    }
+    .position({ x: this.cell.box.insetX, y: this.cell.box.insetY })
+    .width(this.cell.box.coverWidth)
+    .height(this.cell.box.coverHeight)
+    .borderRadius(this.grid() ? ThemeConstants.THUMB_RADIUS : 0)
+    .id(this.grid() ? this.source() : this.keyForWork() + ':cover')
+    .visibility(this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
+    .attributeModifier(this.reorder.coverModifierFor(this.keyForWork(), 0))
+  }
+
+  build() {
+    Stack({ alignContent: Alignment.TopStart }) {
+      this.Cover()
+      if (this.simple()) {
+        GallerySimpleCard({ gallery: this.gallery, captionOnly: true, reorderKey: this.keyForWork() })
+          .width(Math.max(0, this.cell.textWidth - this.cell.box.insetX))
+          .position({ x: this.cell.box.textX, y: this.cell.box.textY })
+      } else if (!isFeedOverlay(this.cell.mode)) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          FeedCaption({ available: this.cell.textWidth, target: this.cell.measureWidth, targetKnown: this.cell.targetKnown,
+            room: this.cell.inMotion && !this.row() && !this.grid() ? this.cell.box.height - this.cell.box.textY : 0,
+            clearance: this.cell.inMotion && !this.row() && !this.grid() ? ThemeConstants.SPACE_SM : 0,
+            measurement: this.cell.measureKey.startsWith(this.cell.mode + ':') ?
+              this.cell.measureKey : '',
+            measured: this.measured }) {
+            Row() {
+              if (this.row()) {
+                GalleryCard({ gallery: this.gallery, captionOnly: true,
+                  listContentWidth: this.cell.targetWidth, reorderKey: this.keyForWork() })
+              } else if (this.grid()) {
+                GalleryGridCard({ gallery: this.gallery, captionOnly: true, reorderKey: this.keyForWork() })
+              } else {
+                GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, reorderKey: this.keyForWork(),
+                  tagSig: this.tagSig, tagTranslation: this.tagTranslation })
+              }
+            }
+            .width('100%')
+            .alignItems(VerticalAlign.Top)
+            .id(this.keyForWork() + ':caption')
+          }
+        }
+        .width(this.cell.textWidth)
+        // Only the outer card clips. A sized caption parent feeds its
+        // transient remaining height back into the natural size (r28).
+        .position({ x: this.cell.box.textX, y: this.cell.box.textY })
+      }
+    }
+    .width(this.cell.box.width)
+    .height(this.cell.box.height)
+    .backgroundColor(this.wall() ? Color.Transparent : this.selected() ? $r('app.color.navigation_item_selected') :
+      this.simple() ? Color.Transparent : $r('app.color.card_background'))
+    .border({ width: { bottom: this.simple() ? ThemeConstants.SIMPLE_DIVIDER : 0 }, color: ThemeConstants.DIVIDER })
+    .id(this.grid() ? this.keyForWork() + ':body' : this.source())
+    .borderRadius(this.radius())
+    .clip(true)
+    .visibility(!this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
+  }
+}
+
+@Builder
+function detachedListCaption(input: CaptionInput) {
+  Row() {
+    GalleryCard({ gallery: input.gallery, captionOnly: true, listContentWidth: input.width })
+  }
+  .width('100%')
+  .alignItems(VerticalAlign.Top)
+}
+
+// The generated @ReusableV2 call needs a ViewV2 receiver. A Row or an
+// @Builder branch still dispatches it on the detached BuilderNode (R60).
+@ComponentV2
+struct WaterfallCaptionHost {
+  @Require @Param input: CaptionInput
+
+  build() {
+    GalleryWaterfallCard({ gallery: this.input.gallery, captionOnly: true,
+      tagSig: this.input.tagSig, tagTranslation: this.input.tagTranslation })
+  }
+}
+
+@Builder
+function detachedWaterfallCaption(input: CaptionInput) {
+  Row() {
+    WaterfallCaptionHost({ input: input })
+  }
+  .width('100%')
+  .alignItems(VerticalAlign.Top)
+}

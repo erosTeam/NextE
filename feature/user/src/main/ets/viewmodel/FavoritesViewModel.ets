@@ -47,6 +47,13 @@ export class FavoritesViewModel {
   @Trace errorMessage: string = ''
   @Trace favList: Favcat[] = []
   @Trace favcat: string = 'a'
+  // Bumped each time the whole list is replaced (first-page commit, refresh, order/favcat switch,
+  // local filter rebuild, a favorite removed from the current scope). Row motion reads it once so a
+  // new population reflows continuously; paging appends and scroll reuse leave it alone.
+  @Trace populationVersion: number = 0
+  // Only a successful sort publication may carry the previous visible cards.
+  // A forced site reload uses the same fetch path but must not retain them.
+  orderPopulation: number = -1
   // Favorites sort order: fs_f (by favorited time, EH default) / fs_p (by posted time).
   @Trace favOrder: string = EhConstants.FAV_ORDER_FAV
   private nextGid: string = ''
@@ -167,7 +174,7 @@ export class FavoritesViewModel {
       return false
     }
     this.favOrder = next
-    return await this.load(true)
+    return await this.load(true, true)
   }
 
   /** Toggle favorited-time ↔ posted-time order and reload from page 1. */
@@ -179,7 +186,7 @@ export class FavoritesViewModel {
       this.favOrder === EhConstants.FAV_ORDER_FAV
         ? EhConstants.FAV_ORDER_POSTED
         : EhConstants.FAV_ORDER_FAV
-    await this.load()
+    await this.load(false, true)
   }
 
   isOrderByPosted(): boolean {
@@ -284,6 +291,7 @@ export class FavoritesViewModel {
     const renderVersion: number = this.cacheRenderVersion
     this.dataSource.setData(rows)
     this.itemCount = this.dataSource.totalCount()
+    this.populationVersion = this.populationVersion + 1
     this.nextGid = cached.nextGid
     this.prevGid = cached.prevGid
     this.nextPage = cached.nextPage
@@ -312,6 +320,7 @@ export class FavoritesViewModel {
     }
     this.dataSource.setData(translated)
     this.itemCount = this.dataSource.totalCount()
+    this.populationVersion = this.populationVersion + 1
     if (cacheSnapshot !== null) {
       const snapshot: GalleryList = cacheSnapshot.copy()
       snapshot.gallerys = translated
@@ -324,6 +333,7 @@ export class FavoritesViewModel {
     deferTranslation: boolean,
     run: FavoritesFirstPageRun,
     saveCache: boolean = true,
+    orderChange: boolean = false,
   ): Promise<boolean> {
     if (!this.isCurrentFirstPageRun(run)) {
       return false
@@ -336,8 +346,10 @@ export class FavoritesViewModel {
       if (this.cacheRenderVersion !== renderVersion || !this.isCurrentFirstPageRun(run)) {
         return false
       }
+      if (orderChange) this.orderPopulation = this.populationVersion + 1
       this.dataSource.setData(translated)
       this.itemCount = this.dataSource.totalCount()
+      this.populationVersion = this.populationVersion + 1
       if (saveCache) {
         const snapshot: GalleryList = list.copy()
         snapshot.gallerys = translated
@@ -348,8 +360,10 @@ export class FavoritesViewModel {
     if (!this.isCurrentFirstPageRun(run)) {
       return false
     }
+    if (orderChange) this.orderPopulation = this.populationVersion + 1
     this.dataSource.setData(displayRows)
     this.itemCount = this.dataSource.totalCount()
+    this.populationVersion = this.populationVersion + 1
     if (connectTagTranslationSettings().enabled && saveCache) {
       this.translateCachedRowsLater(displayRows, renderVersion, run, list)
     } else if (saveCache) {
@@ -458,6 +472,7 @@ export class FavoritesViewModel {
     }
     this.dataSource.setData(rows)
     this.itemCount = this.dataSource.totalCount()
+    this.populationVersion = this.populationVersion + 1
   }
 
   async applyLocalBlockChange(): Promise<void> {
@@ -505,7 +520,7 @@ export class FavoritesViewModel {
   }
 
   /** First load / reload of the current favcat from page 1. `true` means this invocation still owns the result. */
-  async load(force: boolean = false): Promise<boolean> {
+  async load(force: boolean = false, orderChange: boolean = false): Promise<boolean> {
     if (this.isLoading && !force) {
       return false
     }
@@ -540,6 +555,7 @@ export class FavoritesViewModel {
         }
         this.dataSource.setData(translated)
         this.itemCount = this.dataSource.totalCount()
+        this.populationVersion = this.populationVersion + 1
         this.favList = []
         DiagnosticLogger.info(
           'favorites',
@@ -554,7 +570,7 @@ export class FavoritesViewModel {
       }
       this.mergeFavList(list.favList)
       this.resolveFavcatSlots(list.gallerys)
-      const rendered: boolean = await this.renderFirstPageRows(list, this.itemCount === 0, run)
+      const rendered: boolean = await this.renderFirstPageRows(list, this.itemCount === 0, run, true, orderChange)
       if (!rendered) {
         return false
       }
@@ -950,10 +966,14 @@ export class FavoritesViewModel {
     const stillInCurrentFavcat: boolean =
       favcat.length > 0 && (this.favcat === 'a' || this.favcat === favcat)
     let changed: boolean = false
+    // A favorite moved out of the current favcat removes its row; the survivors reflow continuously.
+    // An in-place favcat/favTitle update only redraws the heart, it is not a population change.
+    let removed: boolean = false
     if (!stillInCurrentFavcat) {
       for (let index: number = current.length - 1; index >= 0; index--) {
         if (current[index].gid === gid && this.dataSource.removeDataAt(index)) {
           changed = true
+          removed = true
         }
       }
     } else {
@@ -972,6 +992,9 @@ export class FavoritesViewModel {
     }
     if (changed) {
       this.itemCount = this.dataSource.totalCount()
+      if (removed) {
+        this.populationVersion = this.populationVersion + 1
+      }
     }
   }
 

@@ -1,14 +1,14 @@
 import { EhGallery } from '../model/EhGallery'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhThumbnail } from './EhThumbnail'
+import { connectGalleryListReorder, GalleryListReorderState, ReorderPoseModifier } from '../state/GalleryListReorderState'
 import {
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
   GalleryCategoryCornerBadge,
 } from './GalleryCategoryCornerBadge'
+import { galleryClampedCoverRatio, GALLERY_COVER_RATIO_MIN } from '../utils/GalleryColumns'
 
-const COVER_WALL_MIN_COVER_RATIO: number = 0.5
-const COVER_WALL_MAX_COVER_RATIO: number = 1.35
 
 // Reuse only cards with the same conditional image and badge subtrees. CoverWall always passes a
 // positive coverRatio; the only image-structure split is the extreme-tall Contain path.
@@ -16,7 +16,7 @@ export function galleryCoverWallReuseId(gallery: EhGallery): string {
   const sourceRatio: number = gallery.imgWidth > 0 && gallery.imgHeight > 0
     ? gallery.imgWidth / gallery.imgHeight
     : ThemeConstants.GALLERY_GRID_COVER_RATIO
-  const coverShape: string = sourceRatio < COVER_WALL_MIN_COVER_RATIO ? 'contain' : 'cover'
+  const coverShape: string = sourceRatio < GALLERY_COVER_RATIO_MIN ? 'contain' : 'cover'
   const languageShape: string = gallery.translated.length > 0 ? 'translated' : 'no_translation'
   return `coverwall_${coverShape}_${languageShape}`
 }
@@ -30,19 +30,19 @@ export struct GalleryCoverWallCard {
   @Require @Param gallery: EhGallery;
   @Param selected: boolean = false;
   @Param transitionCoverId: string = '';
+  @Param reorderKey: string = '';
+  private reorder: GalleryListReorderState = connectGalleryListReorder();
+
+  private coverReorderModifier(): ReorderPoseModifier {
+    return this.reorder.coverModifierFor(this.reorderKey, ThemeConstants.GALLERY_GRID_CARD_RADIUS)
+  }
+
+  private imageReorderModifier(): ReorderPoseModifier {
+    return this.reorder.imageModifierFor(this.reorderKey, ThemeConstants.GALLERY_GRID_CARD_RADIUS)
+  }
 
   private coverRatio(): number {
-    if (this.gallery.imgWidth <= 0 || this.gallery.imgHeight <= 0) {
-      return ThemeConstants.GALLERY_GRID_COVER_RATIO
-    }
-    const ratio: number = this.gallery.imgWidth / this.gallery.imgHeight
-    if (ratio < COVER_WALL_MIN_COVER_RATIO) {
-      return COVER_WALL_MIN_COVER_RATIO
-    }
-    if (ratio > COVER_WALL_MAX_COVER_RATIO) {
-      return COVER_WALL_MAX_COVER_RATIO
-    }
-    return ratio
+    return galleryClampedCoverRatio(this.gallery.imgWidth, this.gallery.imgHeight)
   }
 
   private sourceCoverRatio(): number {
@@ -53,12 +53,14 @@ export struct GalleryCoverWallCard {
   }
 
   private isExtremeTallCover(): boolean {
-    return this.sourceCoverRatio() < COVER_WALL_MIN_COVER_RATIO
+    return this.sourceCoverRatio() < GALLERY_COVER_RATIO_MIN
   }
 
   build() {
     Stack({ alignContent: Alignment.TopEnd }) {
       EhThumbnail({
+        retainCoverBitmap: true,
+        imageLayoutModifier: this.imageReorderModifier(),
         url: this.gallery.thumbUrl,
         coverRatio: this.coverRatio(),
         radius: ThemeConstants.GALLERY_GRID_CARD_RADIUS,
@@ -76,9 +78,11 @@ export struct GalleryCoverWallCard {
         textCenterXRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
         textCenterYRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
       })
+        .translate({ x: this.reorder.edgeOffset(this.reorderKey, false) })
     }
     .width('100%')
     .borderRadius(ThemeConstants.GALLERY_GRID_CARD_RADIUS)
-    .clip(true)
+    .id(this.reorderKey.length > 0 ? `${this.reorderKey}:cover` : '')
+    .attributeModifier(this.coverReorderModifier())
   }
 }

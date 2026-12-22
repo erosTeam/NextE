@@ -46,6 +46,16 @@ export class ReaderThumbnailTransitionState {
   @Trace presentationEpoch: number = 0
   @Trace presentationGalleryId: string = ''
   @Trace readerSnapshotAspectRatio: number = 1
+  // Direct visible sources (detail read button, completed download card) are fixed nodes instead
+  // of page-indexed thumbnails. An empty kind keeps the thumbnail path byte-for-byte unchanged.
+  @Trace directSurfaceKind: string = ''
+  @Trace directTint: ResourceColor = Color.Transparent
+  @Trace directLabelWidth: number = 0
+  @Trace directLabelHeight: number = 0
+  // HDS capsule wrappers include transparent activity padding around the visible pill.
+  @Trace directGeometryInset: number = 0
+  private pendingVerticalFlight: (() => void) | undefined = undefined
+  directMaterial: image.PixelMap | undefined = undefined
   sourceSnapshot: image.PixelMap | undefined = undefined
   openingReverseSnapshot: image.PixelMap | undefined = undefined
   closeTargetSnapshot: image.PixelMap | undefined = undefined
@@ -83,8 +93,43 @@ export class ReaderThumbnailTransitionState {
     return galleryId.length > 0 &&
       this.galleryId === galleryId &&
       this.sourceScope.length > 0 &&
-      this.fullyVisibleSourceIds.has(`${this.sourceScope}-page-${this.currentIndex}`) &&
+      (this.directSurfaceKind.length > 0 ||
+        this.fullyVisibleSourceIds.has(`${this.sourceScope}-page-${this.currentIndex}`)) &&
       this.phase === ReaderThumbnailTransitionPhase.OPEN
+  }
+
+  isDirectSurface(): boolean {
+    return this.directSurfaceKind.length > 0
+  }
+
+  /**
+   * The live node that owns the return rectangle. Page-indexed thumbnails resolve through the
+   * scope; a direct source measures its own visible button or card at close time.
+   */
+  closeTargetComponentId(): string {
+    return this.directSurfaceKind.length > 0
+      ? this.sourceComponentId
+      : `${this.sourceScope}-page-${this.currentIndex}`
+  }
+
+  /** A direct source can be present and unobstructed on its own page; no list-style visibility report exists. */
+  closeAllowedFor(galleryId: string): boolean {
+    if (this.directSurfaceKind.length > 0) {
+      return galleryId.length > 0 && this.galleryId === galleryId &&
+        this.sourceComponentId.length > 0 && this.phase === ReaderThumbnailTransitionPhase.OPEN
+    }
+    return this.normalCloseReadyFor(galleryId)
+  }
+
+  directLabelScaleX(): number {
+    return this.directLabelWidth > 0 ? Math.min(3, this.proxyWidth / this.directLabelWidth) : 1
+  }
+
+  directLabelScaleY(): number {
+    const scaleX = this.directLabelScaleX()
+    return this.directLabelHeight > 0
+      ? Math.min(scaleX * 1.3, this.proxyHeight / this.directLabelHeight)
+      : 1
   }
 
   /**
@@ -116,9 +161,9 @@ export class ReaderThumbnailTransitionState {
   }
 
   readerOpeningProxyVisible(): boolean {
-    return this.phase === ReaderThumbnailTransitionPhase.OPEN_PROXY_HANDOFF ||
+    return this.directSurfaceKind.length === 0 && (this.phase === ReaderThumbnailTransitionPhase.OPEN_PROXY_HANDOFF ||
       this.phase === ReaderThumbnailTransitionPhase.WAITING_READER_CONTENT ||
-      this.phase === ReaderThumbnailTransitionPhase.OPEN_HANDOFF
+      this.phase === ReaderThumbnailTransitionPhase.OPEN_HANDOFF)
   }
 
   openingCanReverse(): boolean {
@@ -142,7 +187,15 @@ export class ReaderThumbnailTransitionState {
     // The Reader placeholder is already mounted at OPEN_PROXY_HANDOFF. After
     // that frame, it owns waiting pixels below loading/chrome, as in Legacy.
     // Root ownership of the independent return proxy is unchanged.
-    return this.targetVisible() || (this.rootCloseProxy && this.closingProxyVisible())
+    // A direct source has no page-shaped thumbnail placeholder inside Reader; keep the root
+    // proxy above the loading canvas until the first real Reader frame is observed, then fade it.
+    // HDS glass is translucent. Once sourceHidden() releases the real
+    // button, a second snapshot over it doubles the glyphs and tint.
+    if (this.verticalReaderClip() && this.closeHandoff()) return false
+    return this.targetVisible() || (this.rootCloseProxy && this.closingProxyVisible()) ||
+      (this.directSurfaceKind.length > 0 &&
+        (this.phase === ReaderThumbnailTransitionPhase.WAITING_READER_CONTENT ||
+          this.phase === ReaderThumbnailTransitionPhase.OPEN_HANDOFF))
   }
 
   closeProxyOwnedByRoot(): boolean {
@@ -159,7 +212,15 @@ export class ReaderThumbnailTransitionState {
     return this.phase === ReaderThumbnailTransitionPhase.CLOSE_HANDOFF
   }
 
+  // A snapshot omits the native glass rim. With a page to fade out above
+  // the measured button, leave that button mounted and visible throughout.
+  closeOnLiveButton(): boolean {
+    return this.closingProxyVisible() && this.rootCloseProxy && this.verticalReaderClip() &&
+      this.readerSnapshot !== undefined && this.closeTargetSnapshot !== undefined
+  }
+
   sourceHidden(componentId: string): boolean {
+    if (this.closeOnLiveButton()) return false
     return componentId.length > 0 && componentId === this.sourceComponentId &&
       (this.phase === ReaderThumbnailTransitionPhase.OPENING ||
         this.phase === ReaderThumbnailTransitionPhase.OPEN_PROXY_HANDOFF ||
@@ -195,6 +256,11 @@ export class ReaderThumbnailTransitionState {
     if (page <= 0 || page !== this.image.page) {
       return 1
     }
+    // A vertical HDS button has no opaque page placeholder. Let the live canvas, decode
+    // feedback and original participate in the route's existing opacity animation from frame one.
+    // Waiting for OPEN_HANDOFF here leaves a black canvas behind the fading label.
+    if (this.directLabelHeight > this.directLabelWidth && this.directGeometryInset > 0 &&
+      this.openingCanReverse()) return 1
     if (this.rootCloseProxy && (this.phase === ReaderThumbnailTransitionPhase.WAITING_READER_CONTENT ||
       this.phase === ReaderThumbnailTransitionPhase.OPEN_HANDOFF)) {
       // ReaderEntryTransition still hides the selected part until its decode
@@ -324,6 +390,69 @@ export class ReaderThumbnailTransitionState {
   }
 
   /**
+   * Arms an opening whose visible source is a fixed button or card rather than a page thumbnail.
+   * The proxy window expands from the measured source to the full reader viewport and stays the
+   * only owner until the reader reports its first real page.
+   */
+  armDirect(
+    sourceScope: string,
+    sourceComponentId: string,
+    kind: string,
+    tint: ResourceColor,
+    galleryId: string,
+    index: number,
+    image: EhGalleryImage,
+    rootWidth: number,
+    rootHeight: number,
+    sourceX: number,
+    sourceY: number,
+    sourceWidth: number,
+    sourceHeight: number,
+    sourceRadius: number,
+    sourceSnapshot: image.PixelMap,
+    geometryInset: number,
+    labelWidth: number,
+    labelHeight: number,
+  ): void {
+    this.rootCloseProxy = false
+    this.directSurfaceKind = kind
+    this.directTint = tint
+    this.directLabelWidth = labelWidth
+    this.directLabelHeight = labelHeight
+    this.directGeometryInset = geometryInset
+    this.sourceScope = sourceScope
+    this.sourceComponentId = sourceComponentId
+    this.galleryId = galleryId
+    this.currentIndex = index
+    this.image = image.copy()
+    this.rootWidth = rootWidth
+    this.rootHeight = rootHeight
+    this.sourceX = sourceX
+    this.sourceY = sourceY
+    this.sourceWidth = sourceWidth
+    this.sourceHeight = sourceHeight
+    this.sourceRadius = sourceRadius
+    this.sourceSnapshot = sourceSnapshot
+    this.openTargetX = 0
+    this.openTargetY = 0
+    this.openTargetWidth = rootWidth
+    this.openTargetHeight = rootHeight
+    this.openTargetRadius = 0
+    this.proxyX = sourceX
+    this.proxyY = sourceY
+    this.proxyWidth = sourceWidth
+    this.proxyHeight = sourceHeight
+    this.proxyRadius = sourceRadius
+    this.overlayOpacity = 0
+    this.backdropOpacity = 1
+    this.openingProxyOpacity = 1
+    this.openingReaderImageOpacity = 0
+    this.closeTargetSnapshotOpacity = 0
+    this.readerImageReady = false
+    this.phase = ReaderThumbnailTransitionPhase.WAITING_READER
+  }
+
+  /**
    * The shared reader has no local close-proxy host of its own, so the root
    * navigation owns the return flight for a session claimed this way. Legacy
    * Reader keeps the local ownership that arm() establishes.
@@ -337,6 +466,35 @@ export class ReaderThumbnailTransitionState {
       this.rootWidth = width
       this.rootHeight = height
     }
+  }
+
+  // Direct downloads also have a real, measured cover. Only the button
+  // needs HDS material. Both routes must keep the live page inside the flight.
+  directReaderClip(): boolean {
+    return this.verticalReaderClip() || (this.directSurfaceKind === 'card' &&
+      (this.waitingReader() || this.targetVisible() || this.closingProxyVisible()))
+  }
+
+  verticalReaderClip(): boolean {
+    return this.directSurfaceKind === 'button' && this.directGeometryInset > 0 &&
+      this.directLabelHeight > this.directLabelWidth &&
+      (this.waitingReader() || this.targetVisible() || this.closingProxyVisible())
+  }
+
+  // Keep the original button in place while the live route decodes under its clip.
+  // A slow or failed request must still expose Reader's own loading and retry UI.
+  scheduleOpeningFlight(begin: () => void, budget: number): void {
+    if (!this.directReaderClip() || this.readerImageReady || budget <= 0) {
+      begin()
+      return
+    }
+    const release = (): void => {
+      if (this.pendingVerticalFlight !== release) return
+      this.pendingVerticalFlight = undefined
+      if (this.opening()) begin()
+    }
+    this.pendingVerticalFlight = release
+    setTimeout(release, budget)
   }
 
   prepareOpening(): void {
@@ -398,12 +556,30 @@ export class ReaderThumbnailTransitionState {
   }
 
   markReaderImageReady(page: number): boolean {
-    if (!this.active() || page <= 0 || this.image.page !== page) {
+    if (!this.active() || page <= 0) {
       console.info('[ThumbTransition] readerImageReady rejected active=' + this.active() +
         ' page=' + page + ' current=' + this.image.page)
       return false
     }
+    if (this.image.page !== page) {
+      if (this.directSurfaceKind.length === 0) {
+        console.info('[ThumbTransition] readerImageReady rejected active=' + this.active() +
+          ' page=' + page + ' current=' + this.image.page)
+        return false
+      }
+      // The user already reached another page while the source placeholder still owned the
+      // screen. A fixed source cannot follow pages; release the placeholder to the live reader.
+      const duringProxyHandoff = this.phase === ReaderThumbnailTransitionPhase.OPEN_PROXY_HANDOFF
+      this.phase = ReaderThumbnailTransitionPhase.OPEN
+      this.openingProxyOpacity = 1
+      this.readerImageReady = false
+      if (duringProxyHandoff) {
+        this.markPresentationSettled(this.galleryId)
+      }
+      return false
+    }
     this.readerImageReady = true
+    this.pendingVerticalFlight?.()
     return this.completeOpeningIfReady()
   }
 
@@ -428,6 +604,16 @@ export class ReaderThumbnailTransitionState {
       // Image node has decoded but has not painted its first bitmap yet, the placeholder remains
       // visible underneath instead of exposing the black Reader canvas.
       this.openingReaderImageOpacity = 1
+    }
+  }
+
+  /**
+   * A direct source has no in-Reader page-shaped placeholder. The reader image is already
+   * observed underneath; fade the root source proxy out instead of dropping it in one frame.
+   */
+  startDirectOpeningHandoff(): void {
+    if (this.phase === ReaderThumbnailTransitionPhase.OPEN_HANDOFF) {
+      this.openingProxyOpacity = 0
     }
   }
 
@@ -515,7 +701,11 @@ export class ReaderThumbnailTransitionState {
     readerStartHeight: number,
     closeTargetSnapshot: image.PixelMap | undefined,
   ): void {
-    this.sourceComponentId = sourceComponentId
+    if (this.directSurfaceKind.length === 0) {
+      // Thumbnail handoffs measure the same page-indexed node that owns the hide binding.
+      // Direct sources keep the same node for both hiding and live return measurement.
+      this.sourceComponentId = sourceComponentId
+    }
     this.currentIndex = index
     this.image = image.copy()
     this.readerSnapshot = readerSnapshot
@@ -599,6 +789,9 @@ export class ReaderThumbnailTransitionState {
   }
 
   reset(): void {
+    this.pendingVerticalFlight = undefined
+    this.directMaterial?.release().catch((_error: Error) => {})
+    this.directMaterial = undefined
     const sourceSnapshot: image.PixelMap | undefined = this.sourceSnapshot
     const openingReverseSnapshot: image.PixelMap | undefined = this.openingReverseSnapshot
     const closeTargetSnapshot: image.PixelMap | undefined = this.closeTargetSnapshot
@@ -611,6 +804,11 @@ export class ReaderThumbnailTransitionState {
     this.phase = ReaderThumbnailTransitionPhase.IDLE
     this.sourceScope = ''
     this.sourceComponentId = ''
+    this.directSurfaceKind = ''
+    this.directTint = Color.Transparent
+    this.directLabelWidth = 0
+    this.directLabelHeight = 0
+    this.directGeometryInset = 0
     this.galleryId = ''
     this.currentIndex = 0
     this.image = new EhGalleryImage()
