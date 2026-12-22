@@ -1,9 +1,26 @@
 import { AppStorageV2 } from '@kit.ArkUI'
+import { text as graphicsText } from '@kit.ArkGraphics2D'
 import { image } from '@kit.ImageKit'
 import { GalleryDetailTransitionMode } from './GalleryDetailTransitionSettingsState'
 
 import { EhGallery } from '../model/EhGallery'
 import { ThemeConstants } from '../theme/ThemeConstants'
+
+export class GalleryHeadingRun {
+  value: string
+  sx: number
+  sy: number
+  tx: number
+  ty: number
+
+  constructor(value: string, sx: number, sy: number, tx: number, ty: number) {
+    this.value = value
+    this.sx = sx
+    this.sy = sy
+    this.tx = tx
+    this.ty = ty
+  }
+}
 
 // Full, unellipsized field identity belongs to the route. Each endpoint
 // still lays out its own Text, including the Japanese-primary detail case.
@@ -28,6 +45,8 @@ export class GalleryHeadingFlight {
   @Trace line: number = 0
   @Trace lines: number = 2
   @Trace wrapped: string = ''
+  @Trace runs: GalleryHeadingRun[] = []
+  @Trace atDetail: boolean = false
   private sourceBreaks: number[] = []
   private targetBreaks: number[] = []
   // Only mounted Text nodes own layout. Resolve their current IDs at
@@ -64,7 +83,50 @@ export class GalleryHeadingFlight {
     return rows.join('\n')
   }
 
+  private runLeft(ui: UIContext, id: string, start: number, end: number): number {
+    let left = -1
+    GalleryHeadingFlight.layouts.forEach((name: () => string, controller: TextController) => {
+      if (name() !== id) return
+      const boxes = controller.getLayoutManager().getRectsForRange({ start, end },
+        graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT)
+      if (boxes.length > 0) left = ui.px2vp(boxes[0].rect.left)
+    })
+    return left
+  }
+
+  // Each span belongs to a single line at BOTH ends. A continuously resizing
+  // paragraph otherwise teleports words from one line edge to the opposite edge.
+  private measuredRuns(ui: UIContext): GalleryHeadingRun[] {
+    if (!this.source || !this.target || this.text.includes('\n') ||
+      this.sourceBreaks.join(',') === this.targetBreaks.join(',') ||
+      !this.fits(ui, false) || !this.fits(ui, true)) return []
+    const cuts = this.sourceBreaks.concat(this.targetBreaks).sort((a: number, b: number) => a - b)
+    cuts.push(this.text.length)
+    const result: GalleryHeadingRun[] = []
+    const sh = this.mode === 'simpleList' ? ThemeConstants.LINE_HEIGHT_BODY :
+      this.mode === 'list' ? ThemeConstants.LINE_HEIGHT_TITLE : this.sourceLine
+    const th = this.sub ? ThemeConstants.LINE_HEIGHT_BODY : ThemeConstants.LINE_HEIGHT_TITLE
+    let start = 0
+    try {
+      for (const end of cuts) {
+        if (end === start) continue
+        if (end > this.text.length || end < start) return []
+        const sx = this.runLeft(ui, this.source, start, end)
+        const tx = this.runLeft(ui, this.target, start, end)
+        if (sx < 0 || tx < 0) return []
+        const sy = sh * this.sourceBreaks.filter((n: number) => n <= start).length
+        const ty = th * this.targetBreaks.filter((n: number) => n <= start).length
+        result.push(new GalleryHeadingRun(this.text.slice(start, end), sx, sy, tx, ty))
+        start = end
+      }
+    } catch (_) {
+      return []
+    }
+    return result
+  }
+
   private retainLines(ui: UIContext): void {
+    this.runs = this.measuredRuns(ui)
     this.wrapped = this.sourceBreaks.join(',') === this.targetBreaks.join(',') && this.fits(ui, true)
       ? this.sourceLines(ui) : ''
   }
@@ -114,14 +176,14 @@ export class GalleryHeadingFlight {
             textContent: '0', fontSize: ThemeConstants.FONT_SIZE_BODY,
           }).height))
         if (this.sourceLine <= 0) return false
+        this.sourceBreaks = this.breaks(id)
         if (this.mode === 'waterfall') {
-          this.sourceBreaks = this.breaks(id)
           const meta = geometry.getRectangleById(id + '-meta')
           this.metaOffset = ui.px2vp(meta.windowOffset.y - rect.windowOffset.y)
         }
         this.sw = ui.px2vp(column.windowOffset.x + column.size.width - rect.windowOffset.x)
         if (this.sw <= 0) return false
-        if (this.active && this.meta) this.retainLines(ui)
+        if (this.active && this.target) this.retainLines(ui)
       }
       return true
     } catch (_) {
@@ -165,6 +227,7 @@ export class GalleryHeadingFlight {
   }
 
   place(detail: boolean): void {
+    this.atDetail = detail
     const simple = this.mode === 'simpleList'
     if (this.uploader && (!detail || this.uploader.active)) this.uploader.place(detail)
     this.x = detail ? this.tx : this.sx

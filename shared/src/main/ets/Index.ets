@@ -951,6 +951,7 @@ export {
 export {
   GalleryDetailTransitionPhase,
   GalleryHeadingFlight,
+  GalleryHeadingRun,
   GalleryDetailTransitionState,
   connectGalleryDetailTransition,
 } from './state/GalleryDetailTransitionState'

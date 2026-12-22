@@ -1,4 +1,4 @@
-import { connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
+import { GalleryHeadingFlight, connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { UIUtils } from '@kit.ArkUI'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhGallery } from '../model/EhGallery'
@@ -71,6 +71,7 @@ export struct GalleryCard {
   @Param transitionCoverId: string = '';
   @Param headingMoving: boolean = false
   @Local titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  private headingController: TextController = new TextController()
   private headingId(): string {
     if (!this.transitionCoverId) return ''
     const flight = this.titleRoute.heading
@@ -238,7 +239,13 @@ export struct GalleryCard {
   @Builder
   private ListInfo() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      Text(this.gallery.title())
+      Text(this.gallery.title(), { controller: this.headingController })
+        .onAppear(() => {
+          if (this.transitionCoverId) {
+            GalleryHeadingFlight.layouts.set(this.headingController, (): string => this.headingId())
+          }
+        })
+        .onDisAppear(() => { GalleryHeadingFlight.layouts.delete(this.headingController) })
         .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
         .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
           this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)

@@ -98,6 +98,7 @@ import {
   connectLayoutSafeArea,
   screenCornerRadii,
   GalleryHeadingFlight,
+  GalleryHeadingRun,
   GalleryWaterfallMeta,
   GalleryDetailTransitionState,
   GalleryDetailTransitionPhase,
@@ -2681,16 +2682,28 @@ struct Index {
         .accessibilityLevel('no')
         .hitTestBehavior(HitTestMode.None)
     }
-    Text(flight.wrapped || flight.text)
+    if (flight.runs.length > 0) {
+      ForEach(flight.runs, (part: GalleryHeadingRun) => {
+        this.HeadingText(flight, part)
+      })
+    } else {
+      this.HeadingText(flight, undefined)
+    }
+  }
+
+  @Builder
+  private HeadingText(flight: GalleryHeadingFlight, run: GalleryHeadingRun | undefined) {
+    Text(run ? run.value : flight.wrapped || flight.text)
       .fontSize(flight.size)
       .fontWeight(flight.bold ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(flight.onCover ? ThemeConstants.TEXT_ON_BRAND :
         flight.secondary ? $r('sys.color.font_secondary') : $r('sys.color.font_primary'))
       .lineHeight(flight.line || undefined)
-      .maxLines(flight.lines)
+      .maxLines(run ? 1 : flight.lines)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .width(flight.wrapped ? undefined : flight.width)
-      .position({ x: flight.x, y: flight.y })
+      .width(run || flight.wrapped ? undefined : flight.width)
+      .position({ x: flight.x + (run ? (flight.atDetail ? run.tx : run.sx) : 0),
+        y: flight.y + (run ? (flight.atDetail ? run.ty : run.sy) : 0) })
       .opacity((flight.active && this.galleryDetailTransition.heading.active) ||
         this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.PREPARING ?
         1 : this.galleryDetailTransition.cardOpacity)
