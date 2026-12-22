@@ -9,7 +9,7 @@ import { connectNavStack, NavStackHolder } from '../state/NavStackHolder'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { UserTagSignal } from '../state/UserTagSignal'
 import { ThemeConstants } from '../theme/ThemeConstants'
-import { FeedBox } from '../state/GalleryFeedPlane'
+import { FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
 import { EhThumbnail } from './EhThumbnail'
 import { GallerySimpleCard } from './GallerySimpleCard'
 import { GalleryCard } from './GalleryCard'
@@ -204,6 +204,11 @@ export struct GalleryFeedCard {
     return this.feed.rows.get(this.cell.id) ?? this.cell.row
   }
 
+  @Computed
+  get ink(): FeedInk {
+    return this.cell.box.ink ?? feedInk(this.cell.box, 0, 0)
+  }
+
   private keyForWork(): string {
     return `${this.scope}:${this.cell.id}`
   }
@@ -247,6 +252,18 @@ export struct GalleryFeedCard {
     return this.cell.mode === ListMode.LIST && this.cell.box.height > this.cell.box.coverHeight
   }
 
+  // R76 menu 6: switching back to a lower caption leaves the old side
+  // column in the interpolated bounds. It is not part of the cover.
+  private splitSurface(): boolean {
+    return this.cell.box.travelling === true || this.sideCaption() || (!this.row() && !isFeedOverlay(this.cell.mode) &&
+      this.cell.box.width > this.cell.box.coverWidth)
+  }
+
+  private captionGap(): number {
+    return this.splitSurface() && !this.row() ?
+      Math.max(0, this.cell.box.textY - this.cell.box.coverHeight - this.cell.box.insetY) : 0
+  }
+
   private cardColor(): ResourceColor {
     return this.selected() ? $r('app.color.navigation_item_selected') :
       this.simple() ? Color.Transparent : $r('app.color.card_background')
@@ -282,7 +299,7 @@ export struct GalleryFeedCard {
         .brightness(isFeedOverlay(this.cell.mode) && this.selected() ? 0.86 : 1)
       if (this.cell.mode === ListMode.WATERFALL_COMPACT) {
         Stack({ alignContent: Alignment.BottomStart }) {
-          GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, compact: true,
+          GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover', compact: true,
             reorderKey: this.keyForWork(), tagSig: this.tagSig, tagTranslation: this.tagTranslation })
         }
         .width('100%')
@@ -308,7 +325,7 @@ export struct GalleryFeedCard {
     .position({ x: this.cell.box.insetX, y: this.cell.box.insetY })
     .width(this.cell.box.coverWidth)
     .height(this.cell.box.coverHeight)
-    .backgroundColor(this.sideCaption() ? this.cardColor() : Color.Transparent)
+    .backgroundColor(this.splitSurface() ? this.cardColor() : Color.Transparent)
     .borderRadius(this.grid() ? ThemeConstants.THUMB_RADIUS : 0)
     .id(this.grid() ? this.source() : this.keyForWork() + ':cover')
     .visibility(this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
@@ -319,12 +336,14 @@ export struct GalleryFeedCard {
     Stack({ alignContent: Alignment.TopStart }) {
       this.Cover()
       if (this.simple()) {
-        GallerySimpleCard({ gallery: this.gallery, captionOnly: true, reorderKey: this.keyForWork() })
-          .width(Math.max(0, this.cell.textWidth - this.cell.box.insetX))
-          .position({ x: this.cell.box.textX, y: this.cell.box.textY })
+        GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
+          .width(Math.max(0, this.ink.metaWidth))
+          .backgroundColor(this.cell.inMotion && !this.selected() ?
+            $r('sys.color.ohos_id_color_sub_background') : Color.Transparent)
+          .position({ x: this.ink.metaX, y: this.ink.metaY })
       } else if (!isFeedOverlay(this.cell.mode)) {
         Stack({ alignContent: Alignment.TopStart }) {
-          FeedCaption({ available: this.cell.textWidth, target: this.cell.measureWidth, targetKnown: this.cell.targetKnown,
+          FeedCaption({ available: this.ink.metaWidth, target: this.cell.measureWidth, targetKnown: this.cell.targetKnown,
             room: this.cell.inMotion && !this.row() && !this.grid() ? this.cell.box.height - this.cell.box.textY : 0,
             clearance: this.cell.inMotion && !this.row() && !this.grid() ? ThemeConstants.SPACE_SM : 0,
             measurement: this.cell.measureKey.startsWith(this.cell.mode + ':') ?
@@ -332,12 +351,12 @@ export struct GalleryFeedCard {
             measured: this.measured }) {
             Row() {
               if (this.row()) {
-                GalleryCard({ gallery: this.gallery, captionOnly: true,
+                GalleryCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover',
                   listContentWidth: this.cell.targetWidth, reorderKey: this.keyForWork() })
               } else if (this.grid()) {
-                GalleryGridCard({ gallery: this.gallery, captionOnly: true, reorderKey: this.keyForWork() })
+                GalleryGridCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
               } else {
-                GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, reorderKey: this.keyForWork(),
+                GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
                   tagSig: this.tagSig, tagTranslation: this.tagTranslation })
               }
             }
@@ -346,17 +365,33 @@ export struct GalleryFeedCard {
             .id(this.keyForWork() + ':caption')
           }
         }
-        .width(this.cell.textWidth)
+        .padding({ top: this.captionGap() })
+        .width(this.ink.metaWidth)
         .constraintSize({ minHeight: this.sideCaption() ? this.cell.box.coverHeight : 0 })
-        .backgroundColor(this.sideCaption() ? this.cardColor() : Color.Transparent)
+        .backgroundColor(this.splitSurface() ? this.cardColor() : Color.Transparent)
         // Only the outer card clips. A sized caption parent feeds its
         // transient remaining height back into the natural size (r28).
-        .position({ x: this.cell.box.textX, y: this.cell.box.textY })
+        .position({ x: this.ink.metaX, y: this.ink.metaY - this.captionGap() })
+      }
+      if (this.cell.box.travelling && this.ink.alpha > 0) {
+        Text(this.gallery.title())
+          .fontSize(this.ink.size)
+          .lineHeight(this.ink.line)
+          .maxLines(this.ink.lines)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(this.ink.style === ListMode.WATERFALL_COMPACT ?
+            ThemeConstants.TEXT_ON_BRAND : $r('sys.color.font_primary'))
+          .fontWeight(this.ink.style === ListMode.WATERFALL_COMPACT ? FontWeight.Medium : FontWeight.Normal)
+          .position({ x: this.ink.x, y: this.ink.y })
+          .width(this.ink.width)
+          .opacity(this.ink.alpha)
+          .hitTestBehavior(HitTestMode.None)
+          .accessibilityLevel('no')
       }
     }
     .width(this.cell.box.width)
     .height(this.cell.box.height)
-    .backgroundColor(this.wall() || this.sideCaption() ? Color.Transparent : this.cardColor())
+    .backgroundColor(this.wall() || this.splitSurface() ? Color.Transparent : this.cardColor())
     .border({ width: { bottom: this.simple() ? ThemeConstants.SIMPLE_DIVIDER : 0 }, color: ThemeConstants.DIVIDER })
     .id(this.grid() ? this.keyForWork() + ':body' : this.source())
     .borderRadius(this.radius())

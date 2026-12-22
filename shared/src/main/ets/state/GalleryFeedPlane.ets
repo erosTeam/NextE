@@ -18,7 +18,63 @@ export interface FeedBox {
   mode: string
   textX: number
   textY: number
+  ink?: FeedInk
+  travelling?: boolean
 }
+
+// Distinguish the natural layout slot (measuring children) from ink. A
+// slot may need space for the taller endpoint. It never steers the image,
+// title or other painted parts, even on the first frame of a reversal.
+export interface FeedInk {
+  x: number
+  y: number
+  width: number
+  size: number
+  line: number
+  lines: number
+  alpha: number
+  metaX: number
+  metaY: number
+  metaWidth: number
+  style: string
+}
+
+export function feedInk(box: FeedBox, meta: number, titleHeight: number): FeedInk {
+  const mode = box.mode
+  const compact = mode === ListMode.WATERFALL_COMPACT
+  const simple = mode === ListMode.SIMPLE_LIST
+  const grid = mode === ListMode.GRID
+  const list = mode === ListMode.LIST
+  const wall = mode === ListMode.COVER_WALL
+  const left = simple ? 0 : grid ? T.SPACE_XS : T.SPACE_SM
+  const right = list ? T.SPACE_MD : simple ? box.insetX : left
+  const top = compact ? box.height - T.SPACE_SM - titleHeight : box.textY +
+    (simple || grid ? 0 : list ? T.SPACE_SM : meta + T.SPACE_XS)
+  const size = simple ? T.FONT_SIZE_META : T.FONT_SIZE_BODY
+  return { x: box.textX + left, y: top, width: box.width - box.textX - left - right,
+    size, line: simple ? T.LINE_HEIGHT_BODY : list ? T.LINE_HEIGHT_TITLE : 0,
+    lines: mode === ListMode.WATERFALL ? 3 : 2, alpha: wall ? 0 : 1,
+    metaX: box.textX, metaY: box.textY, metaWidth: box.width - box.textX - (simple ? box.insetX : 0),
+    style: mode }
+}
+
+function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
+  if (!a.ink || !b.ink || (a.mode === b.mode && !a.travelling)) return undefined
+  const first = a.ink
+  const last = b.ink
+  const start = first.alpha === 0 ? last : first
+  const end = last.alpha === 0 ? first : last
+  const mix = (x: number, y: number): number => x + (y - x) * t
+  return {
+    x: mix(start.x, end.x), y: mix(start.y, end.y), width: mix(start.width, end.width),
+    size: mix(start.size, end.size), line: mix(start.line, end.line),
+    lines: Math.max(start.lines, end.lines), alpha: mix(first.alpha, last.alpha),
+    metaX: mix(start.metaX, end.metaX), metaY: mix(start.metaY, end.metaY),
+    metaWidth: mix(start.metaWidth, end.metaWidth), style: end.style,
+  }
+}
+
+
 
 export interface FeedWork {
   id: string
@@ -129,7 +185,7 @@ export function feedAnchor(boxes: Map<string, FeedBox>, offset: number, x: numbe
 export function feedAt(box: FeedBox, y: number): FeedBox {
   return { x: box.x, y: y, width: box.width, height: box.height, coverWidth: box.coverWidth,
     insetX: box.insetX, insetY: box.insetY, coverHeight: box.coverHeight, mode: box.mode,
-    imageWidth: box.imageWidth, imageHeight: box.imageHeight, textX: box.textX, textY: box.textY }
+    imageWidth: box.imageWidth, imageHeight: box.imageHeight, textX: box.textX, textY: box.textY, ink: box.ink, travelling: box.travelling }
 }
 
 export function feedInterpolate(a: FeedBox, b: FeedBox, t: number): FeedBox {
@@ -140,43 +196,29 @@ export function feedInterpolate(a: FeedBox, b: FeedBox, t: number): FeedBox {
   let height = mix(a.height, b.height)
   const cw = mix(a.coverWidth, b.coverWidth)
   const ch = mix(a.coverHeight, b.coverHeight)
-  // The two clear rectangles form an L. Linear interpolation of the text
-  // origin through that L would put the title *inside* the bitmap.
+  // The natural measurement slot stays on the column side throughout
+  // the move. Only ink is painted, with its own continuous coordinates.
   const fromRow = isFeedRow(a.mode)
   const toRow = isFeedRow(b.mode)
-  const mode = t < 0.5 ? a.mode : b.mode
+  const ink = mixInk(a, b, t)
+  const mode = fromRow !== toRow && toRow ? a.mode : b.mode
   const insetX = mix(a.insetX, b.insetX)
   const insetY = mix(a.insetY, b.insetY)
   const gap = mode === ListMode.GRID ? T.SPACE_XS : isFeedOverlay(mode) ? 0 : T.SPACE_SM
   if (fromRow !== toRow) {
-    // A caption cannot surrender half of its rows on the way to the
-    // other side of the cover. Keep its full measured block until the
-    // side column has half its final width, then release the reserve.
-    // The remaining distance may start at a live (interrupted) frame.
-    const row = fromRow ? a : b
     const column = fromRow ? b : a
-    const rowPhase = fromRow ? 1 - t : t
-    const reserve = column.height - column.coverHeight
-    const release = Math.max(0, rowPhase * 2 - 1)
-    height = ch + reserve * (1 - release) + (row.height - row.coverHeight) * rowPhase
-  } else if (!fromRow && a.mode !== b.mode && !isFeedOverlay(a.mode) && !isFeedOverlay(b.mode)) {
-    // Grid and waterfall share the lower slot. Exchange the text only
-    // while it can still fit the taller of the two descriptions.
-    const oldBlock = a.height - a.coverHeight
-    const newBlock = b.height - b.coverHeight
-    const u = oldBlock > newBlock ? Math.max(0, t * 2 - 1) : Math.min(1, t * 2)
-    height = ch + oldBlock + (newBlock - oldBlock) * u
+    height = Math.max(height, ch + column.height - column.coverHeight)
+  } else if (!fromRow && a.mode !== b.mode) {
+    height = Math.max(height, ch + Math.max(a.height - a.coverHeight, b.height - b.coverHeight))
   }
   return { x: mix(a.x, b.x), y: mix(a.y, b.y), width: width, height: height,
-    coverWidth: cw, coverHeight: ch, mode: mode, insetX: insetX, insetY: insetY,
+    coverWidth: cw, coverHeight: ch, mode: mode, ink: ink, travelling: ink !== undefined, insetX: insetX, insetY: insetY,
     imageWidth: mix(a.imageWidth, b.imageWidth), imageHeight: mix(a.imageHeight, b.imageHeight),
     textX: isFeedRow(mode) ? insetX + cw + (mode === ListMode.SIMPLE_LIST ? T.SPACE_SM : 0) : 0,
     textY: isFeedRow(mode) ? insetY : ch + gap }
 }
 
-// Top is linear. Bottom is linear on either side of the caption
-// handoff at 1/2. Both ends can be above the viewport while the
-// retained text block still enters it, or on opposite sides of it.
+// A natural caption can extend beyond both endpoint reserves.
 export function feedOutside(a: FeedBox, b: FeedBox, top: number, bottom: number): boolean {
   if (Math.min(a.y, b.y) >= bottom) return true
   if (Math.max(a.y + a.height, b.y + b.height) > top) return false
@@ -188,16 +230,26 @@ export function feedOutside(a: FeedBox, b: FeedBox, top: number, bottom: number)
 // Use the actual displayed box on reversal. Incoming rows start beyond the
 // appropriate edge, never at a naked destination inside the viewport.
 export function feedOrigins(current: Map<string, FeedBox>, target: FeedPlane, oldOffset: number,
-  offset: number, height: number): Map<string, FeedBox> {
+  offset: number, height: number, indices: Map<string, number>, previous?: FeedPlane): Map<string, FeedBox> {
   const origins = new Map<string, FeedBox>()
+  // Koma entryAtEdge uses source order, not the nearer edge of the destination.
+  let first = Number.POSITIVE_INFINITY
+  let last = -1
   current.forEach((box: FeedBox, id: string): void => {
-    if (target.boxes.has(id)) origins.set(id, feedAt(box, box.y + (offset - oldOffset)))
+    const index = indices.get(id)
+    if (index === undefined) return
+    first = Math.min(first, index)
+    last = Math.max(last, index)
+    origins.set(id, feedAt(box, box.y + (offset - oldOffset)))
   })
   for (const id of target.window(offset, height, height)) {
     if (origins.has(id)) continue
     const box = target.boxes.get(id)!
-    const above = box.y + box.height / 2 < offset + height / 2
-    origins.set(id, feedAt(box, above ? Math.min(box.y, offset - box.height) : Math.max(box.y, offset + height)))
+    const index = indices.get(id)!
+    const old = previous?.boxes.get(id)
+    if (last >= 0 && index < first) origins.set(id, feedAt(box, Math.min(box.y, offset - box.height)))
+    else if (last >= 0 && index > last) origins.set(id, feedAt(box, Math.max(box.y, offset + height)))
+    else origins.set(id, old ? feedAt(old, old.y + offset - oldOffset) : box)
   }
   return origins
 }

@@ -352,7 +352,7 @@ export class ReaderThumbnailTransitionCoordinator {
       return
     }
     const motion: AppMotionProfile = readerFlightProfile()
-    if (transition.isDirectSurface()) {
+    if (transition.isDirectSurface() && transition.directSurfaceKind !== ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD) {
       // The root proxy is the only owner above the already observed Reader frame. Fade it out so
       // the first real frame is revealed without an empty or duplicated frame.
       const directHandoffDuration: number = motion.duration(
@@ -727,6 +727,7 @@ export class ReaderThumbnailTransitionCoordinator {
     transition.scheduleOpeningFlight((): void => {
       uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
         if (!transition.opening() || transition.sourceScope !== scope) return
+        transition.takeCardPage()
         uiContext.animateTo({
           duration: flightDuration,
           curve: Curve.Friction,

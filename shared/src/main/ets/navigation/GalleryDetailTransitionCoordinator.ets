@@ -1,3 +1,4 @@
+import { EhGallery } from '../model/EhGallery'
 import { image } from '@kit.ImageKit'
 import { FrameCallback, UIUtils } from '@kit.ArkUI'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
@@ -122,6 +123,12 @@ export class GalleryDetailTransitionCoordinator {
       const rootHeight: number = uiContext.px2vp(rootRect.size.height)
       if (rootWidth <= 0 || rootHeight <= 0) {
         return false
+      }
+      // The moving heading is a sibling of navigation. Commit its ownership
+      // before retaining detail pixels for a POP that rebinds the source.
+      if (transition.heading.active) {
+        await new Promise<void>((resolve): void => GalleryDetailTransitionCoordinator.afterFrame(uiContext, resolve))
+        if (transition.revision() !== revision) return false
       }
       snapshot = await uiContext.getComponentSnapshot()
         .get('nexte-root-navigation', { waitUntilRenderFinished: true })
@@ -310,6 +317,14 @@ export class GalleryDetailTransitionCoordinator {
           fail('route_cancelled')
           return
         }
+        // POP can reorder history while the detail route is open. Its source
+        // must be measured after the real list has rebound the same key.
+        if (transition.heading.active &&
+          !transition.heading.measure(uiContext, transition.heading.source, false)) {
+          transition.heading.active = false
+          transition.heading.omit = ''
+          transition.heading.ready = false
+        }
         cardSnapshot = await uiContext.getComponentSnapshot()
           .get(componentId, { waitUntilRenderFinished: true })
         let hidden: boolean = false
@@ -474,6 +489,8 @@ export class GalleryDetailTransitionCoordinator {
     sourceSurfaceComponentId: string = '',
     sourceRadius: number = ThemeConstants.RADIUS_CARD,
     sourceCurrent: () => boolean = (): boolean => true,
+    gallery?: EhGallery,
+    sourceMode: string = '',
   ): Promise<void> {
     if (GalleryDetailTransitionCoordinator.openingPreparation !== 0) {
       return
@@ -568,15 +585,25 @@ export class GalleryDetailTransitionCoordinator {
         fallback()
         return
       }
+      const heading = transition.heading
+      if (gallery && gallery.gid === galleryId && gallery.title().length > 0 &&
+        sourceCoverComponentId.length > 0 && heading.measure(uiContext, sourceCoverComponentId + '-heading', false)) {
+        heading.source = sourceCoverComponentId + '-heading'
+        heading.mode = sourceMode
+        heading.text = gallery.title()
+        heading.english = gallery.englishTitle
+        heading.japanese = gallery.japaneseTitle
+      }
       const capturedCard: image.PixelMap = card
       UIUtils.applySync((): void => {
+        heading.omit = heading.source
         transition.beginSourceHandoff(mode, componentId, sourceCoverComponentId, sourceSurfaceComponentId,
           preserveBackground, `${componentId}-detail-cover`, x, y, width, height, capturedCard, coverX, coverY,
           coverWidth, coverHeight, ThemeConstants.THUMB_RADIUS, cover, coverUrl)
       })
       card = undefined
       cover = undefined
-      if (preserveBackground) {
+      if (preserveBackground || heading.omit.length > 0) {
         let replacement: image.PixelMap | undefined = undefined
         try {
           replacement = await snapshot.get(componentId, { waitUntilRenderFinished: true })

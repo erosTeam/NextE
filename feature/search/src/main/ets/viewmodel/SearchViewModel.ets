@@ -16,6 +16,7 @@ import {
   EhConstants,
   GalleryCoverPrefetchDataSource,
   connectSiteMode,
+  EhPageCacheService,
   connectSearchFilter,
   SearchFilterState,
   SEARCH_SCOPE_FAVORITE,
@@ -43,10 +44,6 @@ export class SearchViewModel {
   // re-apply, local-block filter). Results read it to run the continuous reorder motion once;
   // paging appends and scroll reuse leave it alone.
   @Trace populationVersion: number = 0
-  // Retain the outgoing row only for a successful same-scope filter edit.
-  // A submitted query, scope change or local block must never inherit it.
-  filterPopulation: number = -1
-  private resultScope: string = ''
   @Trace isLoading: boolean = false
   @Trace isLoadingMore: boolean = false
   @Trace hasMore: boolean = true
@@ -327,10 +324,14 @@ export class SearchViewModel {
       this.pendingFilterReapply = true
       return
     }
-    await this.search(this.query, true)
+    await this.search(this.query)
   }
 
-  async search(query: string, filterEdit: boolean = false): Promise<void> {
+  populationScope(): string {
+    return EhPageCacheService.favoritesListKey(connectSiteMode().isEx, this.favcat, '') + ':' + this.scope + ':' + this.query
+  }
+
+  async search(query: string): Promise<void> {
     const trimmed: string = query.trim()
     // Empty search returns to history/blank. Filter-only or favorite-only browsing must be explicit.
     if (trimmed.length === 0) {
@@ -357,14 +358,10 @@ export class SearchViewModel {
     this.afterDateJump = false
     this.hasMore = false
     try {
-      const scope = this.scope + ':' + this.favcat
       const list: GalleryList = await this.fetchPage('')
       this.resolveFavoriteSlots(list.gallerys, list.favList)
       const rows: EhGallery[] = await this.translateRows(list.gallerys)
       if (this.epoch === myEpoch) {
-        this.filterPopulation = filterEdit && this.resultScope === scope && this.itemCount > 0 ?
-          this.populationVersion + 1 : -1
-        this.resultScope = scope
         this.dataSource.setData(rows)
         this.itemCount = this.dataSource.totalCount()
         this.populationVersion = this.populationVersion + 1

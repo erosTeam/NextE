@@ -216,6 +216,10 @@ export struct ViewedHistoryPage {
       this.galleryDetailSourceCoverId(gallery),
       gallery.thumbUrl,
       this.galleryDetailSourceSurfaceId(),
+      ThemeConstants.RADIUS_CARD,
+      (): boolean => true,
+      gallery,
+      'simpleList',
     )
   }
 

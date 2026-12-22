@@ -24,7 +24,6 @@ export class ReorderPoseState {
   @Trace sx: number = 1
   @Trace sy: number = 1
   @Trace alpha: number = 1
-  @Trace revealHeight: number = -1
   @Trace radiusScale: number = 1
   @Trace active: boolean = false
   @Trace width: number = 0
@@ -70,12 +69,6 @@ export class ReorderPoseModifier implements AttributeModifier<CommonAttribute> {
     }
     if (!s.active) return
     node.translate({ x: s.x, y: s.y })
-    // With a retained predecessor opacity mixes two different covers and
-    // two alphabets. Reveal an opaque, full-size card behind its own clip.
-    if (s.revealHeight >= 0) {
-      node.height(s.revealHeight)
-      node.clip(true)
-    }
     node.opacity(s.alpha)
     if (this.onApplied) {
       const applied = this.onApplied
@@ -99,6 +92,7 @@ export class ReorderPlan {
   /** item key -> delta (old - new) in vp. */
   moving: Map<string, ReorderRect> = new Map<string, ReorderRect>()
   entering: string[] = []
+  leaving: string[] = []
 }
 
 /**
@@ -110,6 +104,11 @@ export class ReorderPlan {
  */
 export function planReorder(before: Map<string, ReorderRect>, after: Map<string, ReorderRect>): ReorderPlan {
   const plan: ReorderPlan = new ReorderPlan()
+  before.forEach((_box: ReorderRect, key: string): void => {
+    if (!after.has(key) && !key.endsWith(':cover') && !key.endsWith(':image') && !key.endsWith(':title')) {
+      plan.leaving.push(key)
+    }
+  })
   after.forEach((next: ReorderRect, key: string) => {
     if (key.endsWith(':cover') || key.endsWith(':image') || key.endsWith(':title')) {
       return
@@ -297,7 +296,9 @@ export class GalleryListReorderState {
     const plan: ReorderPlan = planReorder(before, after)
     const moving: Map<string, ReorderRect> = plan.moving
     const entering: string[] = plan.entering
-    if (moving.size === 0 && entering.length === 0) {
+    // Only a host retaining the old identity can draw its exit.
+    const leaving: string[] = handoff ? plan.leaving : []
+    if (moving.size === 0 && entering.length === 0 && leaving.length === 0) {
       return (): void => {}
     }
     const movers: string[] = Array.from(moving.keys())
@@ -316,7 +317,6 @@ export class GalleryListReorderState {
       itemPose.active = true
       itemPose.x = startX
       itemPose.y = startY
-      itemPose.revealHeight = -1
       itemPose.alpha = 1
       // Part geometry: cover gets its own old/new box (translate relative to the item + scale),
       // title only translates. Only present when the caller measured the part boxes.
@@ -369,10 +369,14 @@ export class GalleryListReorderState {
       pose.active = true
       pose.x = 0
       pose.y = 0
-      pose.revealHeight = handoff && (after.get(key)?.height ?? 0) > 0 ? 0 : -1
-      pose.alpha = pose.revealHeight === 0 ? 1 : 0
+      pose.alpha = 0
     }
-    const batch = movers.concat(entering)
+    for (const key of leaving) {
+      const old = this.poseFor(key)
+      old.active = true
+      old.alpha = 1
+    }
+    const batch = movers.concat(entering, leaving)
     const applied = new Set<string>()
     if (staged) {
       // Only the resident canvas supplies whole-item keys. Supersede old
@@ -381,7 +385,10 @@ export class GalleryListReorderState {
       const notify = staged((): void => {
         for (const key of batch) this.dropPending(key, revision)
       })
-      for (const key of batch) {
+      // Last-item removal has no new cell to acknowledge the old visible rect.
+      for (const key of leaving) applied.add(key)
+      if (leaving.length === batch.length) notify()
+      for (const key of movers.concat(entering)) {
         this.modifierFor(key).onApplied = (): void => {
           applied.add(key)
           notify()
@@ -410,9 +417,29 @@ export class GalleryListReorderState {
         keys.sort((a: string, b: string): number => rankOf(a) - rankOf(b))
         const ranks = new Map<string, number>()
         for (const key of keys) {
-          if (visible(before.get(key)) || visible(after.get(key))) ranks.set(key, ranks.size)
+          if (!leaving.includes(key) && (visible(before.get(key)) || visible(after.get(key)))) ranks.set(key, ranks.size)
         }
-        this.playByRank(ui, keys, (key: string): number => ranks.get(key) ?? 0, after, handoff)
+        const rank = (key: string): number => ranks.get(key) ?? 0
+        const exits = keys.filter((key: string): boolean => leaving.includes(key))
+        const shifts = keys.filter((key: string): boolean => !leaving.includes(key))
+        if (!exits.length) {
+          this.playByRank(ui, keys, rank, handoff)
+        } else {
+          // Koma LibraryGridMotion.reorder: only removed identities fade
+          // out in place. Never clip an entering work or move it from an
+          // invented origin. Survivors start now, on their own springs.
+          const exit = appMotion().duration(90)
+          this.playByRank(ui, shifts, rank)
+          ui.animateTo({ duration: exit, delay: 0, curve: Curve.EaseOut,
+            onFinish: (): void => {
+              for (const key of exits) this.dropPending(key, revision)
+              handoff?.()
+            } }, (): void => {
+            for (const key of exits) this.poseFor(key).alpha = 0
+          })
+          this.releaseLater(shifts, revision)
+          return
+        }
       } else {
         this.playByRank(ui, staged ? keys : movers, rankOf)
         if (!staged) this.playByRank(ui, entering, rankOf)
@@ -421,12 +448,16 @@ export class GalleryListReorderState {
     }
   }
 
+  restoreDeparture(key: string): void {
+    const revision = this.releaseOwner.get(key)
+    if (revision !== undefined) this.dropPending(key, revision)
+  }
+
   private dropPending(key: string, revision: number): void {
     if (this.releaseOwner.get(key) !== revision) return
     this.releaseOwner.delete(key)
     this.modifierFor(key).onApplied = undefined
     const pose = this.poseFor(key)
-    pose.revealHeight = -1
     pose.active = false
     pose.x = 0
     pose.y = 0
@@ -437,7 +468,7 @@ export class GalleryListReorderState {
   // delay (rank * 22 ms, scaled by speed, capped at rank 10) — Koma's LibraryGridMotion.play shape.
   // Every moving item returns to identity for its item, cover (sx/sy/radius) and title poses.
   private playByRank(ui: UIContext, keys: string[], rankOf: (key: string) => number,
-    after?: Map<string, ReorderRect>, handoff?: () => void): void {
+    handoff?: () => void): void {
     if (keys.length === 0) {
       return
     }
@@ -464,7 +495,6 @@ export class GalleryListReorderState {
           pose.x = 0
           pose.y = 0
           pose.alpha = 1
-          if (pose.revealHeight >= 0) pose.revealHeight = after?.get(key)?.height ?? -1
           const coverPose: ReorderPoseState | undefined = this.poses.get(key + ':cover')
           if (coverPose !== undefined && coverPose.active) {
             coverPose.x = 0
@@ -510,7 +540,6 @@ export class GalleryListReorderState {
         pose.sx = 1
         pose.sy = 1
         pose.radiusScale = 1
-        pose.revealHeight = -1
         pose.active = false
         const coverPose: ReorderPoseState | undefined = this.poses.get(key + ':cover')
         if (coverPose !== undefined) {

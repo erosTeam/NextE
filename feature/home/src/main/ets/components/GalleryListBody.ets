@@ -382,6 +382,8 @@ export struct GalleryListBody {
       GalleryDetailTransitionCoordinator.ROOT_TABS_SURFACE_ID,
       mode === ListMode.GRID ? ThemeConstants.THUMB_RADIUS : ThemeConstants.RADIUS_CARD,
       sourceCurrent,
+      g,
+      mode,
     )
   }
 
@@ -537,12 +539,14 @@ export struct GalleryListBody {
             this.vm.loadData()
           },
         })
-      } else if (this.vm.itemCount === 0 && this.vm.source === '') {
+      } else if (this.vm.itemCount === 0 && this.vm.source === '' && !this.feedMode()) {
         // Only the front page takes over the screen when empty; other sources fall through to the
         // scaffold so the pinned bar stays the only chrome (an empty list isn't a dead-end).
         CardEmptyState({ message: $r('app.string.common_no_content') })
       } else if (this.feedMode()) {
         GalleryFeedCanvas({
+          emptyMessage: this.vm.itemCount === 0 && this.vm.source === '' ? $r('app.string.common_no_content') : undefined,
+          populationScope: (): string => this.vm.populationScope(),
           populationVersion: (): number => this.vm.populationVersion,
           feed: this.feed,
           scope: this.galleryDetailTransitionScope,

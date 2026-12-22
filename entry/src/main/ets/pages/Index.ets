@@ -2419,9 +2419,15 @@ struct Index {
     .hideNavBar(true)
     .width(this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.rootWidth : '100%')
     .height(this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.rootHeight : '100%')
+    .scale({ x: this.readerThumbnailTransition.cardScale, y: this.readerThumbnailTransition.cardScale,
+      centerX: 0, centerY: 0 })
     .position({
-      x: this.readerThumbnailTransition.directReaderClip() ? -this.readerThumbnailTransition.proxyX : 0,
-      y: this.readerThumbnailTransition.directReaderClip() ? -this.readerThumbnailTransition.proxyY : 0,
+      x: this.readerThumbnailTransition.liveCardPage && this.readerThumbnailTransition.opening() ?
+        this.readerThumbnailTransition.cardOffsetX :
+        this.readerThumbnailTransition.directReaderClip() ? -this.readerThumbnailTransition.proxyX : 0,
+      y: this.readerThumbnailTransition.liveCardPage && this.readerThumbnailTransition.opening() ?
+        this.readerThumbnailTransition.cardOffsetY :
+        this.readerThumbnailTransition.directReaderClip() ? -this.readerThumbnailTransition.proxyY : 0,
     })
     .backgroundColor(Color.Transparent)
     .opacity(this.readerThumbnailTransition.overlayOpacity)
@@ -2630,7 +2636,7 @@ struct Index {
     })
     .borderRadius(ThemeConstants.RADIUS_CARD)
     .clip(true)
-    .opacity(this.galleryDetailTransition.independentPopSurfaceActive ? 1 : this.galleryDetailTransition.cardOpacity)
+    .opacity(this.galleryDetailTransition.cardOpacity)
     .zIndex(2)
     .hitTestBehavior(HitTestMode.None)
   }
@@ -2658,6 +2664,26 @@ struct Index {
         .transition(TransitionEffect.IDENTITY)
         .hitTestBehavior(HitTestMode.None)
     }
+  }
+
+  @Builder
+  private GalleryHeading() {
+    Text(this.galleryDetailTransition.heading.text)
+      .fontSize(this.galleryDetailTransition.heading.size)
+      .fontWeight(this.galleryDetailTransition.heading.bold ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.galleryDetailTransition.heading.onCover ? ThemeConstants.TEXT_ON_BRAND :
+        this.galleryDetailTransition.heading.secondary ? $r('sys.color.font_secondary') : $r('sys.color.font_primary'))
+      .lineHeight(this.galleryDetailTransition.heading.line || undefined)
+      .maxLines(this.galleryDetailTransition.heading.lines)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .width(this.galleryDetailTransition.heading.width)
+      .position({ x: this.galleryDetailTransition.heading.x, y: this.galleryDetailTransition.heading.y })
+      .opacity(this.galleryDetailTransition.heading.active ||
+        this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.PREPARING ?
+        1 : this.galleryDetailTransition.cardOpacity)
+      .zIndex(5)
+      .accessibilityLevel('no')
+      .hitTestBehavior(HitTestMode.None)
   }
 
   private ownsGalleryDetailTransition(content: NavContentInfo): boolean {
@@ -2716,6 +2742,11 @@ struct Index {
             UIUtils.applySync((): void => { this.galleryDetailTransition.useSeamlessFallback() })
           }
           const coverExpand: boolean = this.galleryDetailTransition.isCoverExpand()
+          if (this.galleryDetailTransition.heading.ready) {
+            UIUtils.applySync((): void => {
+              this.galleryDetailTransition.heading.begin(uiContext, this.galleryDetailTransition.targetCoverComponentId, false)
+            })
+          }
           const openMotion: AppMotionProfile = appMotion()
           const openDuration: number = detailTransitionDuration(openMotion)
           uiContext.animateTo({
@@ -2880,6 +2911,11 @@ struct Index {
               })
             },
           )
+        }
+        if (this.galleryDetailTransition.heading.ready) {
+          UIUtils.applySync((): void => {
+            this.galleryDetailTransition.heading.begin(uiContext, this.galleryDetailTransition.targetCoverComponentId, true)
+          })
         }
         const sourceGeometryNeedsRefresh: boolean =
           GalleryDetailTransitionCoordinator.sourceGeometryNeedsRefresh(this.getUIContext())
@@ -3133,10 +3169,10 @@ struct Index {
           ? Math.max(1, this.galleryDetailTransition.rootHeight)
           : '100%',
       )
-      .position({
-        x: this.galleryDetailWindowClipActive() ? -this.galleryDetailTransition.clipX : 0,
-        y: this.galleryDetailWindowClipActive() ? -this.galleryDetailTransition.clipY : 0,
-      })
+      // Carry live content with the window. Counter-translating the
+      // route held the text still while a straight edge scanned its lines.
+      // Cover and matched heading have independent window coordinates.
+      .position({ x: 0, y: 0 })
       .backgroundColor(
         this.galleryDetailTransition.eligible
           ? Color.Transparent
@@ -3179,10 +3215,8 @@ struct Index {
             .height(this.galleryDetailTransition.rootHeight)
             .objectFit(ImageFit.Fill)
             .syncLoad(true)
-            .position({
-              x: -this.galleryDetailTransition.clipX,
-              y: -this.galleryDetailTransition.clipY,
-            })
+            .position({ x: 0, y: 0 })
+            .opacity(this.galleryDetailTransition.contentOpacity)
             .hitTestBehavior(HitTestMode.None)
         }
         .width(Math.max(1, this.galleryDetailTransition.clipWidth))
@@ -3195,7 +3229,7 @@ struct Index {
         .shadow(ShadowStyle.OUTER_DEFAULT_MD)
         .borderRadius(this.galleryDetailTransition.radius)
         .clip(true)
-        .zIndex(3)
+        .zIndex(1)
         .hitTestBehavior(HitTestMode.None)
       }
       if (
@@ -3232,7 +3266,7 @@ struct Index {
             })
             .borderRadius(ThemeConstants.RADIUS_CARD)
             .clip(true)
-            .opacity(this.galleryDetailTransition.independentPopSurfaceActive ? 1 : this.galleryDetailTransition.cardOpacity)
+            .opacity(this.galleryDetailTransition.cardOpacity)
             .zIndex(2)
             .hitTestBehavior(HitTestMode.None)
         } else {
@@ -3291,7 +3325,7 @@ struct Index {
         })
         .borderRadius(this.galleryDetailTransition.radius)
         .clip(true)
-        .zIndex(4)
+        .zIndex(3)
         .hitTestBehavior(HitTestMode.None)
       }
       if (
@@ -3313,8 +3347,15 @@ struct Index {
           .borderRadius(this.galleryDetailTransition.sourceCoverRadius)
           .clip(true)
           .opacity(this.galleryDetailTransition.fallbackCoverOpacity)
-          .zIndex(4)
+          .zIndex(3)
           .hitTestBehavior(HitTestMode.None)
+      }
+      if (this.galleryDetailTransition.heading.ready && (this.galleryDetailTransition.heading.active ||
+        this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.PREPARING ||
+        this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.OPENING ||
+        this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.CLOSING ||
+        this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.POST_POP_HANDOFF)) {
+        this.GalleryHeading()
       }
       if (this.readerOverlay.visible) {
         if (this.readerThumbnailTransition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD ||

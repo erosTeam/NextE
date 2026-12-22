@@ -842,6 +842,8 @@ export struct FavcatPage {
       GalleryDetailTransitionCoordinator.ROOT_TABS_SURFACE_ID,
       mode === ListMode.GRID ? ThemeConstants.THUMB_RADIUS : ThemeConstants.RADIUS_CARD,
       sourceCurrent,
+      g,
+      mode,
     )
   }
 
@@ -882,12 +884,13 @@ export struct FavcatPage {
             this.vm.load()
           },
         })
-      } else if (this.vm.itemCount === 0 && this.loadedOnce && !this.vm.isLoading) {
+      } else if (this.vm.itemCount === 0 && this.loadedOnce && !this.vm.isLoading && !GalleryFeedLayout.supports(this.listMode.mode)) {
         CardEmptyState({ message: $r('app.string.common_no_content') })
       } else if (GalleryFeedLayout.supports(this.listMode.mode)) {
         GalleryFeedCanvas({
+          emptyMessage: this.vm.itemCount === 0 && this.loadedOnce && !this.vm.isLoading ? $r('app.string.common_no_content') : undefined,
           populationVersion: (): number => this.vm.populationVersion,
-          retainPrevious: (version: number): boolean => version === this.vm.orderPopulation,
+          populationScope: (): string => this.vm.populationScope(),
           allowReorder: (): boolean => this.appeared && !this.activationPending && this.layoutSurfaceVisible(),
           feed: this.feed,
           scope: this.galleryDetailTransitionScope,

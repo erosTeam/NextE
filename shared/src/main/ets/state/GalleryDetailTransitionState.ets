@@ -2,6 +2,90 @@ import { AppStorageV2 } from '@kit.ArkUI'
 import { image } from '@kit.ImageKit'
 import { GalleryDetailTransitionMode } from './GalleryDetailTransitionSettingsState'
 
+import { ThemeConstants } from '../theme/ThemeConstants'
+
+// Full, unellipsized field identity belongs to the route. Each endpoint
+// still lays out its own Text, including the Japanese-primary detail case.
+@ObservedV2
+export class GalleryHeadingFlight {
+  @Trace text: string = ''
+  english: string = ''
+  japanese: string = ''
+  @Trace source: string = ''
+  mode: string = ''
+  @Trace omit: string = ''
+  @Trace target: string = ''
+  @Trace active: boolean = false
+  @Trace x: number = 0
+  @Trace y: number = 0
+  @Trace width: number = 0
+  @Trace size: number = 0
+  @Trace line: number = 0
+  @Trace lines: number = 2
+  @Trace secondary: boolean = false
+  @Trace bold: boolean = false
+  @Trace onCover: boolean = false
+  @Trace ready: boolean = false
+  private sx: number = 0
+  private sy: number = 0
+  private sw: number = 0
+  private tx: number = 0
+  private ty: number = 0
+  private tw: number = 0
+  private rows: number = 0
+  private sub: boolean = false
+
+  measure(ui: UIContext, id: string, detail: boolean, secondary: boolean = false): boolean {
+    try {
+      const geometry = ui.getComponentUtils()
+      const rect = geometry.getRectangleById(id)
+      const root = geometry.getRectangleById('nexte-root-navigation')
+      const x = rect.windowOffset.x - root.windowOffset.x
+      const y = rect.windowOffset.y - root.windowOffset.y
+      if (rect.size.width <= 0 || rect.size.height <= 0 || y < -1 || x < -1 ||
+        x + rect.size.width > root.size.width + 1 || y + rect.size.height > root.size.height + 1) return false
+      if (detail) {
+        this.tx = ui.px2vp(x)
+        this.ty = ui.px2vp(y)
+        this.tw = ui.px2vp(rect.size.width)
+        this.sub = secondary
+        this.rows = secondary ? 2 : Math.max(1, Math.round(ui.px2vp(rect.size.height) / ThemeConstants.LINE_HEIGHT_TITLE))
+        this.target = id
+      } else {
+        this.sx = ui.px2vp(x)
+        this.sy = ui.px2vp(y)
+        this.sw = ui.px2vp(rect.size.width)
+      }
+      return true
+    } catch (_) {
+      return false
+    }
+  }
+
+  begin(ui: UIContext, target: string, returning: boolean): void {
+    this.active = false
+    if (!this.omit || !target || !this.text) return
+    if (!this.measure(ui, target + '-primary', true) && !this.measure(ui, target + '-secondary', true, true)) return
+    this.place(returning)
+    this.active = true
+  }
+
+  place(detail: boolean): void {
+    const simple = this.mode === 'simpleList'
+    this.x = detail ? this.tx : this.sx
+    this.y = detail ? this.ty : this.sy
+    this.width = detail ? this.tw : this.sw
+    this.secondary = detail && this.sub
+    this.onCover = !detail && this.mode === 'waterfallCompact'
+    this.bold = detail ? !this.sub : this.onCover
+    this.size = detail ? (this.sub ? ThemeConstants.FONT_SIZE_CAPTION : ThemeConstants.FONT_SIZE_TITLE) :
+      (simple ? ThemeConstants.FONT_SIZE_META : ThemeConstants.FONT_SIZE_BODY)
+    this.line = detail ? (this.sub ? ThemeConstants.LINE_HEIGHT_BODY : ThemeConstants.LINE_HEIGHT_TITLE) :
+      (simple ? ThemeConstants.LINE_HEIGHT_BODY : this.mode === 'list' ? ThemeConstants.LINE_HEIGHT_TITLE : 0)
+    this.lines = detail ? this.rows : (this.mode === 'waterfall' ? 3 : 2)
+  }
+}
+
 /** Runtime-only state for the optional gallery card -> GalleryDetail transition. */
 export enum GalleryDetailTransitionPhase {
   IDLE = 'idle',
@@ -18,6 +102,7 @@ export enum GalleryDetailTransitionPhase {
  * same resources again after the child detail returns to its source list.
  */
 class SuspendedGalleryDetailTransitionContext {
+  heading: GalleryHeadingFlight = new GalleryHeadingFlight()
   mode: string = GalleryDetailTransitionMode.SEAMLESS
   galleryId: string = ''
   routeDestinationId: string = ''
@@ -63,6 +148,7 @@ class SuspendedGalleryDetailTransitionContext {
 
 @ObservedV2
 export class GalleryDetailTransitionState {
+  @Trace heading: GalleryHeadingFlight = new GalleryHeadingFlight()
   @Trace eligible: boolean = false
   @Trace phase: GalleryDetailTransitionPhase = GalleryDetailTransitionPhase.IDLE
   @Trace mode: string = GalleryDetailTransitionMode.SEAMLESS
@@ -155,6 +241,7 @@ export class GalleryDetailTransitionState {
       }
       const context: SuspendedGalleryDetailTransitionContext =
         new SuspendedGalleryDetailTransitionContext()
+      context.heading = this.heading
       context.mode = this.mode
       context.galleryId = this.galleryId
       context.routeDestinationId = this.routeDestinationId
@@ -258,6 +345,7 @@ export class GalleryDetailTransitionState {
     if (context === undefined) {
       return
     }
+    this.heading = context.heading
     this.mode = context.mode
     this.galleryId = context.galleryId
     this.routeDestinationId = context.routeDestinationId
@@ -324,6 +412,7 @@ export class GalleryDetailTransitionState {
       this.flightCoverHeight = this.sourceCoverHeight
       this.flightCoverRadius = this.sourceCoverRadius
     }
+    this.heading.active = false
     this.phase = GalleryDetailTransitionPhase.OPEN
     this.eligible = true
   }
@@ -349,7 +438,7 @@ export class GalleryDetailTransitionState {
     coverUrl: string,
   ): void {
     this.mode = mode
-    this.sourceComponentId = preserveSourceCoverBackground ? '' : componentId
+    this.sourceComponentId = preserveSourceCoverBackground || this.heading.omit ? '' : componentId
     this.sourceCoverComponentId = sourceCoverComponentId
     this.sourceSurfaceComponentId = sourceSurfaceComponentId
     this.preserveSourceCoverBackground = preserveSourceCoverBackground
@@ -392,7 +481,7 @@ export class GalleryDetailTransitionState {
     componentId: string,
     replacement: image.PixelMap | undefined,
   ): void {
-    if (!this.preserveSourceCoverBackground || this.phase !== GalleryDetailTransitionPhase.PREPARING) {
+    if ((!this.preserveSourceCoverBackground && !this.heading.omit) || this.phase !== GalleryDetailTransitionPhase.PREPARING) {
       if (replacement !== undefined) {
         replacement.release().catch((_error: Error) => {})
       }
@@ -401,11 +490,14 @@ export class GalleryDetailTransitionState {
     if (replacement !== undefined) {
       const previous: image.PixelMap | undefined = this.cardSnapshot
       this.cardSnapshot = replacement
+      this.heading.ready = this.heading.omit.length > 0
+      if (this.heading.ready) this.heading.place(false)
       if (previous !== undefined) {
         previous.release().catch((_error: Error) => {})
       }
     } else {
       this.preserveSourceCoverBackground = false
+      this.heading = new GalleryHeadingFlight()
     }
     this.sourceComponentId = componentId
   }
@@ -617,9 +709,7 @@ export class GalleryDetailTransitionState {
       this.translateY = 0
       this.radius = this.collapsedRadius
       this.cardOpacity = 1
-      // The captured source-card remainder owns title/metadata/tags at the start. Fade the settled
-      // detail content in only as that remainder leaves so the expanding clip never reveals both text
-      // systems at full opacity.
+      // Matched text has a separate owner. Keep the original card and detail timing.
       this.contentOpacity = 0
       this.chromeVisible = true
     } else {
@@ -784,6 +874,7 @@ export class GalleryDetailTransitionState {
   }
 
   expandWindow(screenRadius: number | BorderRadiuses = 0): void {
+    if (this.heading.active) this.heading.place(true)
     this.clipX = 0
     this.clipY = 0
     this.clipWidth = this.rootWidth
@@ -844,18 +935,9 @@ export class GalleryDetailTransitionState {
   }
 
   collapseWindow(): void {
+    if (this.heading.active) this.heading.place(false)
     this.setCollapsedWindowBounds()
     if (this.isCoverExpand()) {
-      // The opaque detail surface owns its text until the moving edge
-      // uncovers the real row. Never alpha-blend two unrelated title blocks.
-      if (this.independentPopSurfaceActive && this.coverSnapshot !== undefined &&
-        this.sourceCoverWidth > 0 && this.sourceCoverHeight > 0) {
-        this.clipX = this.sourceCoverX
-        this.clipY = this.sourceCoverY
-        this.clipWidth = this.sourceCoverWidth
-        this.clipHeight = this.sourceCoverHeight
-        this.radius = this.sourceCoverRadius
-      }
       this.flightCoverX = this.sourceCoverX
       this.flightCoverY = this.sourceCoverY
       this.flightCoverWidth = this.sourceCoverWidth
@@ -877,6 +959,7 @@ export class GalleryDetailTransitionState {
       this.finishRouteContext()
       return
     }
+    this.heading.active = false
     this.phase = GalleryDetailTransitionPhase.OPEN
     this.sourceSurfaceScale = 1
     this.sourceSurfaceBrightness = 1
@@ -927,6 +1010,7 @@ export class GalleryDetailTransitionState {
       this.finishRouteContext()
       return
     }
+    this.heading.active = false
     this.phase = GalleryDetailTransitionPhase.OPEN
     this.sourceSurfaceScale = 1
     this.sourceSurfaceBrightness = 1
@@ -946,6 +1030,7 @@ export class GalleryDetailTransitionState {
   }
 
   private clearCurrentFields(): void {
+    this.heading = new GalleryHeadingFlight()
     this.contextRevision += 1
     this.eligible = false
     this.phase = GalleryDetailTransitionPhase.IDLE

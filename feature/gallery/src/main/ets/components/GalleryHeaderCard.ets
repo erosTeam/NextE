@@ -36,6 +36,12 @@ export struct GalleryHeaderCard {
       this.galleryDetailTransition.coverMaskVisible()
   }
 
+  private titleNode(text: string, role: string): string {
+    const flight = this.galleryDetailTransition.heading
+    return this.transitionCoverId && text.length && text === flight.text ?
+      this.transitionCoverId + role : ''
+  }
+
   private primaryTitle(): string {
     return this.gallery.displayTitle(this.titlePref.japaneseTitleInGalleryPage)
   }
@@ -98,6 +104,9 @@ export struct GalleryHeaderCard {
           Column({ space: ThemeConstants.SPACE_XS }) {
             Column({ space: ThemeConstants.SPACE_XS }) {
               Text(this.primaryTitle())
+                .id(this.titleNode(this.primaryTitle(), '-primary'))
+                .opacity(this.galleryDetailTransition.heading.active &&
+                  this.galleryDetailTransition.heading.target === this.titleNode(this.primaryTitle(), '-primary') ? 0 : 1)
                 .fontSize(ThemeConstants.FONT_SIZE_TITLE)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_primary'))
@@ -114,6 +123,9 @@ export struct GalleryHeaderCard {
                 })
               if (this.secondaryTitle().length > 0) {
                 Text(this.secondaryTitle())
+                  .id(this.titleNode(this.secondaryTitle(), '-secondary'))
+                  .opacity(this.galleryDetailTransition.heading.active &&
+                    this.galleryDetailTransition.heading.target === this.titleNode(this.secondaryTitle(), '-secondary') ? 0 : 1)
                   .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
                   .fontColor($r('sys.color.font_secondary'))
                   .lineHeight(ThemeConstants.LINE_HEIGHT_BODY)

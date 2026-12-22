@@ -3218,7 +3218,7 @@ export struct GalleryDetailPage {
 
   private transitionCoverTargetId(): string {
     if (
-      !this.galleryDetailTransition.isCoverExpand() ||
+      (!this.galleryDetailTransition.isCoverExpand() && !this.galleryDetailTransition.heading.ready) ||
       !this.galleryDetailTransition.ownsRoute(this.params.gid, this.navigationDestinationId)
     ) {
       return ''
@@ -3412,7 +3412,10 @@ export struct GalleryDetailPage {
         seed.thumbUrl = p.thumbUrl
         seed.imgWidth = p.imgWidth
         seed.imgHeight = p.imgHeight
-        seed.englishTitle = p.title
+        const heading = this.galleryDetailTransition.heading
+        const sameSource = this.galleryDetailTransition.galleryId === p.gid && heading.text.length > 0
+        seed.englishTitle = sameSource ? heading.english : p.title
+        seed.japaneseTitle = sameSource ? heading.japanese : ''
         // Carry fileCount into the seed so the VM's gdata enrich is skipped for list-row opens (which
         // pass it) and fires only for sparse opens (deep link / URL paste, where it's '').
         seed.fileCount = p.fileCount

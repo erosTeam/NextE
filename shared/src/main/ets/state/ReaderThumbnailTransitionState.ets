@@ -54,6 +54,10 @@ export class ReaderThumbnailTransitionState {
   @Trace directLabelHeight: number = 0
   // HDS capsule wrappers include transparent activity padding around the visible pill.
   @Trace directGeometryInset: number = 0
+  @Trace cardScale: number = 1
+  @Trace cardOffsetX: number = 0
+  @Trace cardOffsetY: number = 0
+  @Trace liveCardPage: boolean = false
   private pendingVerticalFlight: (() => void) | undefined = undefined
   directMaterial: image.PixelMap | undefined = undefined
   sourceSnapshot: image.PixelMap | undefined = undefined
@@ -256,6 +260,7 @@ export class ReaderThumbnailTransitionState {
     if (page <= 0 || page !== this.image.page) {
       return 1
     }
+    if (this.liveCardPage && this.openingCanReverse()) return 1
     // A vertical HDS button has no opaque page placeholder. Let the live canvas, decode
     // feedback and original participate in the route's existing opacity animation from frame one.
     // Waiting for OPEN_HANDOFF here leaves a black canvas behind the fading label.
@@ -497,6 +502,25 @@ export class ReaderThumbnailTransitionState {
     setTimeout(release, budget)
   }
 
+  // A task cover and its first page can contain identical print at different
+  // scales. Fit the painted reader leaf to the source, then animate that one
+  // live page to its own geometry. Never blend two sizes of the same text.
+  fitCardPage(x: number, y: number, width: number, height: number): void {
+    if (this.directSurfaceKind !== 'card' || this.liveCardPage ||
+      !(this.waitingReader() || this.opening()) || this.proxyWidth !== this.sourceWidth ||
+      !Number.isFinite(x + y + width + height) || width <= 0 || height <= 0) return
+    this.cardScale = Math.max(this.sourceWidth / width, this.sourceHeight / height)
+    this.cardOffsetX = this.sourceWidth / 2 - (x + width / 2) * this.cardScale
+    this.cardOffsetY = this.sourceHeight / 2 - (y + height / 2) * this.cardScale
+    this.liveCardPage = true
+  }
+
+  takeCardPage(): void {
+    if (!this.liveCardPage || !this.readerImageReady) return
+    this.overlayOpacity = 1
+    this.openingProxyOpacity = 0
+  }
+
   prepareOpening(): void {
     // Change ownership outside animateTo. The real thumbnail stops painting while the root proxy is
     // still at the identical source rectangle, so the source itself can never fade under the flight.
@@ -504,6 +528,9 @@ export class ReaderThumbnailTransitionState {
   }
 
   startOpeningFlight(): void {
+    this.cardScale = 1
+    this.cardOffsetX = 0
+    this.cardOffsetY = 0
     this.overlayOpacity = 1
     this.proxyX = this.openTargetX
     this.proxyY = this.openTargetY
@@ -789,6 +816,10 @@ export class ReaderThumbnailTransitionState {
   }
 
   reset(): void {
+    this.liveCardPage = false
+    this.cardScale = 1
+    this.cardOffsetX = 0
+    this.cardOffsetY = 0
     this.pendingVerticalFlight = undefined
     this.directMaterial?.release().catch((_error: Error) => {})
     this.directMaterial = undefined

@@ -51,9 +51,6 @@ export class FavoritesViewModel {
   // local filter rebuild, a favorite removed from the current scope). Row motion reads it once so a
   // new population reflows continuously; paging appends and scroll reuse leave it alone.
   @Trace populationVersion: number = 0
-  // Only a successful sort publication may carry the previous visible cards.
-  // A forced site reload uses the same fetch path but must not retain them.
-  orderPopulation: number = -1
   // Favorites sort order: fs_f (by favorited time, EH default) / fs_p (by posted time).
   @Trace favOrder: string = EhConstants.FAV_ORDER_FAV
   private nextGid: string = ''
@@ -112,6 +109,11 @@ export class FavoritesViewModel {
       search: '',
       order: this.favOrder,
     }
+  }
+
+  // Ownership excludes sort order. The request and page cache still include it.
+  populationScope(): string {
+    return EhPageCacheService.favoritesListKey(connectSiteMode().isEx, this.favcat, '')
   }
 
   private cacheKey(): string {
@@ -174,7 +176,7 @@ export class FavoritesViewModel {
       return false
     }
     this.favOrder = next
-    return await this.load(true, true)
+    return await this.load(true)
   }
 
   /** Toggle favorited-time ↔ posted-time order and reload from page 1. */
@@ -186,7 +188,7 @@ export class FavoritesViewModel {
       this.favOrder === EhConstants.FAV_ORDER_FAV
         ? EhConstants.FAV_ORDER_POSTED
         : EhConstants.FAV_ORDER_FAV
-    await this.load(false, true)
+    await this.load(false)
   }
 
   isOrderByPosted(): boolean {
@@ -333,7 +335,6 @@ export class FavoritesViewModel {
     deferTranslation: boolean,
     run: FavoritesFirstPageRun,
     saveCache: boolean = true,
-    orderChange: boolean = false,
   ): Promise<boolean> {
     if (!this.isCurrentFirstPageRun(run)) {
       return false
@@ -346,7 +347,6 @@ export class FavoritesViewModel {
       if (this.cacheRenderVersion !== renderVersion || !this.isCurrentFirstPageRun(run)) {
         return false
       }
-      if (orderChange) this.orderPopulation = this.populationVersion + 1
       this.dataSource.setData(translated)
       this.itemCount = this.dataSource.totalCount()
       this.populationVersion = this.populationVersion + 1
@@ -360,7 +360,6 @@ export class FavoritesViewModel {
     if (!this.isCurrentFirstPageRun(run)) {
       return false
     }
-    if (orderChange) this.orderPopulation = this.populationVersion + 1
     this.dataSource.setData(displayRows)
     this.itemCount = this.dataSource.totalCount()
     this.populationVersion = this.populationVersion + 1
@@ -520,7 +519,7 @@ export class FavoritesViewModel {
   }
 
   /** First load / reload of the current favcat from page 1. `true` means this invocation still owns the result. */
-  async load(force: boolean = false, orderChange: boolean = false): Promise<boolean> {
+  async load(force: boolean = false): Promise<boolean> {
     if (this.isLoading && !force) {
       return false
     }
@@ -570,7 +569,7 @@ export class FavoritesViewModel {
       }
       this.mergeFavList(list.favList)
       this.resolveFavcatSlots(list.gallerys)
-      const rendered: boolean = await this.renderFirstPageRows(list, this.itemCount === 0, run, true, orderChange)
+      const rendered: boolean = await this.renderFirstPageRows(list, this.itemCount === 0, run, true)
       if (!rendered) {
         return false
       }

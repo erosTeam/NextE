@@ -9,10 +9,11 @@ import { connectGalleryListReorder, ReorderRect } from '../state/GalleryListReor
 import { UserTagSignal } from '../state/UserTagSignal'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { MotionPolicy, appMotion } from '../state/MotionSettings'
-import { FeedAnchor, FeedBox, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside } from '../state/GalleryFeedPlane'
+import { FeedAnchor, FeedBox, feedInk, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside } from '../state/GalleryFeedPlane'
 import { galleryCompactCoverRatio, galleryClampedCoverRatio, galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
 import { isUserScrollSource } from '../utils/ScrollUserInput'
 import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption } from './GalleryFeedCard'
+import { CardEmptyState } from './PageState'
 import { LoadingFooter } from './LoadingFooter'
 import { PullRefresh, PullRefreshController } from './PullRefresh'
 import { WATERFALL_TAG_STRIP_HEIGHT } from './GalleryWaterfallCard'
@@ -37,8 +38,10 @@ export struct GalleryFeedCanvas {
   @Require @Param scroller: Scroller
   @Require @Param controller: PullRefreshController
   @Param highlightPrimary: boolean = true
+  @Param emptyMessage: Resource | undefined = undefined
   @Event populationVersion: () => number = () => 0
-  @Event retainPrevious: (version: number) => boolean = () => false
+  @Event populationScope: () => string = () => ''
+  private owner: string = ''
   @Event allowReorder: () => boolean = () => true
   @Event onLayoutSettled: () => void = () => {}
   @Param active: boolean = false
@@ -120,6 +123,9 @@ export struct GalleryFeedCanvas {
   // incoming opacity had even been applied. Keep only visible departures
   // in the SAME keyed ForEach, below the new interactive window.
   private clearLeaving(): void {
+    for (const cell of this.leaving) {
+      if (cell.leaving) this.reorder.restoreDeparture(this.scope + ':' + cell.id)
+    }
     if (this.leaving.length) this.leaving = []
   }
 
@@ -187,6 +193,36 @@ export struct GalleryFeedCanvas {
       (row.simpleTags.length ? WATERFALL_TAG_STRIP_HEIGHT + T.SPACE_XS : 0)
     this.estimates.set(key, value)
     return value
+  }
+
+  private measureInk(box: FeedBox, row: EhGallery, live: boolean): void {
+    if (box.travelling) return
+    const ui = this.getUIContext()
+    const ink = feedInk(box, 0, 0)
+    box.ink = ink
+    if (!ink.alpha || !ui.getMeasureUtils) return
+    const measure = ui.getMeasureUtils()
+    const line = (size: number): number =>
+      ui.px2vp(Number(measure.measureTextSize({ textContent: '0', fontSize: size }).height))
+    if (!ink.line) ink.line = line(ink.size)
+    const h = ui.px2vp(Number(measure.measureTextSize({ textContent: row.title(), fontSize: ink.size,
+      constraintWidth: ink.width, maxLines: ink.lines }).height))
+    if (box.mode === ListMode.WATERFALL) ink.y += line(T.FONT_SIZE_CAPTION)
+    if (box.mode === ListMode.WATERFALL_COMPACT) ink.y -= h
+    if (box.mode === ListMode.GRID) ink.y += Math.max(0, (T.GALLERY_GRID_TITLE_HEIGHT - h) / 2)
+    if (!live) return
+    try {
+      const nodes = ui.getComponentUtils()
+      const item = nodes.getRectangleById(this.scope + ':' + row.gid + ':item')
+      const title = nodes.getRectangleById(this.scope + '-' + box.mode + '-' + row.gid + '-cover-heading')
+      if (title.size.width <= 0 || title.size.height <= 0 || item.size.width <= 0) return
+      ink.x = ui.px2vp(title.windowOffset.x - item.windowOffset.x)
+      ink.y = ui.px2vp(title.windowOffset.y - item.windowOffset.y) + (box.mode === ListMode.GRID ?
+        Math.max(0, (ui.px2vp(title.size.height) - h) / 2) : 0)
+      ink.width = ui.px2vp(title.size.width)
+    } catch (_) {
+      // Unmounted edge cells use the same natural layout metrics as the target.
+    }
   }
 
   private makePlane(): FeedPlane {
@@ -286,10 +322,12 @@ export struct GalleryFeedCanvas {
     // Read the VM at publication, independent of parent monitor ordering.
     // Appends, caption corrections and active layout springs keep their own paths.
     const version = this.populationVersion()
-    const reorder = version !== this.lastPopulation && this.lastPopulation >= 0 && before.size > 0 &&
+    const owner = version === this.lastPopulation ? this.owner : this.populationScope()
+    const reorder = owner === this.owner && version !== this.lastPopulation && this.lastPopulation >= 0 && before.size > 0 &&
       !animate && !this.moving && this.active && this.mode === this.feed.mode && this.allowReorder() &&
       MotionPolicy.animated()
-    const outgoing = reorder && this.retainPrevious(version) ? this.cells : undefined
+    if (version !== this.lastPopulation) this.owner = owner
+    const outgoing = reorder ? this.cells : undefined
     const previous = this.pendingReorder
     const superseded = animate || version !== this.lastPopulation || !this.active || !this.feed.rows.size
     if (superseded) this.pendingReorder = undefined
@@ -307,8 +345,9 @@ export struct GalleryFeedCanvas {
           if (this.pendingReorder !== cancel) return
           this.pendingReorder = undefined
           if (this.mounted && this.active && version === this.populationVersion() &&
-            !this.moving && MotionPolicy.animated()) startReorder()
-          else {
+            !this.moving && MotionPolicy.animated()) {
+            startReorder()
+          } else {
             cancel()
             this.clearLeaving()
           }
@@ -325,9 +364,17 @@ export struct GalleryFeedCanvas {
     this.mode = this.feed.mode
     const next = this.makePlane()
     const offset = next.offset(anchor, old, this.viewportHeight)
+    const previousPlane = this.plane
     this.plane = next
     this.updating = true
-    const origins = play ? feedOrigins(before, next, old, offset, this.viewportHeight) : new Map<string, FeedBox>()
+    const origins = play ? feedOrigins(before, next, old, offset, this.viewportHeight, this.indices, previousPlane) : new Map<string, FeedBox>()
+    if (play) origins.forEach((start: FeedBox, id: string): void => {
+      const end = next.boxes.get(id)
+      const row = this.feed.rows.get(id)
+      if (!end || !row || (start.mode === end.mode && !start.travelling)) return
+      this.measureInk(start, row, true)
+      this.measureInk(end, row, false)
+    })
     this.moving = play
     if (play && !resume) this.reorder.hold(origins.size)
     // A taller document can require a larger scroll range. Extend it while
@@ -337,10 +384,7 @@ export struct GalleryFeedCanvas {
       this.scrollY = offset
       this.extent = next.height
       this.footer = next.footer
-      // R74 posted f19–22: a cached destination below the viewport
-      // pulled a visible cover away one row before its replacement.
-      // During a retained swap plan against painted endpoints only.
-      // Leave that same node below the reveal until its handoff.
+      // Prefetched rows are not painted endpoints (R74 f19–22).
       this.window(origins, outgoing || (!superseded && this.leaving.length > 0) ? 0 : this.viewportHeight)
       if (superseded) this.clearLeaving()
       if (reorder) {
@@ -441,6 +485,7 @@ export struct GalleryFeedCanvas {
       const cell = existing.get(id) ?? new FeedCell(id, box, this.shape + id, row)
       cell.row = row
       if (cell.leaving) {
+        this.reorder.restoreDeparture(this.scope + ':' + id)
         cell.leaving = false
       }
       if (cell.box !== box) cell.box = box
@@ -666,6 +711,15 @@ export struct GalleryFeedCanvas {
   }
 
   build() {
+    if (this.emptyMessage && !this.leaving.length) {
+      CardEmptyState({ message: this.emptyMessage })
+    } else {
+      this.ListSurface()
+    }
+  }
+
+  @Builder
+  private ListSurface() {
     PullRefresh({
       scroller: this.scroller,
       controller: this.controller,
@@ -707,9 +761,11 @@ export struct GalleryFeedCanvas {
                 this.mounted && this.active && this.feed.rows.get(gid)?.token === token)
             })
           }, (cell: FeedCell): string => this.scope + ':' + cell.id)
-          LoadingFooter({ isLoading: this.footerIsLoading, hasMore: this.footerHasMore,
-            isError: this.footerIsError, onRetry: () => this.onFooterRetry() })
-            .position({ x: 0, y: this.footer })
+          if (!this.emptyMessage) {
+            LoadingFooter({ isLoading: this.footerIsLoading, hasMore: this.footerHasMore,
+              isError: this.footerIsError, onRetry: () => this.onFooterRetry() })
+              .position({ x: 0, y: this.footer })
+          }
         }
         .width('100%')
         .height(this.extent)

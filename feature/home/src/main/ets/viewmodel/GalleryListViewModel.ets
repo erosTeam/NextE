@@ -282,6 +282,10 @@ export class GalleryListViewModel {
     }
   }
 
+  populationScope(): string {
+    return this.cacheKey()
+  }
+
   private cacheKey(): string {
     if (this.profileUuid.length > 0) {
       return EhPageCacheService.homeProfileKey(

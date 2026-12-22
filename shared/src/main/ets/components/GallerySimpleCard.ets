@@ -1,3 +1,4 @@
+import { connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhGallery } from '../model/EhGallery'
 import { EhConstants } from '../constants/EhConstants'
@@ -35,6 +36,14 @@ export struct GallerySimpleCard {
   @Param selected: boolean = false;
   @Param viewedTime: string = '';
   @Param transitionCoverId: string = '';
+  @Param headingMoving: boolean = false
+  private titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  private headingId(): string {
+    if (!this.transitionCoverId) return ''
+    const flight = this.titleRoute.heading
+    const id = this.transitionCoverId + '-heading'
+    return flight.source === id && flight.text !== this.gallery.title() ? '' : id
+  }
   @Param reorderKey: string = '';
   private reorder: GalleryListReorderState = connectGalleryListReorder();
 
@@ -54,13 +63,15 @@ export struct GallerySimpleCard {
   private Info() {
     Column({ space: ThemeConstants.SPACE_XS }) {
       Text(this.gallery.title())
+        .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
+        .opacity(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? 0 : 1)
         .fontSize(ThemeConstants.FONT_SIZE_META)
         .fontColor($r('sys.color.font_primary'))
         .lineHeight(ThemeConstants.LINE_HEIGHT_BODY)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .id(this.reorderKey.length > 0 ? `${this.reorderKey}:title` : '')
         .attributeModifier(this.titleReorderModifier())
       // eros_fe's simple item shows the uploader under the title (fills the fixed-height row).
       if (this.gallery.displayUploader().length > 0) {

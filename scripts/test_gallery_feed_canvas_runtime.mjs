@@ -15,7 +15,7 @@ function module(name, deps = {}, end) {
   if (name.endsWith('Canvas')) src += '\n}'
   src = src.replace('export struct GalleryFeedCanvas','export class GalleryFeedCanvas')
     .replace(/@(ComponentV2|Local|Require|Param|Event|Trace|ObservedV2|Monitor\([^)]*\))/g,'')
-  const env = { exports:{}, setTimeout:deps.setTimeout, DataOperationType:{RELOAD:0,ADD:1,DELETE:2,CHANGE:3}, wrapBuilder:f=>f, detachedListCaption:()=>'list', detachedWaterfallCaption:()=>'waterfall', require:id=>deps[id.split('/').pop()]??{}, $r:x=>x, EffectEdge:{START:1,END:2} }
+  const env = { Curve:{EaseOut:2},exports:{}, setTimeout:deps.setTimeout, DataOperationType:{RELOAD:0,ADD:1,DELETE:2,CHANGE:3}, wrapBuilder:f=>f, detachedListCaption:()=>'list', detachedWaterfallCaption:()=>'waterfall', require:id=>deps[id.split('/').pop()]??{}, $r:x=>x, EffectEdge:{START:1,END:2} }
   vm.runInNewContext(ts.transpile(src,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}),env)
   return env.exports
 }
@@ -504,17 +504,17 @@ test('filter replacement prepares the retained card before scroll commit ends, w
 
 test('R59 retained item attributes consume the inverse pose before the spring writes identity',()=>{
   const {c,feed,cell,step,snap}=fixture('grid')
-  const timers=[], delays=[]
+  const timers=[], delays=[], exits=[]
   const {GalleryListReorderState}=module('state/GalleryListReorderState',{
     setTimeout:f=>timers.push(f),
     '@kit.ArkUI':{curves:{springMotion:()=>1}},
-    MotionSettings:{connectMotionSettings:()=>({layoutMotion:'staggered'}),appMotion:()=>({}),
+    MotionSettings:{connectMotionSettings:()=>({layoutMotion:'staggered'}),appMotion:()=>({duration:v=>v}),
       MotionPolicy:{delayFor:i=>i*22,totalWindowMs:()=>1120}}
   })
   c.reorder=new GalleryListReorderState()
   c.scope='fav'
   const ui=c.getUIContext()
-  ui.animateTo=(options,apply)=>{if(options.curve)delays.push(options.delay);apply()}
+  ui.animateTo=(options,apply)=>{if(options.curve===2)exits.push([options.delay,options.duration]);else if(options.curve)delays.push(options.delay);apply()}
   c.getUIContext=()=>ui
   const rows=[...feed.rows.values()], id=rows[100].gid, retained=cell(id), old=snap(id)
   const mod=c.reorder.modifierFor('fav:'+id)
@@ -540,6 +540,7 @@ test('R59 retained item attributes consume the inverse pose before the spring wr
   assert.equal(read(fresh).alpha,0)
   step()
   assert.deepEqual(delays,[0,22,44])
+  assert.deepEqual(exits,[[0,90]])
   assert.equal(read(mod).x,0)
   assert.equal(read(fresh).alpha,1)
   timers.shift()()
@@ -577,13 +578,13 @@ test('all six menu choices keep the visible work and its painted cover across bo
   }
 })
 
-test('R69/R73 favorites sort retains the old ink under an opaque, clipped replacement',()=>{
+test('R69/R73/R76 replacements retire old works without scanning or translating new artwork',()=>{
   // f84 leaves one survivor. f287/288 have no visible old or new card.
   for (const [survivors, mode] of [[0,'grid'],[1,'grid'],[1,'waterfall']]) {
     const {c,feed,step,runtime}=fixture(mode)
     const {GalleryListReorderState}=module('state/GalleryListReorderState',{
       setTimeout:()=>{},'@kit.ArkUI':{curves:{springMotion:()=>1}},
-      MotionSettings:{connectMotionSettings:()=>({layoutMotion:'staggered'}),appMotion:()=>({}),
+      MotionSettings:{connectMotionSettings:()=>({layoutMotion:'staggered'}),appMotion:()=>({duration:v=>v}),
         MotionPolicy:{delayFor:i=>i*22,totalWindowMs:()=>1120}}
     })
     c.reorder=new GalleryListReorderState()
@@ -599,7 +600,7 @@ test('R69/R73 favorites sort retains the old ink under an opaque, clipped replac
     if(survivors) next[1]=rows[mode==='waterfall'?5:0]
     if(mode==='waterfall') next[1]={...rows[1],gid:next[1].gid}
     // R74 posted 19–22: this departure still exists in the prefetch
-    // window below the screen. It must not move before the reveal.
+    // window below the screen. It has no visible destination.
     const cached=c.cells.find(cell=>cell.box.y>=c.viewportHeight)
     const displaced=old[old.length-1]
     const origin=displaced.box
@@ -607,7 +608,6 @@ test('R69/R73 favorites sort retains the old ink under an opaque, clipped replac
     next[rows.findIndex(row=>row.gid===cached.id)]=displaced.row
     let version=1
     c.populationVersion=()=>version
-    c.retainPrevious=v=>v===1
     feed.replace(next)
     c.reloaded()
     step()
@@ -618,19 +618,26 @@ test('R69/R73 favorites sort retains the old ink under an opaque, clipped replac
       assert.ok(painted.includes(item))
       assert.equal(item.leaving,!c.cells.includes(item))
     }
-    // R73 posted 10–14: fading even the covers alone mixes the two works.
+    // Capture the same modifier used by each real cell.
     const paint=item=>{
-      const result={height:item.box.height,clip:false}
+      const result={height:item.box.height,clip:false,alpha:1,x:0,y:0}
       c.reorder.modifierFor('favorites:'+item.id).applyNormalAttribute({
-        translate:()=>{},opacity:a=>result.alpha=a,height:h=>result.height=h,clip:b=>result.clip=b
+        translate:p=>Object.assign(result,p),opacity:a=>result.alpha=a,height:h=>result.height=h,clip:b=>result.clip=b
       })
       return result
     }
     const receipts=c.cells.map(paint)
-    assert.equal(receipts.filter(r=>r.height>0).length,survivors)
-    assert.ok(receipts.some(r=>r.height===0&&r.clip))
-    assert.ok(receipts.every(r=>r.alpha===1))
+    // R76 frames 12–16 were required by the former zero-height clip test.
+    // Newly inserted cards own their full natural rect at both ends.
+    assert.equal(receipts.filter(r=>r.alpha===1).length,survivors)
+    for (const [i,r] of receipts.entries()) {
+      assert.equal(r.height,c.cells[i].box.height)
+      assert.equal(r.clip,false)
+      if (!old.includes(c.cells[i])) assert.deepEqual([r.alpha,r.x,r.y],[0,0,0])
+    }
+    assert.ok(c.leaving.every(item=>paint(item).alpha===1))
     step()
+    assert.ok(c.leaving.every(item=>paint(item).alpha===0))
     assert.equal(finishes.length,1)
     assert.ok(c.cells.every(item=>paint(item).height===item.box.height))
     assert.ok(Math.max(...starts)>0)
@@ -643,7 +650,33 @@ test('R69/R73 favorites sort retains the old ink under an opaque, clipped replac
     version++
     feed.replace(rows)
     c.reloaded()
+    assert.ok(c.leaving.length>0 && c.leaving.every(cell=>!c.cells.includes(cell)))
+    // Switching owner cancels an outstanding publication without retaining its ink.
+    c.populationScope=()=>'other'
+    version++
+    feed.replace(next)
+    c.reloaded()
     assert.equal(c.leaving.length,0)
+    // Removing all works has no incoming modifier to start the exit.
+    version++
+    feed.replace([])
+    c.reloaded()
+    assert.ok(c.leaving.length>0 && c.cells.length===0)
+    step()
+    assert.equal(finishes.length,2)
+    assert.ok(c.leaving.every(item=>paint(item).alpha===0))
+    finishes[1]()
+    assert.equal(c.renderCells().length,0)
     c.foreground()
   }
+})
+
+test('a recycled layout item keeps its actual side even if its target is in the other half',()=>{
+  const box={x:0,y:0,width:100,height:100,insetX:0,insetY:0,coverWidth:100,coverHeight:100}
+  const rows=new Map([['a',{...box,y:710}],['b',box],['c',{...box,y:80}]])
+  const plane={boxes:rows,window:()=>[...rows.keys()]}
+  const from=GalleryFeedPlane.feedOrigins(new Map([['b',box]]),plane,0,0,900,new Map([['a',0],['b',1],['c',2]]))
+  assert.equal(from.get('a').y,-100)
+  assert.equal(from.get('b').y,0)
+  assert.equal(from.get('c').y,900)
 })

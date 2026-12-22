@@ -1,3 +1,4 @@
+import { connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { EhGallery } from '../model/EhGallery'
 import { EhConstants } from '../constants/EhConstants'
 import { ThemeConstants } from '../theme/ThemeConstants'
@@ -51,6 +52,14 @@ export struct GalleryGridCard {
   @Param captionOnly: boolean = false;
   @Param selected: boolean = false;
   @Param transitionCoverId: string = '';
+  @Param headingMoving: boolean = false
+  private titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  private headingId(): string {
+    if (!this.transitionCoverId) return ''
+    const flight = this.titleRoute.heading
+    const id = this.transitionCoverId + '-heading'
+    return flight.source === id && flight.text !== this.gallery.title() ? '' : id
+  }
   @Param transitionSourceId: string = '';
   // Stable reorder key for this card (scope + gallery id); empty disables reorder part poses.
   @Param reorderKey: string = '';
@@ -119,6 +128,9 @@ export struct GalleryGridCard {
   private Info() {
     Column({ space: ThemeConstants.SPACE_XS }) {
       Text(this.gallery.title())
+        .id(this.headingId())
+        .opacity(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? 0 : 1)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontColor($r('sys.color.font_primary'))
         .maxLines(2)

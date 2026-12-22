@@ -542,6 +542,8 @@ export struct GallerySearchPage {
       this.galleryDetailSourceSurfaceId(),
       mode === ListMode.GRID ? ThemeConstants.THUMB_RADIUS : ThemeConstants.RADIUS_CARD,
       sourceCurrent,
+      g,
+      mode,
     )
   }
 
@@ -1230,12 +1232,13 @@ export struct GallerySearchPage {
                 this.vm.refresh()
               },
             })
-          } else if (this.vm.itemCount === 0) {
+          } else if (this.vm.itemCount === 0 && !GalleryFeedLayout.supports(this.listMode.mode)) {
             CardEmptyState({ message: $r('app.string.search_no_results') })
           } else if (GalleryFeedLayout.supports(this.listMode.mode)) {
             GalleryFeedCanvas({
+              emptyMessage: this.vm.itemCount === 0 ? $r('app.string.search_no_results') : undefined,
               populationVersion: (): number => this.vm.populationVersion,
-              retainPrevious: (version: number): boolean => version === this.vm.filterPopulation,
+              populationScope: (): string => this.vm.populationScope(),
               feed: this.feed,
               scope: this.galleryDetailTransitionScope,
               scroller: this.scroller,

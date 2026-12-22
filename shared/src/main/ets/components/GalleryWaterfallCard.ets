@@ -1,3 +1,4 @@
+import { connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { EhConstants } from '../constants/EhConstants'
 import { EhGallery } from '../model/EhGallery'
 import { EhUsertag } from '../model/EhMytags'
@@ -81,6 +82,14 @@ export struct GalleryWaterfallCard {
   @Param selected: boolean = false;
   @Param compact: boolean = false;
   @Param transitionCoverId: string = '';
+  @Param headingMoving: boolean = false
+  private titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  private headingId(): string {
+    if (!this.transitionCoverId) return ''
+    const flight = this.titleRoute.heading
+    const id = this.transitionCoverId + '-heading'
+    return flight.source === id && flight.text !== this.gallery.title() ? '' : id
+  }
   // Stable reorder key for this card (scope + gallery id); empty disables reorder part poses.
   @Param reorderKey: string = '';
   @Event onCoverReady: () => void = () => {};
@@ -378,13 +387,15 @@ export struct GalleryWaterfallCard {
     Column({ space: ThemeConstants.SPACE_XS }) {
       this.CompactTags()
       Text(this.gallery.title())
+        .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
+        .opacity(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? 0 : 1)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontColor(ThemeConstants.TEXT_ON_BRAND)
         .fontWeight(FontWeight.Medium)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .id(this.reorderKey.length > 0 ? `${this.reorderKey}:title` : '')
         .attributeModifier(this.titleReorderModifier())
     }
     .width('100%')
@@ -538,6 +549,9 @@ export struct GalleryWaterfallCard {
       .width('100%')
       .alignItems(VerticalAlign.Center)
       Text(this.gallery.title())
+        .id(this.headingId())
+        .opacity(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? 0 : 1)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontColor($r('sys.color.font_primary'))
         .maxLines(3)

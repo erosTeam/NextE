@@ -1,3 +1,4 @@
+import { connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { UIUtils } from '@kit.ArkUI'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhGallery } from '../model/EhGallery'
@@ -68,6 +69,14 @@ export struct GalleryCard {
 
   @Param selected: boolean = false;
   @Param transitionCoverId: string = '';
+  @Param headingMoving: boolean = false
+  private titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  private headingId(): string {
+    if (!this.transitionCoverId) return ''
+    const flight = this.titleRoute.heading
+    const id = this.transitionCoverId + '-heading'
+    return flight.source === id && flight.text !== this.gallery.title() ? '' : id
+  }
   // Current list content width (vp), measured by PullRefreshListScaffold after horizontal padding. This is
   // pane-local so fold/unfold and split-pane changes recompute in the same app process.
   @Param listContentWidth: number = 0;
@@ -230,13 +239,15 @@ export struct GalleryCard {
   private ListInfo() {
     Column({ space: ThemeConstants.SPACE_XS }) {
       Text(this.gallery.title())
+        .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
+        .opacity(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? 0 : 1)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontColor($r('sys.color.font_primary'))
         .lineHeight(ThemeConstants.LINE_HEIGHT_TITLE)
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .id(this.reorderKey.length > 0 ? `${this.reorderKey}:title` : '')
         .attributeModifier(this.titleReorderModifier())
 
       if (this.visibleUploader.length > 0) {
