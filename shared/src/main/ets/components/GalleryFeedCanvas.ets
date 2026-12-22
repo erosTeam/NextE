@@ -512,7 +512,7 @@ export struct GalleryFeedCanvas {
     const resume = measurement && play && this.mode === this.feed.mode &&
       this.columns === this.count(this.minimum()) && this.fixed === this.list.fixedHeight ? this.retarget : undefined
     const modeChanged = this.mode !== this.feed.mode
-    const interrupted = this.moving && this.pinchChange
+    const interrupted = this.moving && (this.pinchChange || modeChanged)
     if (!resume) this.cancel()
     this.anchor = anchor
     this.columns = this.count(this.minimum())
@@ -694,7 +694,9 @@ export struct GalleryFeedCanvas {
       const delay = visible(box) || visible(target) ? MotionPolicy.delayFor(rank++) : 0
       // R69 213–221: only a fresh start should queue. A live neighbour
       // has already spent its stagger slot and must follow the reversal.
-      const resume = interrupted && (cell.focused || cell.advancing)
+      // R120 891–901: changing mode can also interrupt a live card. Only
+      // a pinch owns its anchor before movement; a new menu anchor may still be waiting.
+      const resume = interrupted && (cell.advancing || (this.pinchChange && cell.focused))
       cell.advancing = false
       return resume ? 0 : delay
     })
