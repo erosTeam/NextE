@@ -13,6 +13,16 @@ export class GalleryHeadingRun {
   tx: number
   ty: number
 
+  static left(ui: UIContext, controller: TextController, start: number, end: number): number {
+    const boxes = controller.getLayoutManager().getRectsForRange({ start, end },
+      graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT)
+    return boxes.length > 0 ? ui.px2vp(boxes[0].rect.left) : -1
+  }
+
+  static cuts(value: string, a: number[], b: number[]): number[] {
+    return a.concat(b, [value.length]).sort((i: number, j: number) => i - j)
+  }
+
   constructor(value: string, sx: number, sy: number, tx: number, ty: number) {
     this.value = value
     this.sx = sx
@@ -87,9 +97,7 @@ export class GalleryHeadingFlight {
     let left = -1
     GalleryHeadingFlight.layouts.forEach((name: () => string, controller: TextController) => {
       if (name() !== id) return
-      const boxes = controller.getLayoutManager().getRectsForRange({ start, end },
-        graphicsText.RectWidthStyle.TIGHT, graphicsText.RectHeightStyle.TIGHT)
-      if (boxes.length > 0) left = ui.px2vp(boxes[0].rect.left)
+      left = GalleryHeadingRun.left(ui, controller, start, end)
     })
     return left
   }
@@ -100,8 +108,7 @@ export class GalleryHeadingFlight {
     if (!this.source || !this.target || this.text.includes('\n') ||
       this.sourceBreaks.join(',') === this.targetBreaks.join(',') ||
       !this.fits(ui, false) || !this.fits(ui, true)) return []
-    const cuts = this.sourceBreaks.concat(this.targetBreaks).sort((a: number, b: number) => a - b)
-    cuts.push(this.text.length)
+    const cuts = GalleryHeadingRun.cuts(this.text, this.sourceBreaks, this.targetBreaks)
     const result: GalleryHeadingRun[] = []
     const sh = this.mode === 'simpleList' ? ThemeConstants.LINE_HEIGHT_BODY :
       this.mode === 'list' ? ThemeConstants.LINE_HEIGHT_TITLE : this.sourceLine

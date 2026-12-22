@@ -13,7 +13,7 @@ import { MotionPolicy, appMotion } from '../state/MotionSettings'
 import { CaptionField, FeedAnchor, FeedBox, feedInk, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside } from '../state/GalleryFeedPlane'
 import { galleryCompactCoverRatio, galleryClampedCoverRatio, galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
 import { isUserScrollSource } from '../utils/ScrollUserInput'
-import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption } from './GalleryFeedCard'
+import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption, measureTitleRuns } from './GalleryFeedCard'
 import { CardEmptyState } from './PageState'
 import { LoadingFooter } from './LoadingFooter'
 import { PullRefresh, PullRefreshController } from './PullRefresh'
@@ -422,6 +422,9 @@ export struct GalleryFeedCanvas {
       if (!end || !row || (start.mode === end.mode && !start.travelling)) return
       this.measureInk(start, row, true)
       this.measureInk(end, row, false)
+      if (!feedOutside(start, end, offset, offset + this.viewportHeight)) {
+        measureTitleRuns(this.getUIContext(), row.title(), start.ink, end.ink)
+      }
     })
     this.moving = play
     if (play && !resume) this.reorder.hold(origins.size)

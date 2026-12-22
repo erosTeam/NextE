@@ -32,7 +32,14 @@ export interface CaptionField {
   alpha: number
 }
 
+export interface CaptionRun {
+  value: string
+  x: number
+  y: number
+}
+
 export interface FeedInk {
+  runs?: CaptionRun[]
   date?: CaptionField
   rating?: CaptionField
   value?: CaptionField
@@ -96,7 +103,12 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
       y: mix(from.y - (a ? 0 : dy), to.y + (b ? 0 : dy)), size: mix(from.size, to.size),
       alpha: mix(a?.alpha ?? 0, b?.alpha ?? 0) }
   }
+  const runs = first.runs && last.runs ? first.runs.map((r: CaptionRun, i: number): CaptionRun => {
+    const to = last.runs![i]
+    return { value: r.value, x: mix(r.x, to.x), y: mix(r.y, to.y) }
+  }) : undefined
   return {
+    runs,
     date: field(first.date, last.date), rating: field(first.rating, last.rating),
     value: field(first.value, last.value), author: field(first.author, last.author),
     simple: mix(first.simple, last.simple),

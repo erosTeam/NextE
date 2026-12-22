@@ -2,14 +2,14 @@ import { BuilderNode, UIContext } from '@kit.ArkUI'
 import { GalleryCoverPrefetchDataSource } from '../utils/GalleryCoverPrefetchDataSource'
 import { EhGallery } from '../model/EhGallery'
 import { GalleryDetailTransitionCoordinator } from '../navigation/GalleryDetailTransitionCoordinator'
-import { connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
+import { GalleryHeadingRun, connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { connectGalleryListReorder, GalleryListReorderState } from '../state/GalleryListReorderState'
 import { isGalleryFeedMode, isFeedRow, isFeedOverlay, ListMode } from '../state/ListModeState'
 import { connectNavStack, NavStackHolder } from '../state/NavStackHolder'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { UserTagSignal } from '../state/UserTagSignal'
 import { ThemeConstants } from '../theme/ThemeConstants'
-import { FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
+import { CaptionRun, FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
 import { EhThumbnail } from './EhThumbnail'
 import { EhConstants } from '../constants/EhConstants'
 import { RatingStars } from './RatingStars'
@@ -135,6 +135,100 @@ export function measureFeedCaption(ui: UIContext, cell: FeedCell, gallery: EhGal
   }
 }
 
+class CaptionLayout {
+  value: string
+  ink: FeedInk
+  controller: TextController = new TextController()
+  breaks: number[] = []
+
+  constructor(value: string, ink: FeedInk) {
+    this.value = value
+    this.ink = ink
+  }
+
+  measure(ui: UIContext, node: BuilderNode<[CaptionLayout]>): boolean {
+    const width = ui.vp2px(this.ink.width)
+    node.build(wrapBuilder<[CaptionLayout]>(detachedTitle), this)
+    const root = node.getFrameNode()
+    if (!root) return false
+    root.measure({ minSize: { width, height: 0 }, maxSize: { width, height: Infinity },
+      percentReference: { width, height: 0 } })
+    root.layout({ x: 0, y: 0 })
+    const layout = this.controller.getLayoutManager()
+    const n = layout.getLineCount()
+    if (!n || n > this.ink.lines) return false
+    for (let i = 1; i < n; i++) this.breaks.push(layout.getLineMetrics(i).startIndex)
+    return true
+  }
+
+  split(ui: UIContext, cuts: number[]): CaptionRun[] {
+    const result: CaptionRun[] = []
+    let start = 0
+    for (const end of cuts) {
+      if (end === start) continue
+      const x = GalleryHeadingRun.left(ui, this.controller, start, end)
+      if (x < 0) return []
+      const y = this.ink.line * this.breaks.filter((n: number) => n <= start).length
+      result.push({ value: this.value.slice(start, end), x, y })
+      start = end
+    }
+    return result
+  }
+}
+
+// Only measure natural lines off-tree. An already ellipsized endpoint
+// retains its native truncation. No duplicate title joins the live card.
+@Builder
+function detachedTitle(input: CaptionLayout) {
+  Text(input.value, { controller: input.controller })
+    .fontSize(input.ink.size)
+    .fontWeight(input.ink.style === ListMode.WATERFALL_COMPACT ? FontWeight.Medium : FontWeight.Normal)
+    .lineHeight(input.ink.line)
+    .width('100%')
+}
+
+export function measureTitleRuns(ui: UIContext, value: string, a?: FeedInk, b?: FeedInk): void {
+  if (!a || !b || !a.alpha || !b.alpha || !value || value.includes('\n') ||
+    (a.width === b.width && a.size === b.size && !a.runs)) return
+  // A single line at both ends needs no detached paragraph.
+  const wraps = (ink: FeedInk): boolean => {
+    const measure = ui.getMeasureUtils()
+    const weight = ink.style === ListMode.WATERFALL_COMPACT ? 500 : 400
+    const full = measure.measureTextSize({ textContent: value, fontSize: ink.size, fontWeight: weight,
+      constraintWidth: ink.width })
+    const single = measure.measureTextSize({ textContent: value, fontSize: ink.size, fontWeight: weight })
+    return Number(full.height) > Number(single.height)
+  }
+  if (!a.runs && !wraps(a) && !wraps(b)) return
+  const left = new BuilderNode<[CaptionLayout]>(ui)
+  const right = new BuilderNode<[CaptionLayout]>(ui)
+  try {
+    const from = new CaptionLayout(value, a)
+    const to = new CaptionLayout(value, b)
+    if (!to.measure(ui, right)) return
+    if (a.runs) {
+      let offset = 0
+      for (const span of a.runs) {
+        if (offset) from.breaks.push(offset)
+        offset += span.value.length
+      }
+    } else if (!from.measure(ui, left)) return
+    if (!from.breaks.length && !to.breaks.length) return
+    const cuts = GalleryHeadingRun.cuts(value, from.breaks, to.breaks)
+    const start = a.runs ?? from.split(ui, cuts)
+    const end = to.split(ui, cuts)
+    if (start.length && start.length === end.length) {
+      a.runs = start
+      b.runs = end
+    }
+  } catch (_) {
+    // An unavailable layout keeps the regular Text path.
+  } finally {
+    left.dispose()
+    right.dispose()
+  }
+}
+
 // The adaptive list floor belongs to the destination width, even when the
 // same child is placed at the current animated width (r27, 4419204). No animated
 // minHeight/maxHeight on this subtree: ArkUI can retain the previous
@@ -209,6 +303,24 @@ export struct GalleryFeedCard {
   @Computed
   get ink(): FeedInk {
     return this.cell.box.ink ?? feedInk(this.cell.box, 0, 0)
+  }
+
+  @Builder
+  private MovingTitle(value: string, index: number) {
+    Text(value)
+      .fontSize(this.ink.size)
+      .lineHeight(this.ink.line)
+      .maxLines(index < 0 ? this.ink.lines : 1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .fontColor(this.ink.style === ListMode.WATERFALL_COMPACT ?
+        ThemeConstants.TEXT_ON_BRAND : $r('sys.color.font_primary'))
+      .fontWeight(this.ink.style === ListMode.WATERFALL_COMPACT ? FontWeight.Medium : FontWeight.Normal)
+      .position({ x: this.ink.x + (this.ink.runs?.[index]?.x ?? 0),
+        y: this.ink.y + (this.ink.runs?.[index]?.y ?? 0) })
+      .width(index < 0 ? this.ink.width : undefined)
+      .opacity(this.ink.alpha)
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no')
   }
 
   private keyForWork(): string {
@@ -439,19 +551,13 @@ export struct GalleryFeedCard {
         }
       }
       if (this.cell.box.travelling && this.ink.alpha > 0) {
-        Text(this.gallery.title())
-          .fontSize(this.ink.size)
-          .lineHeight(this.ink.line)
-          .maxLines(this.ink.lines)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor(this.ink.style === ListMode.WATERFALL_COMPACT ?
-            ThemeConstants.TEXT_ON_BRAND : $r('sys.color.font_primary'))
-          .fontWeight(this.ink.style === ListMode.WATERFALL_COMPACT ? FontWeight.Medium : FontWeight.Normal)
-          .position({ x: this.ink.x, y: this.ink.y })
-          .width(this.ink.width)
-          .opacity(this.ink.alpha)
-          .hitTestBehavior(HitTestMode.None)
-          .accessibilityLevel('no')
+        if (this.ink.runs) {
+          ForEach(this.ink.runs, (span: CaptionRun, i: number) => {
+            this.MovingTitle(span.value, i)
+          }, (span: CaptionRun, i: number) => i + ':' + span.value)
+        } else {
+          this.MovingTitle(this.gallery.title(), -1)
+        }
       }
     }
     .width(this.cell.box.width)
