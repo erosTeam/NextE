@@ -612,7 +612,7 @@ export struct GalleryWaterfallMeta {
       Blank()
       Text(this.gallery.postTime.length > 0 ? this.gallery.postTime : this.gallery.category)
         .id(this.reorderKey ? this.reorderKey + ':date' : '')
-        .visibility(this.headingMoving && this.gallery.postTime.length > 0 ? Visibility.Hidden : Visibility.Visible)
+        .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
         .fontColor($r('sys.color.font_secondary'))
         .decoration({

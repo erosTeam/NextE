@@ -318,6 +318,7 @@ export struct GalleryCard {
         Blank()
         if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
           SymbolGlyph($r('sys.symbol.heart_fill'))
+            .id(this.reorderKey ? this.reorderKey + ':favorite' : '')
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontColor([
               this.gallery.favcat.length > 0
@@ -327,10 +328,12 @@ export struct GalleryCard {
         }
         if (this.gallery.translated.length > 0) {
           Text(this.gallery.translated)
+            .id(this.reorderKey ? this.reorderKey + ':language' : '')
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
         }
         Text(`${this.gallery.fileCount}P`)
+          .id(this.reorderKey ? this.reorderKey + ':pages' : '')
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor($r('sys.color.font_secondary'))
       }
@@ -340,6 +343,7 @@ export struct GalleryCard {
       Row() {
         if (this.gallery.category.length > 0) {
           Text(this.gallery.category)
+            .id(this.reorderKey ? this.reorderKey + ':category' : '')
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeConstants.TEXT_ON_BRAND)

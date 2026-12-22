@@ -46,6 +46,11 @@ export interface FeedInk {
   rating?: CaptionField
   value?: CaptionField
   author?: CaptionField
+  category?: CaptionField
+  favorite?: CaptionField
+  pages?: CaptionField
+  language?: CaptionField
+  tile: number
   simple: number
   regular: number
   list: number
@@ -74,7 +79,7 @@ export function feedInk(box: FeedBox, meta: number, titleHeight: number): FeedIn
   const top = compact ? box.height - T.SPACE_SM - titleHeight : box.textY +
     (simple || grid ? 0 : list ? T.SPACE_SM : meta + T.SPACE_XS)
   const size = simple ? T.FONT_SIZE_META : T.FONT_SIZE_BODY
-  return { simple: simple ? 1 : 0,
+  return { simple: simple ? 1 : 0, tile: grid || mode === ListMode.WATERFALL ? 1 : 0,
     regular: mode === ListMode.WATERFALL ? 1 : 0, list: list ? 1 : 0,
     x: box.textX + left, y: top, width: box.width - box.textX - left - right,
     size, line: simple ? T.LINE_HEIGHT_BODY : list ? T.LINE_HEIGHT_TITLE : 0,
@@ -89,6 +94,10 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
   const last = b.ink
   const start = first.alpha === 0 ? last : first
   const end = last.alpha === 0 ? first : last
+  // A wall has no caption. Keep the other endpoint's typography, but
+  // attach it to the actual cover edge, not a future row's coordinates.
+  const startY = start.y - start.metaY + first.metaY
+  const endY = end.y - end.metaY + last.metaY
   const mix = (x: number, y: number): number => x + (y - x) * t
   // A date is above the waterfall title but below the grid title. Moving
   // the whole caption would change slots immediately. Use the same t as the
@@ -100,7 +109,7 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
     // One-sided fields belong to the moving caption until they leave.
     // Two measured endpoints always use their own direct path.
     const dx = end.x - start.x
-    const dy = end.y - start.y
+    const dy = endY - startY
     return { x: mix(from.x - (a ? 0 : dx), to.x + (b ? 0 : dx)),
       y: mix(from.y - (a ? 0 : dy), to.y + (b ? 0 : dy)), size: mix(from.size, to.size),
       alpha: mix(a?.alpha ?? 0, b?.alpha ?? 0) }
@@ -114,13 +123,16 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
     runs,
     date: field(first.date, last.date), rating: field(first.rating, last.rating),
     value: field(first.value, last.value), author: field(first.author, last.author),
+    category: field(first.category, last.category), favorite: field(first.favorite, last.favorite),
+    pages: field(first.pages, last.pages), language: field(first.language, last.language),
+    tile: mix(first.tile, last.tile),
     simple: mix(first.simple, last.simple),
     regular: mix(first.regular, last.regular), list: mix(first.list, last.list),
-    x: mix(start.x, end.x), y: mix(start.y, end.y), width: mix(start.width, end.width),
+    x: mix(start.x, end.x), y: mix(startY, endY), width: mix(start.width, end.width),
     size: mix(start.size, end.size), line: mix(start.line, end.line),
     lines: Math.max(start.lines, end.lines), alpha: mix(first.alpha, last.alpha),
-    metaX: mix(start.metaX, end.metaX), metaY: mix(start.metaY, end.metaY),
-    metaWidth: mix(start.metaWidth, end.metaWidth), style: end.style,
+    metaX: mix(first.metaX, last.metaX), metaY: mix(first.metaY, last.metaY),
+    metaWidth: mix(first.metaWidth, last.metaWidth), style: end.style,
   }
 }
 
@@ -251,7 +263,7 @@ export function feedInterpolate(a: FeedBox, b: FeedBox, t: number): FeedBox {
   const fromRow = isFeedRow(a.mode)
   const toRow = isFeedRow(b.mode)
   const ink = mixInk(a, b, t)
-  const mode = fromRow !== toRow && toRow ? a.mode : b.mode
+  const mode = (!fromRow && toRow) || (b.mode === ListMode.COVER_WALL && !isFeedOverlay(a.mode)) ? a.mode : b.mode
   const insetX = mix(a.insetX, b.insetX)
   const insetY = mix(a.insetY, b.insetY)
   const gap = mode === ListMode.GRID ? T.SPACE_XS : isFeedOverlay(mode) ? 0 : T.SPACE_SM

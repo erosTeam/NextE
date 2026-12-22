@@ -1,4 +1,4 @@
-import { BuilderNode, UIContext } from '@kit.ArkUI'
+import { BuilderNode, ColorMetrics, UIContext } from '@kit.ArkUI'
 import { GalleryCoverPrefetchDataSource } from '../utils/GalleryCoverPrefetchDataSource'
 import { EhGallery } from '../model/EhGallery'
 import { GalleryDetailTransitionCoordinator } from '../navigation/GalleryDetailTransitionCoordinator'
@@ -18,6 +18,7 @@ import { GalleryCard } from './GalleryCard'
 import { GalleryCoverCount, GalleryGridCard } from './GalleryGridCard'
 import { GalleryWaterfallCard } from './GalleryWaterfallCard'
 import {
+  CATEGORY_BADGE_TEXT_ANGLE,
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
   GalleryCategoryCornerBadge,
@@ -468,17 +469,19 @@ export struct GalleryFeedCard {
       }
       if (!this.row()) {
         if (this.grid() || this.wall()) {
-          GalleryCategoryCornerBadge({ category: this.gallery.category, translated: this.gallery.translated,
+          GalleryCategoryCornerBadge({ category: this.gallery.category, translated: this.movingFooter() ? '' : this.gallery.translated,
             textCenterXRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
             textCenterYRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO })
+            .opacity(1 - this.ink.simple - this.ink.list)
             .translate({ x: this.reorder.edgeOffset(this.keyForWork(), false) })
         } else {
-          GalleryCategoryCornerBadge({ category: this.gallery.category, translated: this.gallery.translated,
+          GalleryCategoryCornerBadge({ category: this.gallery.category, translated: this.movingFooter() ? '' : this.gallery.translated,
             topRightRadius: ThemeConstants.RADIUS_CARD })
+            .opacity(1 - this.ink.simple - this.ink.list)
             .translate({ x: this.reorder.edgeOffset(this.keyForWork(), false) })
         }
-        if (!isFeedOverlay(this.cardMode)) {
-          GalleryCoverCount({ gallery: this.gallery, reorderKey: this.keyForWork() })
+        if (!this.movingFooter() && !isFeedOverlay(this.cardMode)) {
+          GalleryCoverCount({ gallery: this.gallery, reorderKey: this.keyForWork(), tileOpacity: this.ink.tile })
         }
       }
     }
@@ -490,6 +493,88 @@ export struct GalleryFeedCard {
     .id(this.grid() ? this.source() : this.keyForWork() + ':cover')
     .visibility(this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
     .attributeModifier(this.reorder.coverModifierFor(this.keyForWork(), 0))
+  }
+
+  private movingFooter(): boolean {
+    return this.headingMoving && !this.row() && !!this.ink.pages && (this.ink.simple > 0 || this.ink.list > 0)
+  }
+
+  private tint(from: ResourceColor, to: ResourceColor, amount: number): ResourceColor {
+    if (amount <= 0) return from
+    if (amount >= 1) return to
+    try {
+      const b = ColorMetrics.resourceColor(to)
+      if (from === Color.Transparent) return ColorMetrics.rgba(b.red, b.green, b.blue, amount * b.alpha / 255).color
+      const a = ColorMetrics.resourceColor(from)
+      const mix = (start: number, end: number): number => Math.round(start + (end - start) * amount)
+      return ColorMetrics.rgba(mix(a.red, b.red), mix(a.green, b.green), mix(a.blue, b.blue),
+        mix(a.alpha, b.alpha) / 255).color
+    } catch (_) {
+      // Let ArkUI resolve the original resource during a theme reload.
+      return from
+    }
+  }
+
+  private pagePad(): number {
+    return (7 + (this.ink.favorite ? ThemeConstants.FONT_SIZE_BODY + ThemeConstants.SPACE_XS : 0)) * this.ink.tile
+  }
+
+  // R110 menu 5: the cover count and the simple footer were drawing
+  // the same 51P. Each shared field now owns one run in card coordinates.
+  @Builder
+  private MovingFooter() {
+    if (this.ink.category && !this.row()) {
+      Text(this.gallery.category)
+        .fontSize(this.ink.category.size)
+        .fontWeight(this.ink.style === ListMode.LIST ? FontWeight.Medium : FontWeight.Normal)
+        .fontColor(this.tint($r('sys.color.font_secondary'), ThemeConstants.TEXT_ON_BRAND,
+          this.ink.simple + this.ink.list))
+        .padding({ left: 6 * this.ink.simple + ThemeConstants.SPACE_SM * this.ink.list,
+          right: 6 * this.ink.simple + ThemeConstants.SPACE_SM * this.ink.list,
+          top: this.ink.simple + 3 * this.ink.list, bottom: this.ink.simple + 3 * this.ink.list })
+        .backgroundColor(this.tint(Color.Transparent, EhConstants.categoryColor(this.gallery.category),
+          this.ink.simple + this.ink.list))
+        .borderRadius(ThemeConstants.RADIUS_SM * this.ink.simple + ThemeConstants.LIST_TAG_RADIUS * this.ink.list)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .position({ x: this.ink.category.x, y: this.ink.category.y })
+        .opacity(this.ink.category.alpha)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    if (this.movingFooter() && this.ink.pages) {
+      Text(`${this.gallery.fileCount}P`)
+        .fontSize(this.ink.pages.size)
+        .fontWeight(isFeedRow(this.ink.style) ? FontWeight.Normal : FontWeight.Medium)
+        .fontColor(this.tint($r('sys.color.font_secondary'), ThemeConstants.TEXT_ON_BRAND, this.ink.tile))
+        .padding({ left: this.pagePad(), right: 7 * this.ink.tile, top: 3 * this.ink.tile, bottom: 3 * this.ink.tile })
+        .borderRadius(ThemeConstants.RADIUS_MD)
+        .backgroundColor(ColorMetrics.rgba(0, 0, 0, 0.48 * this.ink.tile).color)
+        .position({ x: this.ink.pages.x - this.pagePad(), y: this.ink.pages.y - 3 * this.ink.tile })
+        .opacity(this.ink.pages.alpha)
+        .hitTestBehavior(HitTestMode.None)
+      if (this.ink.favorite) {
+        SymbolGlyph($r('sys.symbol.heart_fill'))
+          .fontSize(this.ink.favorite.size)
+          .fontColor([this.gallery.favcat.length > 0 ?
+            EhConstants.favCatColor(this.gallery.favcat) : ThemeConstants.FAV_HEART_DEFAULT])
+          .position({ x: this.ink.favorite.x, y: this.ink.favorite.y })
+          .opacity(this.ink.favorite.alpha)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      if (this.ink.language) {
+        Text(this.gallery.translated)
+          .fontSize(this.ink.language.size)
+          .fontWeight(isFeedRow(this.ink.style) ? FontWeight.Normal : FontWeight.Bold)
+          .fontColor(this.tint($r('sys.color.font_tertiary'), ThemeConstants.TEXT_ON_BRAND, this.ink.tile))
+          .maxLines(1)
+          .textAlign(TextAlign.Center)
+          .markAnchor({ x: '50%', y: '50%' })
+          .rotate({ angle: CATEGORY_BADGE_TEXT_ANGLE * this.ink.tile })
+          .position({ x: this.ink.language.x, y: this.ink.language.y })
+          .opacity(this.ink.language.alpha)
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
   }
 
   @Builder
@@ -570,7 +655,6 @@ export struct GalleryFeedCard {
               } else {
                 GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
                   tagSig: this.tagSig, tagTranslation: this.tagTranslation })
-                  .opacity(this.headingMoving ? this.ink.regular : 1)
               }
             }
             .width('100%')
@@ -578,6 +662,7 @@ export struct GalleryFeedCard {
             .id(this.keyForWork() + ':caption')
           }
         }
+        .opacity(this.headingMoving ? this.ink.tile : 1)
         .padding({ top: this.captionGap() })
         .width(this.ink.metaWidth)
         .constraintSize({ minHeight: this.sideCaption() ? this.cell.box.coverHeight : 0 })
@@ -588,13 +673,7 @@ export struct GalleryFeedCard {
       }
       if (this.headingMoving) {
         this.MovingFields()
-        if (!this.simple() && this.ink.simple > 0) {
-          GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: true })
-            .width(this.ink.metaWidth)
-            .position({ x: this.ink.metaX, y: this.ink.metaY })
-            .opacity(this.ink.simple)
-            .hitTestBehavior(HitTestMode.None)
-        }
+        this.MovingFooter()
       }
       if (this.headingMoving && this.ink.alpha > 0) {
         if (this.ink.runs) {

@@ -122,6 +122,7 @@ export struct GallerySimpleCard {
           .fontColor($r('sys.color.font_tertiary'))
         if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
           SymbolGlyph($r('sys.symbol.heart_fill'))
+            .id(this.reorderKey ? this.reorderKey + ':favorite' : '')
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontColor([
               this.gallery.favcat.length > 0
@@ -132,11 +133,13 @@ export struct GallerySimpleCard {
         Blank()
         if (this.gallery.translated.length > 0) {
           Text(this.gallery.translated)
+            .id(this.reorderKey ? this.reorderKey + ':language' : '')
             .fontSize(ThemeConstants.FONT_SIZE_TINY)
             .fontColor($r('sys.color.font_tertiary'))
             .margin({ right: ThemeConstants.SPACE_XS })
         }
         Text(`${this.gallery.fileCount}P`)
+          .id(this.reorderKey ? this.reorderKey + ':pages' : '')
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor($r('sys.color.font_secondary'))
       }
@@ -144,6 +147,7 @@ export struct GallerySimpleCard {
       .alignItems(VerticalAlign.Center)
       Row() {
         Text(this.gallery.category)
+          .id(this.reorderKey ? this.reorderKey + ':category' : '')
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor(ThemeConstants.TEXT_ON_BRAND)
           .backgroundColor(EhConstants.categoryColor(this.gallery.category))

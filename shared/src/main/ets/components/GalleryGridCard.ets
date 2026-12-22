@@ -146,7 +146,7 @@ export struct GalleryGridCard {
         .width('100%')
       Text(this.metaText())
         .id(this.reorderKey ? this.reorderKey + ':date' : '')
-        .visibility(this.headingMoving && this.gallery.postTime.length > 0 ? Visibility.Hidden : Visibility.Visible)
+        .visibility(this.headingMoving && (this.gallery.postTime.length > 0 || !this.gallery.fileCount) ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
         .fontColor($r('sys.color.font_secondary'))
         .decoration({
@@ -199,12 +199,14 @@ export struct GalleryGridCard {
 export struct GalleryCoverCount {
   @Require @Param gallery: EhGallery;
   @Param reorderKey: string = '';
+  @Param tileOpacity: number = 1;
   private reorder: GalleryListReorderState = connectGalleryListReorder();
 
   build() {
     Row({ space: ThemeConstants.SPACE_XS }) {
       if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
         SymbolGlyph($r('sys.symbol.heart_fill'))
+          .id(this.reorderKey ? this.reorderKey + ':favorite' : '')
           .fontSize(ThemeConstants.FONT_SIZE_BODY)
           .fontColor([
             this.gallery.favcat.length > 0
@@ -213,6 +215,7 @@ export struct GalleryCoverCount {
           ])
       }
       Text(`${this.gallery.fileCount}P`)
+        .id(this.reorderKey ? this.reorderKey + ':pages' : '')
         .fontSize(ThemeConstants.FONT_SIZE_TINY)
         .fontWeight(FontWeight.Medium)
         .fontColor(ThemeConstants.TEXT_ON_BRAND)
@@ -226,6 +229,8 @@ export struct GalleryCoverCount {
       top: COVER_META_PAD_Y,
       bottom: COVER_META_PAD_Y,
     })
+    // An outer modifier on GalleryCoverCount would wrap the row and lose the cover's bottom edge.
+    .opacity(this.tileOpacity)
     .position({ right: ThemeConstants.SPACE_XS, bottom: ThemeConstants.SPACE_XS })
     .translate({ x: this.reorder.edgeOffset(this.reorderKey, false), y: this.reorder.edgeOffset(this.reorderKey, true) })
   }

@@ -14,6 +14,11 @@ import { CaptionField, FeedAnchor, FeedBox, feedInk, FeedPlane, FeedWork, feedAt
 import { galleryCompactCoverRatio, galleryClampedCoverRatio, galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
 import { isUserScrollSource } from '../utils/ScrollUserInput'
 import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption, measureTitleRuns } from './GalleryFeedCard'
+import {
+  CATEGORY_BADGE_W, CATEGORY_BADGE_H, CATEGORY_BADGE_TEXT_SIZE,
+  CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO, CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
+  CATEGORY_BADGE_DEFAULT_TEXT_CENTER_X_RATIO, CATEGORY_BADGE_DEFAULT_TEXT_CENTER_Y_RATIO
+} from './GalleryCategoryCornerBadge'
 import { CardEmptyState } from './PageState'
 import { LoadingFooter } from './LoadingFooter'
 import { PullRefresh, PullRefreshController } from './PullRefresh'
@@ -203,12 +208,13 @@ export struct GalleryFeedCanvas {
   }
 
   private measureFlight(start: FeedBox, end: FeedBox, row: EhGallery): void {
-    this.measureInk(start, row, true)
-    this.measureInk(end, row, false)
+    const footer = isFeedRow(start.mode) || isFeedRow(end.mode) || !!start.ink?.pages
+    this.measureInk(start, row, true, footer)
+    this.measureInk(end, row, false, footer)
     measureTitleRuns(this.getUIContext(), row.title(), start.ink, end.ink)
   }
 
-  private measureInk(box: FeedBox, row: EhGallery, live: boolean): void {
+  private measureInk(box: FeedBox, row: EhGallery, live: boolean, footer: boolean): void {
     if (box.travelling) return
     const ui = this.getUIContext()
     const ink = feedInk(box, 0, 0)
@@ -248,7 +254,7 @@ export struct GalleryFeedCanvas {
             if (field.size.width > 0 && field.size.height > 0 && card.size.width > 0) {
               x = ui.px2vp(field.windowOffset.x - card.windowOffset.x)
               y = ui.px2vp(field.windowOffset.y - card.windowOffset.y) +
-                (grid ? (ui.px2vp(field.size.height) - lineHeight) / 2 : 0)
+                (grid && name === 'date' ? (ui.px2vp(field.size.height) - lineHeight) / 2 : 0)
             }
           } catch (_) {
             // Virtual rows use the same metrics as a newly measured destination.
@@ -257,6 +263,48 @@ export struct GalleryFeedCanvas {
         return { x, y, size: font, alpha: 1 }
       }
       if (row.postTime) ink.date = part('date', grid ? ink.x : ink.x + ink.width - dateWidth, dateY, size)
+      if (row.category && (simple || list)) {
+        ink.category = part('category', ink.x, foot - categoryHeight, size)
+      } else if (row.category && !row.postTime && (waterfall || (grid && !row.fileCount))) {
+        ink.category = part('date', grid ? ink.x : ink.x + ink.width - dateWidth, dateY, size)
+      }
+      // The row and cover show the same page count and favourite. Use
+      // their live origins and the native footer metrics at the other end.
+      if (footer) {
+        const inRow = simple || list
+        const heart = !!(row.favcat || row.favTitle)
+        const heartSize = inRow ? T.FONT_SIZE_CAPTION : T.FONT_SIZE_BODY
+        const font = list ? T.FONT_SIZE_CAPTION : T.FONT_SIZE_TINY
+        const widthOf = (text: string, fontSize: number, weight: number): number =>
+          ui.px2vp(Number(measure.measureTextSize({ textContent: text, fontSize, fontWeight: weight }).width))
+        const textHeight = line(font)
+        const center = inRow ? foot - categoryHeight - T.SPACE_XS -
+          Math.max(simple ? T.FONT_SIZE_CAPTION : 16, textHeight) / 2 :
+          box.coverHeight - T.SPACE_XS - 3 - Math.max(heart ? heartSize : 0, textHeight) / 2
+        const edge = inRow ? ink.x + ink.width : box.coverWidth - T.SPACE_XS - 7
+        const pageX = edge - widthOf(row.fileCount + 'P', font, inRow ? 400 : 500)
+        ink.pages = part('pages', pageX, center - textHeight / 2, font)
+        let right = pageX - T.SPACE_XS
+        if (inRow && row.translated) {
+          const langWidth = widthOf(row.translated, font, 400)
+          right -= langWidth + (simple ? T.SPACE_XS : 0)
+          ink.language = part('language', right, center - textHeight / 2, font)
+          ink.language.x += langWidth / 2
+          ink.language.y += textHeight / 2
+          right -= T.SPACE_XS
+        }
+        if (!inRow && row.translated) {
+          const cx = grid ? CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO : CATEGORY_BADGE_DEFAULT_TEXT_CENTER_X_RATIO
+          const cy = grid ? CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO : CATEGORY_BADGE_DEFAULT_TEXT_CENTER_Y_RATIO
+          ink.language = { x: box.coverWidth - CATEGORY_BADGE_W * (1 - cx),
+            y: CATEGORY_BADGE_H * cy, size: CATEGORY_BADGE_TEXT_SIZE, alpha: 1 }
+        }
+        if (heart) {
+          const x = simple ? ink.x + 5 * heartSize + 2 * T.SPACE_XS +
+            widthOf(row.ratingFallBack.toFixed(2), font, 400) : right - heartSize
+          ink.favorite = part('favorite', x, center - heartSize / 2, heartSize)
+        }
+      }
       if (!grid && (!waterfall || row.ratingFallBack > 0 || row.rating > 0)) {
         const star = list ? 16 : T.FONT_SIZE_CAPTION
         const ratingY = waterfall ? box.textY : foot - categoryHeight - T.SPACE_XS - Math.max(star, lineHeight)
