@@ -2,6 +2,7 @@ import { AppStorageV2 } from '@kit.ArkUI'
 import { image } from '@kit.ImageKit'
 import { GalleryDetailTransitionMode } from './GalleryDetailTransitionSettingsState'
 
+import { EhGallery } from '../model/EhGallery'
 import { ThemeConstants } from '../theme/ThemeConstants'
 
 // Full, unellipsized field identity belongs to the route. Each endpoint
@@ -10,6 +11,8 @@ import { ThemeConstants } from '../theme/ThemeConstants'
 export class GalleryHeadingFlight {
   // A matching uploader uses its own measured endpoints on the same route clock.
   @Trace uploader?: GalleryHeadingFlight
+  @Trace meta?: EhGallery
+  @Trace metaOffset: number = 0
   @Trace text: string = ''
   english: string = ''
   japanese: string = ''
@@ -24,6 +27,47 @@ export class GalleryHeadingFlight {
   @Trace size: number = 0
   @Trace line: number = 0
   @Trace lines: number = 2
+  @Trace wrapped: string = ''
+  private sourceBreaks: number[] = []
+  private targetBreaks: number[] = []
+  // Only mounted Text nodes own layout. Resolve their current IDs at
+  // measurement time, since a feed cell can be reused for another work.
+  static readonly layouts: Map<TextController, () => string> = new Map<TextController, () => string>()
+
+  private breaks(id: string): number[] {
+    const starts: number[] = []
+    try {
+      GalleryHeadingFlight.layouts.forEach((name: () => string, controller: TextController) => {
+        if (name() !== id) return
+        const layout = controller.getLayoutManager()
+        for (let i = 1; i < layout.getLineCount(); i++) starts.push(layout.getLineMetrics(i).startIndex)
+      })
+    } catch (_) {
+      return []
+    }
+    return starts
+  }
+
+  // PREPARING already owns the visible text before the detail node mounts.
+  // Keep the source layout in that first draw. Once both layouts exist,
+  // keep explicit breaks only for identical, untruncated paragraphs.
+  sourceLines(ui: UIContext): string {
+    if (!this.sourceBreaks.length || this.text.includes('\n') || !this.fits(ui, false)) return ''
+    let start = 0
+    const rows: string[] = []
+    for (const index of this.sourceBreaks) {
+      if (index <= start || index >= this.text.length) return ''
+      rows.push(this.text.slice(start, index))
+      start = index
+    }
+    rows.push(this.text.slice(start))
+    return rows.join('\n')
+  }
+
+  private retainLines(ui: UIContext): void {
+    this.wrapped = this.sourceBreaks.join(',') === this.targetBreaks.join(',') && this.fits(ui, true)
+      ? this.sourceLines(ui) : ''
+  }
   @Trace secondary: boolean = false
   @Trace bold: boolean = false
   @Trace onCover: boolean = false
@@ -54,6 +98,7 @@ export class GalleryHeadingFlight {
         this.sub = secondary
         this.rows = secondary ? 2 : Math.max(1, Math.round(ui.px2vp(rect.size.height) / ThemeConstants.LINE_HEIGHT_TITLE))
         this.target = id
+        this.targetBreaks = this.breaks(id)
       } else {
         this.sx = ui.px2vp(x)
         this.sy = ui.px2vp(y)
@@ -64,9 +109,19 @@ export class GalleryHeadingFlight {
           ? geometry.getRectangleById(id.slice(0, -9) + '-heading') : rect
         // A natural line is not zero. Interpolating to zero collapses
         // the uploader during the last frames before the live row takes over.
-        this.sourceLine = ui.px2vp(rect.size.height)
+        this.sourceLine = id.endsWith('-uploader') ? ui.px2vp(rect.size.height) :
+          ui.px2vp(Number(ui.getMeasureUtils().measureTextSize({
+            textContent: '0', fontSize: ThemeConstants.FONT_SIZE_BODY,
+          }).height))
+        if (this.sourceLine <= 0) return false
+        if (this.mode === 'waterfall') {
+          this.sourceBreaks = this.breaks(id)
+          const meta = geometry.getRectangleById(id + '-meta')
+          this.metaOffset = ui.px2vp(meta.windowOffset.y - rect.windowOffset.y)
+        }
         this.sw = ui.px2vp(column.windowOffset.x + column.size.width - rect.windowOffset.x)
         if (this.sw <= 0) return false
+        if (this.active && this.meta) this.retainLines(ui)
       }
       return true
     } catch (_) {
@@ -82,7 +137,25 @@ export class GalleryHeadingFlight {
       this.uploader.active = this.uploader.measure(ui, target + '-uploader', true)
     }
     this.place(returning)
+    // ArkUI switches maxLines discretely but interpolates the column
+    // width and type size. Do not truncate an otherwise complete title
+    // just because a wrap moved before the animated width caught up.
+    this.retainLines(ui)
     this.active = true
+  }
+
+  private fits(ui: UIContext, detail: boolean): boolean {
+    const width = detail ? this.tw : this.sw
+    const size = detail ? (this.sub ? ThemeConstants.FONT_SIZE_CAPTION : ThemeConstants.FONT_SIZE_TITLE) :
+      (this.mode === 'simpleList' ? ThemeConstants.FONT_SIZE_META : ThemeConstants.FONT_SIZE_BODY)
+    const weight = (detail ? !this.sub : this.mode === 'waterfallCompact') ? FontWeight.Medium : FontWeight.Normal
+    const lines = detail ? this.rows : (this.mode === 'waterfall' ? 3 : 2)
+    const measure = ui.getMeasureUtils()
+    const full = measure.measureTextSize({ textContent: this.text, fontSize: size, fontWeight: weight,
+      constraintWidth: width })
+    const limited = measure.measureTextSize({ textContent: this.text, fontSize: size, fontWeight: weight,
+      constraintWidth: width, maxLines: lines })
+    return Number(full.height) > 0 && Number(full.height) === Number(limited.height)
   }
 
   // Either matching title flies in root coordinates. Its sibling belongs to the
@@ -111,7 +184,7 @@ export class GalleryHeadingFlight {
     this.size = detail ? (this.sub ? ThemeConstants.FONT_SIZE_CAPTION : ThemeConstants.FONT_SIZE_TITLE) :
       (simple ? ThemeConstants.FONT_SIZE_META : ThemeConstants.FONT_SIZE_BODY)
     this.line = detail ? (this.sub ? ThemeConstants.LINE_HEIGHT_BODY : ThemeConstants.LINE_HEIGHT_TITLE) :
-      (simple ? ThemeConstants.LINE_HEIGHT_BODY : this.mode === 'list' ? ThemeConstants.LINE_HEIGHT_TITLE : 0)
+      (simple ? ThemeConstants.LINE_HEIGHT_BODY : this.mode === 'list' ? ThemeConstants.LINE_HEIGHT_TITLE : this.sourceLine)
     this.lines = detail ? this.rows : (this.mode === 'waterfall' ? 3 : 2)
   }
 }

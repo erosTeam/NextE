@@ -138,6 +138,8 @@ export struct GalleryGridCard {
         .height(ThemeConstants.GALLERY_GRID_TITLE_HEIGHT)
         .width('100%')
       Text(this.metaText())
+        .id(this.reorderKey ? this.reorderKey + ':date' : '')
+        .visibility(this.headingMoving && this.gallery.postTime.length > 0 ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
         .fontColor($r('sys.color.font_secondary'))
         .decoration({

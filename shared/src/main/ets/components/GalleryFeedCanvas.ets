@@ -9,7 +9,7 @@ import { connectGalleryListReorder, ReorderRect } from '../state/GalleryListReor
 import { UserTagSignal } from '../state/UserTagSignal'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { MotionPolicy, appMotion } from '../state/MotionSettings'
-import { FeedAnchor, FeedBox, feedInk, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside } from '../state/GalleryFeedPlane'
+import { CaptionField, FeedAnchor, FeedBox, feedInk, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside } from '../state/GalleryFeedPlane'
 import { galleryCompactCoverRatio, galleryClampedCoverRatio, galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
 import { isUserScrollSource } from '../utils/ScrollUserInput'
 import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption } from './GalleryFeedCard'
@@ -210,6 +210,51 @@ export struct GalleryFeedCanvas {
     if (box.mode === ListMode.WATERFALL) ink.y += line(T.FONT_SIZE_CAPTION)
     if (box.mode === ListMode.WATERFALL_COMPACT) ink.y -= h
     if (box.mode === ListMode.GRID) ink.y += Math.max(0, (T.GALLERY_GRID_TITLE_HEIGHT - h) / 2)
+    if (!isFeedOverlay(box.mode)) {
+      const simple = box.mode === ListMode.SIMPLE_LIST
+      const grid = box.mode === ListMode.GRID
+      const list = box.mode === ListMode.LIST
+      const waterfall = box.mode === ListMode.WATERFALL
+      const size = simple ? T.FONT_SIZE_TINY : T.FONT_SIZE_CAPTION
+      const lineHeight = line(size)
+      const dateWidth = ui.px2vp(Number(measure.measureTextSize({
+        textContent: row.postTime || row.category, fontSize: size }).width))
+      const foot = simple ? box.textY + T.SIMPLE_THUMB_H : box.height - T.SPACE_SM
+      const categoryHeight = lineHeight + (simple ? 2 : row.category ? 6 : 0)
+      const dateY = grid ? box.textY + T.GALLERY_GRID_TITLE_HEIGHT + T.SPACE_XS +
+        (T.GALLERY_GRID_META_HEIGHT - lineHeight) / 2 : waterfall ? box.textY :
+        foot - (categoryHeight + lineHeight) / 2
+      const part = (name: string, x: number, y: number, font: number): CaptionField => {
+        if (live) {
+          try {
+            const nodes = ui.getComponentUtils()
+            const key = this.scope + ':' + row.gid
+            const card = nodes.getRectangleById(key + ':item')
+            const field = nodes.getRectangleById(name === 'author' ?
+              this.scope + '-' + box.mode + '-' + row.gid + '-cover-uploader' : key + ':' + name)
+            if (field.size.width > 0 && field.size.height > 0 && card.size.width > 0) {
+              x = ui.px2vp(field.windowOffset.x - card.windowOffset.x)
+              y = ui.px2vp(field.windowOffset.y - card.windowOffset.y) +
+                (grid ? (ui.px2vp(field.size.height) - lineHeight) / 2 : 0)
+            }
+          } catch (_) {
+            // Virtual rows use the same metrics as a newly measured destination.
+          }
+        }
+        return { x, y, size: font, alpha: 1 }
+      }
+      if (row.postTime) ink.date = part('date', grid ? ink.x : ink.x + ink.width - dateWidth, dateY, size)
+      if (!grid && (!waterfall || row.ratingFallBack > 0 || row.rating > 0)) {
+        const star = list ? 16 : T.FONT_SIZE_CAPTION
+        const ratingY = waterfall ? box.textY : foot - categoryHeight - T.SPACE_XS - Math.max(star, lineHeight)
+        ink.rating = part('rating', ink.x, ratingY, star)
+        if (!list) ink.value = part('value', ink.x + star * (simple ? 5 : 1) + T.SPACE_XS, ratingY, size)
+      }
+      if (isFeedRow(box.mode) && row.displayUploader?.()) {
+        const lines = Math.max(1, Math.min(2, Math.round(h / line(ink.size))))
+        ink.author = part('author', ink.x, ink.y + lines * ink.line + T.SPACE_XS, size)
+      }
+    }
     if (!live) return
     try {
       const nodes = ui.getComponentUtils()

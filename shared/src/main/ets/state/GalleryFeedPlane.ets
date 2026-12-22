@@ -25,7 +25,21 @@ export interface FeedBox {
 // Distinguish the natural layout slot (measuring children) from ink. A
 // slot may need space for the taller endpoint. It never steers the image,
 // title or other painted parts, even on the first frame of a reversal.
+export interface CaptionField {
+  x: number
+  y: number
+  size: number
+  alpha: number
+}
+
 export interface FeedInk {
+  date?: CaptionField
+  rating?: CaptionField
+  value?: CaptionField
+  author?: CaptionField
+  simple: number
+  regular: number
+  list: number
   x: number
   y: number
   width: number
@@ -51,7 +65,9 @@ export function feedInk(box: FeedBox, meta: number, titleHeight: number): FeedIn
   const top = compact ? box.height - T.SPACE_SM - titleHeight : box.textY +
     (simple || grid ? 0 : list ? T.SPACE_SM : meta + T.SPACE_XS)
   const size = simple ? T.FONT_SIZE_META : T.FONT_SIZE_BODY
-  return { x: box.textX + left, y: top, width: box.width - box.textX - left - right,
+  return { simple: simple ? 1 : 0,
+    regular: mode === ListMode.WATERFALL ? 1 : 0, list: list ? 1 : 0,
+    x: box.textX + left, y: top, width: box.width - box.textX - left - right,
     size, line: simple ? T.LINE_HEIGHT_BODY : list ? T.LINE_HEIGHT_TITLE : 0,
     lines: mode === ListMode.WATERFALL ? 3 : 2, alpha: wall ? 0 : 1,
     metaX: box.textX, metaY: box.textY, metaWidth: box.width - box.textX - (simple ? box.insetX : 0),
@@ -65,7 +81,26 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
   const start = first.alpha === 0 ? last : first
   const end = last.alpha === 0 ? first : last
   const mix = (x: number, y: number): number => x + (y - x) * t
+  // A date is above the waterfall title but below the grid title. Moving
+  // the whole caption would change slots immediately. Use the same t as the
+  // cover for each shared field, including when reversing in flight.
+  const field = (a?: CaptionField, b?: CaptionField): CaptionField | undefined => {
+    const from = a ?? b
+    const to = b ?? a
+    if (!from || !to) return undefined
+    // One-sided fields belong to the moving caption until they leave.
+    // Two measured endpoints always use their own direct path.
+    const dx = end.x - start.x
+    const dy = end.y - start.y
+    return { x: mix(from.x - (a ? 0 : dx), to.x + (b ? 0 : dx)),
+      y: mix(from.y - (a ? 0 : dy), to.y + (b ? 0 : dy)), size: mix(from.size, to.size),
+      alpha: mix(a?.alpha ?? 0, b?.alpha ?? 0) }
+  }
   return {
+    date: field(first.date, last.date), rating: field(first.rating, last.rating),
+    value: field(first.value, last.value), author: field(first.author, last.author),
+    simple: mix(first.simple, last.simple),
+    regular: mix(first.regular, last.regular), list: mix(first.list, last.list),
     x: mix(start.x, end.x), y: mix(start.y, end.y), width: mix(start.width, end.width),
     size: mix(start.size, end.size), line: mix(start.line, end.line),
     lines: Math.max(start.lines, end.lines), alpha: mix(first.alpha, last.alpha),

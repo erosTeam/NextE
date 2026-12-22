@@ -591,11 +591,13 @@ export class GalleryDetailTransitionCoordinator {
         return
       }
       const heading = transition.heading
+      heading.mode = sourceMode
       if (gallery && gallery.gid === galleryId && gallery.title().length > 0 &&
         sourceCoverComponentId.length > 0 && heading.measure(uiContext, sourceCoverComponentId + '-heading', false)) {
         heading.source = sourceCoverComponentId + '-heading'
-        heading.mode = sourceMode
+        if (sourceMode === 'waterfall') heading.meta = gallery
         heading.text = gallery.title()
+        heading.wrapped = heading.sourceLines(uiContext)
         heading.english = gallery.englishTitle
         heading.japanese = gallery.japaneseTitle
         const name = gallery.displayUploader()

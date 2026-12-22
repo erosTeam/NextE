@@ -253,7 +253,7 @@ export struct GalleryCard {
       if (this.visibleUploader.length > 0) {
         Text(this.visibleUploader)
           .id(this.transitionCoverId ? this.transitionCoverId + '-uploader' : '')
-          .visibility(this.titleRoute.heading.omit && this.titleRoute.heading.uploader?.source ===
+          .visibility(this.headingMoving || this.titleRoute.heading.omit && this.titleRoute.heading.uploader?.source ===
             this.transitionCoverId + '-uploader' && this.titleRoute.heading.uploader?.text === this.visibleUploader
             ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
@@ -306,6 +306,8 @@ export struct GalleryCard {
           colorRating: this.gallery.colorRating,
           starSize: 16,
         })
+          .id(this.reorderKey ? this.reorderKey + ':rating' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
         Blank()
         if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
           SymbolGlyph($r('sys.symbol.heart_fill'))
@@ -345,6 +347,8 @@ export struct GalleryCard {
         }
         Blank()
         Text(this.gallery.postTime)
+          .id(this.reorderKey ? this.reorderKey + ':date' : '')
+          .visibility(this.headingMoving && this.gallery.postTime.length > 0 ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           // Expunged/replaced galleries show a struck-through date (eros_fe PostTime lineThrough).

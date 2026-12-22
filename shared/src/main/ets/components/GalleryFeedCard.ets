@@ -11,6 +11,8 @@ import { UserTagSignal } from '../state/UserTagSignal'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
 import { EhThumbnail } from './EhThumbnail'
+import { EhConstants } from '../constants/EhConstants'
+import { RatingStars } from './RatingStars'
 import { GallerySimpleCard } from './GallerySimpleCard'
 import { GalleryCard } from './GalleryCard'
 import { GalleryCoverCount, GalleryGridCard } from './GalleryGridCard'
@@ -332,6 +334,58 @@ export struct GalleryFeedCard {
     .attributeModifier(this.reorder.coverModifierFor(this.keyForWork(), 0))
   }
 
+  @Builder
+  private MovingFields() {
+    if (this.ink.date) {
+      Text(this.gallery.postTime)
+        .fontSize(this.ink.date.size)
+        .fontColor(this.ink.style === ListMode.SIMPLE_LIST || this.ink.style === ListMode.LIST ?
+          $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
+        .decoration({ type: this.gallery.expunged ? TextDecorationType.LineThrough : TextDecorationType.None })
+        .maxLines(1)
+        .position({ x: this.ink.date.x, y: this.ink.date.y })
+        .opacity(this.ink.date.alpha)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    if (this.ink.rating) {
+      if (this.ink.regular > 0) {
+        SymbolGlyph($r('sys.symbol.star_fill'))
+          .fontSize(this.ink.rating.size)
+          .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
+          .position({ x: this.ink.rating.x, y: this.ink.rating.y })
+          .opacity(this.ink.regular)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      if (this.ink.simple + this.ink.list > 0) {
+        RatingStars({ rating: this.gallery.ratingFallBack, colorRating: this.gallery.colorRating,
+          starSize: this.ink.rating.size })
+          .position({ x: this.ink.rating.x, y: this.ink.rating.y })
+          .opacity(this.ink.simple + this.ink.list)
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
+    if (this.ink.value) {
+      Text((this.gallery.ratingFallBack || this.gallery.rating).toFixed(2))
+        .fontSize(this.ink.value.size)
+        .fontWeight(this.ink.style === ListMode.SIMPLE_LIST ? FontWeight.Normal : FontWeight.Medium)
+        .fontColor(this.ink.style === ListMode.SIMPLE_LIST ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
+        .position({ x: this.ink.value.x, y: this.ink.value.y })
+        .opacity(this.ink.value.alpha)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    if (this.ink.author) {
+      Text(this.gallery.displayUploader())
+        .fontSize(this.ink.author.size)
+        .fontColor($r('sys.color.font_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width(this.ink.width)
+        .position({ x: this.ink.author.x, y: this.ink.author.y })
+        .opacity(this.ink.author.alpha)
+        .hitTestBehavior(HitTestMode.None)
+    }
+  }
+
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       this.Cover()
@@ -358,6 +412,7 @@ export struct GalleryFeedCard {
               } else {
                 GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
                   tagSig: this.tagSig, tagTranslation: this.tagTranslation })
+                  .opacity(this.cell.box.travelling ? this.ink.regular : 1)
               }
             }
             .width('100%')
@@ -372,6 +427,16 @@ export struct GalleryFeedCard {
         // Only the outer card clips. A sized caption parent feeds its
         // transient remaining height back into the natural size (r28).
         .position({ x: this.ink.metaX, y: this.ink.metaY - this.captionGap() })
+      }
+      if (this.cell.box.travelling) {
+        this.MovingFields()
+        if (!this.simple() && this.ink.simple > 0) {
+          GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: true })
+            .width(this.ink.metaWidth)
+            .position({ x: this.ink.metaX, y: this.ink.metaY })
+            .opacity(this.ink.simple)
+            .hitTestBehavior(HitTestMode.None)
+        }
       }
       if (this.cell.box.travelling && this.ink.alpha > 0) {
         Text(this.gallery.title())

@@ -98,6 +98,7 @@ import {
   connectLayoutSafeArea,
   screenCornerRadii,
   GalleryHeadingFlight,
+  GalleryWaterfallMeta,
   GalleryDetailTransitionState,
   GalleryDetailTransitionPhase,
   connectGalleryDetailTransition,
@@ -2671,7 +2672,16 @@ struct Index {
 
   @Builder
   private GalleryHeading(flight: GalleryHeadingFlight) {
-    Text(flight.text)
+    if (flight.meta) {
+      GalleryWaterfallMeta({ gallery: flight.meta })
+        .width(flight.width)
+        .position({ x: flight.x, y: flight.y + flight.metaOffset })
+        .opacity(this.galleryDetailTransition.cardOpacity)
+        .zIndex(5)
+        .accessibilityLevel('no')
+        .hitTestBehavior(HitTestMode.None)
+    }
+    Text(flight.wrapped || flight.text)
       .fontSize(flight.size)
       .fontWeight(flight.bold ? FontWeight.Medium : FontWeight.Normal)
       .fontColor(flight.onCover ? ThemeConstants.TEXT_ON_BRAND :
@@ -2679,7 +2689,7 @@ struct Index {
       .lineHeight(flight.line || undefined)
       .maxLines(flight.lines)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .width(flight.width)
+      .width(flight.wrapped ? undefined : flight.width)
       .position({ x: flight.x, y: flight.y })
       .opacity((flight.active && this.galleryDetailTransition.heading.active) ||
         this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.PREPARING ?
@@ -3172,10 +3182,16 @@ struct Index {
           ? Math.max(1, this.galleryDetailTransition.rootHeight)
           : '100%',
       )
-      // Carry live content with the window. Counter-translating the
-      // route held the text still while a straight edge scanned its lines.
-      .position({ x: 0, y: this.galleryDetailWindowClipActive() && this.galleryDetailTransition.isCoverExpand()
-        ? this.galleryDetailTransition.heading.contentOffsetY(this.galleryDetailTransition.clipY) : 0 })
+      // Seamless already transforms its destination in root coordinates.
+      // Cancel only its parent clip offset or a second copy of the top-left
+      // list item moves with the window. Cover expansion carries live text.
+      .position({
+        x: this.galleryDetailWindowClipActive() && !this.galleryDetailTransition.isCoverExpand()
+          ? -this.galleryDetailTransition.clipX : 0,
+        y: !this.galleryDetailWindowClipActive() ? 0 : this.galleryDetailTransition.isCoverExpand()
+          ? this.galleryDetailTransition.heading.contentOffsetY(this.galleryDetailTransition.clipY)
+          : -this.galleryDetailTransition.clipY,
+      })
       .backgroundColor(
         this.galleryDetailTransition.eligible
           ? Color.Transparent

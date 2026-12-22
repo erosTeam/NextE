@@ -6,6 +6,7 @@ import {
   GalleryTitleState,
   connectGalleryTitle,
   GalleryDetailTransitionState,
+  GalleryHeadingFlight,
   connectGalleryDetailTransition,
   appSheetOptions,
 } from 'shared'
@@ -34,6 +35,22 @@ export struct GalleryHeaderCard {
     return this.transitionCoverId.length > 0 &&
       this.galleryDetailTransition.targetCoverComponentId === this.transitionCoverId &&
       this.galleryDetailTransition.coverMaskVisible()
+  }
+
+  private primaryController: TextController = new TextController()
+  private secondaryController: TextController = new TextController()
+
+  // Navigation can take its first measurement before Text.onAppear runs.
+  // Register both owners before building the header so PUSH sees the very
+  // same line starts as POP, even if the secondary title arrives later.
+  aboutToAppear(): void {
+    GalleryHeadingFlight.layouts.set(this.primaryController, (): string => this.titleNode(this.primaryTitle(), '-primary'))
+    GalleryHeadingFlight.layouts.set(this.secondaryController, (): string => this.titleNode(this.secondaryTitle(), '-secondary'))
+  }
+
+  aboutToDisappear(): void {
+    GalleryHeadingFlight.layouts.delete(this.primaryController)
+    GalleryHeadingFlight.layouts.delete(this.secondaryController)
   }
 
   private titleNode(text: string, role: string): string {
@@ -103,7 +120,7 @@ export struct GalleryHeaderCard {
           // uploader stay visible.
           Column({ space: ThemeConstants.SPACE_XS }) {
             Column({ space: ThemeConstants.SPACE_XS }) {
-              Text(this.primaryTitle())
+              Text(this.primaryTitle(), { controller: this.primaryController })
                 .id(this.titleNode(this.primaryTitle(), '-primary'))
                 .opacity(this.galleryDetailTransition.heading.active &&
                   this.galleryDetailTransition.heading.target === this.titleNode(this.primaryTitle(), '-primary') ? 0 : 1)
@@ -122,7 +139,7 @@ export struct GalleryHeaderCard {
                   this.onTitleTap()
                 })
               if (this.secondaryTitle().length > 0) {
-                Text(this.secondaryTitle())
+                Text(this.secondaryTitle(), { controller: this.secondaryController })
                   .id(this.titleNode(this.secondaryTitle(), '-secondary'))
                   .opacity(this.galleryDetailTransition.heading.active &&
                     this.galleryDetailTransition.heading.target === this.titleNode(this.secondaryTitle(), '-secondary') ? 0 : 1)

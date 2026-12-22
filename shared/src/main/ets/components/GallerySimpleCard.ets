@@ -77,7 +77,7 @@ export struct GallerySimpleCard {
       if (this.gallery.displayUploader().length > 0) {
         Text(this.gallery.displayUploader())
           .id(this.transitionCoverId ? this.transitionCoverId + '-uploader' : '')
-          .visibility(this.titleRoute.heading.omit && this.titleRoute.heading.uploader?.source ===
+          .visibility(this.headingMoving || this.titleRoute.heading.omit && this.titleRoute.heading.uploader?.source ===
             this.transitionCoverId + '-uploader' && this.titleRoute.heading.uploader?.text === this.gallery.displayUploader()
             ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
@@ -95,7 +95,11 @@ export struct GallerySimpleCard {
           colorRating: this.gallery.colorRating,
           starSize: 12,
         })
+          .id(this.reorderKey ? this.reorderKey + ':rating' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
         Text(this.gallery.ratingFallBack.toFixed(2))
+          .id(this.reorderKey ? this.reorderKey + ':value' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor($r('sys.color.font_tertiary'))
         if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
@@ -142,6 +146,8 @@ export struct GallerySimpleCard {
           .margin({ right: ThemeConstants.SPACE_SM })
         }
         Text(this.gallery.postTime)
+          .id(this.reorderKey ? this.reorderKey + ':date' : '')
+          .visibility(this.headingMoving && this.gallery.postTime.length > 0 ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor($r('sys.color.font_tertiary'))
           .decoration({

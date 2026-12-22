@@ -1,4 +1,4 @@
-import { connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
+import { GalleryHeadingFlight, connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { EhConstants } from '../constants/EhConstants'
 import { EhGallery } from '../model/EhGallery'
 import { EhUsertag } from '../model/EhMytags'
@@ -84,6 +84,7 @@ export struct GalleryWaterfallCard {
   @Param transitionCoverId: string = '';
   @Param headingMoving: boolean = false
   @Local titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  private headingController: TextController = new TextController()
   private headingId(): string {
     if (!this.transitionCoverId) return ''
     const flight = this.titleRoute.heading
@@ -154,16 +155,6 @@ export struct GalleryWaterfallCard {
 
   private compactCoverRatio(): number {
     return galleryCompactCoverRatio(this.gallery.imgWidth, this.gallery.imgHeight)
-  }
-
-  private ratingText(): string {
-    if (this.gallery.ratingFallBack > 0) {
-      return this.gallery.ratingFallBack.toFixed(2)
-    }
-    if (this.gallery.rating > 0) {
-      return this.gallery.rating.toFixed(2)
-    }
-    return ''
   }
 
   private searchTag(t: SimpleTag): void {
@@ -524,31 +515,17 @@ export struct GalleryWaterfallCard {
   @Builder
   private RegularInfo() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      Row({ space: ThemeConstants.SPACE_XS }) {
-        if (this.ratingText().length > 0) {
-          SymbolGlyph($r('sys.symbol.star_fill'))
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
-          Text(this.ratingText())
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_secondary'))
-        }
-        Blank()
-        Text(this.gallery.postTime.length > 0 ? this.gallery.postTime : this.gallery.category)
-          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-          .fontColor($r('sys.color.font_secondary'))
-          .decoration({
-            type: this.gallery.expunged
-              ? TextDecorationType.LineThrough
-              : TextDecorationType.None,
-          })
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      Text(this.gallery.title())
+      GalleryWaterfallMeta({ gallery: this.gallery, reorderKey: this.reorderKey, headingMoving: this.headingMoving })
+        .id(this.headingId() ? this.headingId() + '-meta' : '')
+        .visibility(this.titleRoute.heading.meta && this.titleRoute.heading.omit === this.headingId() &&
+          this.headingId().length > 0 ? Visibility.Hidden : Visibility.Visible)
+      Text(this.gallery.title(), { controller: this.headingController })
+        .onAppear(() => {
+          if (this.transitionCoverId) {
+            GalleryHeadingFlight.layouts.set(this.headingController, (): string => this.headingId())
+          }
+        })
+        .onDisAppear(() => { GalleryHeadingFlight.layouts.delete(this.headingController) })
         .id(this.headingId())
         .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
           this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
@@ -589,5 +566,58 @@ export struct GalleryWaterfallCard {
     } else {
       this.RegularCard()
     }
+  }
+}
+
+
+// Reuse the original rating/date row with the title in root coordinates.
+// This source-only row leaves with the card and has no detail counterpart.
+@ComponentV2
+export struct GalleryWaterfallMeta {
+  @Require @Param gallery: EhGallery
+  @Param reorderKey: string = ''
+  @Param headingMoving: boolean = false
+
+  private ratingText(): string {
+    if (this.gallery.ratingFallBack > 0) {
+      return this.gallery.ratingFallBack.toFixed(2)
+    }
+    if (this.gallery.rating > 0) {
+      return this.gallery.rating.toFixed(2)
+    }
+    return ''
+  }
+
+  build() {
+    Row({ space: ThemeConstants.SPACE_XS }) {
+      if (this.ratingText().length > 0) {
+        SymbolGlyph($r('sys.symbol.star_fill'))
+          .id(this.reorderKey ? this.reorderKey + ':rating' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
+        Text(this.ratingText())
+          .id(this.reorderKey ? this.reorderKey + ':value' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      Blank()
+      Text(this.gallery.postTime.length > 0 ? this.gallery.postTime : this.gallery.category)
+        .id(this.reorderKey ? this.reorderKey + ':date' : '')
+        .visibility(this.headingMoving && this.gallery.postTime.length > 0 ? Visibility.Hidden : Visibility.Visible)
+        .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+        .fontColor($r('sys.color.font_secondary'))
+        .decoration({
+          type: this.gallery.expunged
+            ? TextDecorationType.LineThrough
+            : TextDecorationType.None,
+        })
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
   }
 }

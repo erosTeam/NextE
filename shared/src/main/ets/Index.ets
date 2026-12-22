@@ -180,6 +180,7 @@ export { PullRefreshWaterFlowScaffold } from './components/PullRefreshWaterFlowS
 export { GalleryGridCard, galleryGridReuseId } from './components/GalleryGridCard'
 export {
   GalleryWaterfallCard,
+  GalleryWaterfallMeta,
   galleryWaterfallReuseId,
   galleryWaterfallCompactReuseId,
 } from './components/GalleryWaterfallCard'
