@@ -95,6 +95,7 @@ export struct GalleryFeedCanvas {
   private mounted: boolean = false
   private plane?: FeedPlane
   private indices: Map<string, number> = new Map<string, number>()
+  private captionParts = new Map<string, Map<string, CaptionField>>()
   private measured: Map<string, number> = new Map<string, number>()
   private fixed: boolean = false
   private estimates: Map<string, number> = new Map<string, number>()
@@ -209,12 +210,13 @@ export struct GalleryFeedCanvas {
 
   private measureFlight(start: FeedBox, end: FeedBox, row: EhGallery): void {
     const footer = isFeedRow(start.mode) || isFeedRow(end.mode) || !!start.ink?.pages
-    this.measureInk(start, row, true, footer)
-    this.measureInk(end, row, false, footer)
+    const listFlight = start.mode === ListMode.LIST || end.mode === ListMode.LIST || !!start.ink?.list
+    this.measureInk(start, row, true, footer, listFlight)
+    this.measureInk(end, row, false, footer, listFlight)
     measureTitleRuns(this.getUIContext(), row.title(), start.ink, end.ink)
   }
 
-  private measureInk(box: FeedBox, row: EhGallery, live: boolean, footer: boolean): void {
+  private measureInk(box: FeedBox, row: EhGallery, live: boolean, footer: boolean, listFlight: boolean): void {
     if (box.travelling) return
     const ui = this.getUIContext()
     const ink = feedInk(box, 0, 0)
@@ -234,6 +236,23 @@ export struct GalleryFeedCanvas {
       const grid = box.mode === ListMode.GRID
       const list = box.mode === ListMode.LIST
       const waterfall = box.mode === ListMode.WATERFALL
+      const key = this.shape + row.gid
+      const parts = new Map<string, CaptionField>()
+      if (!live && listFlight && (list || (waterfall && (row.simpleTags.length || row.favNote)))) {
+        const cached = this.captionParts.get(key)
+        let height = this.measured.get(key) ?? 0
+        if (cached) {
+          cached.forEach((field: CaptionField, name: string): void => { parts.set(name, field) })
+        } else {
+          const probe = new FeedCell(row.gid, box, '', row)
+          height = measureFeedCaption(ui, probe, row, this.tagSig, this.tagTranslation, parts)
+          if (height > 0) this.captionParts.set(key, parts)
+        }
+        if (height > 0) {
+          ink.measuredHeight = height
+          ink.surfaceHeight = list ? Math.max(height, box.coverHeight) : height
+        }
+      }
       const size = simple ? T.FONT_SIZE_TINY : T.FONT_SIZE_CAPTION
       const lineHeight = line(size)
       const dateWidth = ui.px2vp(Number(measure.measureTextSize({
@@ -244,6 +263,8 @@ export struct GalleryFeedCanvas {
         (T.GALLERY_GRID_META_HEIGHT - lineHeight) / 2 : waterfall ? box.textY :
         foot - (categoryHeight + lineHeight) / 2
       const part = (name: string, x: number, y: number, font: number): CaptionField => {
+        const measured = parts.get(name)
+        if (measured) return { x: measured.x + box.textX, y: measured.y + box.textY, size: font, alpha: 1 }
         if (live) {
           try {
             const nodes = ui.getComponentUtils()
@@ -261,6 +282,16 @@ export struct GalleryFeedCanvas {
           }
         }
         return { x, y, size: font, alpha: 1 }
+      }
+      if (listFlight && (waterfall || list)) {
+        if (row.favNote) ink.note = part('note', ink.x, ink.y + h + T.SPACE_XS, size)
+        if (row.simpleTags.length) {
+          ink.tags = []
+          for (let i = 0; i < Math.min(8, row.simpleTags.length); i++) {
+            ink.tags.push(part(waterfall && i === 1 ? 'secondTag' : 'chip' + i,
+              ink.x, ink.y + h + T.SPACE_XS, size))
+          }
+        }
       }
       if (row.postTime) ink.date = part('date', grid ? ink.x : ink.x + ink.width - dateWidth, dateY, size)
       if (row.category && (simple || list)) {
@@ -382,6 +413,7 @@ export struct GalleryFeedCanvas {
       this.measured.clear()
       this.lastPinch = undefined
     }
+    this.captionParts.clear()
     this.estimates.clear()
     this.relayout(this.moving, this.moving ? this.anchor : this.center())
   }
@@ -404,6 +436,7 @@ export struct GalleryFeedCanvas {
     if (!this.mounted || !key.startsWith(this.shape) ||
       (this.mode === ListMode.LIST && this.list.fixedHeight) || !(height > 0)) return
     if (this.measured.get(key) === height) return
+    if (this.measured.has(key)) this.captionParts.delete(key)
     this.measured.set(key, height)
     const id = key.slice(this.shape.length)
     const box = this.plane?.boxes.get(id)
@@ -579,7 +612,8 @@ export struct GalleryFeedCanvas {
     if (play) {
       for (const cell of this.cells) {
         if (!cell.incoming) continue
-        const height = measureFeedCaption(this.getUIContext(), cell, this.feed.rows.get(cell.id)!,
+        const height = next.boxes.get(cell.id)?.ink?.measuredHeight ??
+          measureFeedCaption(this.getUIContext(), cell, this.feed.rows.get(cell.id)!,
           this.tagSig, this.tagTranslation)
         if (this.reorder.feedTick) this.reorder.feedExtraMeasures++
         if (height > 0) this.record(cell.measureKey, height)
@@ -980,6 +1014,7 @@ export struct GalleryFeedCanvas {
         const anchor = this.center()
         this.estimates.clear()
         this.measured.clear()
+        this.captionParts.clear()
         this.viewportWidth = width
         this.viewportHeight = height
         LayoutSafeAreaBridge.publishGalleryContentWidth(width)

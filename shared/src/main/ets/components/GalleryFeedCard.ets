@@ -1,4 +1,4 @@
-import { BuilderNode, ColorMetrics, UIContext } from '@kit.ArkUI'
+import { BuilderNode, FrameNode, ColorMetrics, UIContext } from '@kit.ArkUI'
 import { GalleryCoverPrefetchDataSource } from '../utils/GalleryCoverPrefetchDataSource'
 import { EhGallery } from '../model/EhGallery'
 import { GalleryDetailTransitionCoordinator } from '../navigation/GalleryDetailTransitionCoordinator'
@@ -9,7 +9,7 @@ import { connectNavStack, NavStackHolder } from '../state/NavStackHolder'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { UserTagSignal } from '../state/UserTagSignal'
 import { ThemeConstants } from '../theme/ThemeConstants'
-import { CaptionRun, FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
+import { CaptionField, CaptionRun, FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
 import { EhThumbnail } from './EhThumbnail'
 import { EhConstants } from '../constants/EhConstants'
 import { RatingStars } from './RatingStars'
@@ -100,6 +100,7 @@ export class GalleryFeedLayout {
 }
 
 interface CaptionInput {
+  key: string
   gallery: EhGallery
   width: number
   tagSig: UserTagSignal
@@ -107,16 +108,32 @@ interface CaptionInput {
 }
 
 // r35 f1377: a hidden sibling still had a layout at the visible origin.
-// This temporary root never joins the render tree. Only its natural height
-// leaves this function. FrameNode constraints and measured sizes are px.
+// Layout the actual off-tree caption once. Blank, wrapped tags and fixed
+// clipping belong to ListInfo, so the row footer cannot be inferred from
+// cover height. FrameNode offsets are vp, constraints and sizes are px.
+function captionPositions(node: FrameNode, x: number, y: number, parts: Map<string, CaptionField>): void {
+  const id = node.getId()
+  if (id && id.startsWith('feed-probe:')) {
+    parts.set(id.slice('feed-probe:'.length), { x, y, size: 0, alpha: 1 })
+  }
+  const count = node.getChildrenCount()
+  for (let i = 0; i < count; i++) {
+    const child = node.getChild(i)
+    if (!child) continue
+    const pos = child.getPositionToParent()
+    captionPositions(child, x + Number(pos.x), y + Number(pos.y), parts)
+  }
+}
+
 export function measureFeedCaption(ui: UIContext, cell: FeedCell, gallery: EhGallery,
-  tagSig: UserTagSignal, tagTranslation: TagTranslationSettingsState): number {
+  tagSig: UserTagSignal, tagTranslation: TagTranslationSettingsState,
+  parts?: Map<string, CaptionField>): number {
   const width = ui.vp2px(cell.measureWidth)
-  const input: CaptionInput = { gallery: gallery, width: cell.targetWidth,
+  const input: CaptionInput = { key: parts ? 'feed-probe' : '', gallery: gallery, width: cell.targetWidth,
     tagSig: tagSig, tagTranslation: tagTranslation }
   const node = new BuilderNode<[CaptionInput]>(ui)
   try {
-    if (cell.incoming === ListMode.LIST) {
+    if ((parts ? cell.mode : cell.incoming) === ListMode.LIST) {
       node.build(wrapBuilder<[CaptionInput]>(detachedListCaption), input)
     } else {
       node.build(wrapBuilder<[CaptionInput]>(detachedWaterfallCaption), input)
@@ -126,6 +143,10 @@ export function measureFeedCaption(ui: UIContext, cell: FeedCell, gallery: EhGal
     root.measure({ minSize: { width: width, height: 0 }, maxSize: { width: width, height: Infinity },
       percentReference: { width: width, height: 0 } })
     const size = root.getMeasuredSize()
+    if (parts && root.layout) {
+      root.layout({ x: 0, y: 0 })
+      captionPositions(root, 0, 0, parts)
+    }
     return size.width > 0 && Number.isFinite(size.height) && size.height > 0 ? ui.px2vp(size.height) : 0
   } catch (_error) {
     // Never cache an estimate as a measured height. The live caption
@@ -430,7 +451,20 @@ export struct GalleryFeedCard {
       this.simple() ? Color.Transparent : $r('app.color.card_background')
   }
 
+  // Keep the taller reversal reserve on the host, not on the painted
+  // surface. Otherwise the lower two original corners snap in at rest.
+  private paintedHeight(): number {
+    if (this.headingMoving && this.ink.list > 0 && this.ink.surfaceHeight !== undefined) {
+      return Math.max(this.cell.box.coverHeight, this.ink.metaY + this.ink.surfaceHeight)
+    }
+    return this.cell.box.height
+  }
+
   private radius(): number {
+    if (this.headingMoving && this.ink.list > 0) {
+      return ThemeConstants.RADIUS_MD * this.ink.list + ThemeConstants.RADIUS_CARD * this.ink.regular +
+        (this.ink.tile - this.ink.regular) * ThemeConstants.GALLERY_GRID_CARD_RADIUS
+    }
     if (this.simple()) return 0
     if (this.row()) return ThemeConstants.RADIUS_MD
     return this.grid() || this.wall() ? ThemeConstants.GALLERY_GRID_CARD_RADIUS : ThemeConstants.RADIUS_CARD
@@ -454,7 +488,7 @@ export struct GalleryFeedCard {
           this.cell.box.imageHeight < this.cell.box.coverHeight,
         letterboxBackground: true,
         radius: this.wall() ? ThemeConstants.GALLERY_GRID_CARD_RADIUS :
-          this.cardMode === ListMode.LIST ? 0 : ThemeConstants.THUMB_RADIUS,
+          this.cardMode === ListMode.LIST ? 0 : ThemeConstants.THUMB_RADIUS * (1 - this.ink.list),
         surfaceId: GalleryDetailTransitionCoordinator.sourceCoverId(this.scope, this.cardMode, this.cell.id),
       })
         .brightness(isFeedOverlay(this.cardMode) && this.selected() ? 0.86 : 1)
@@ -496,7 +530,7 @@ export struct GalleryFeedCard {
   }
 
   private movingFooter(): boolean {
-    return this.headingMoving && !this.row() && !!this.ink.pages && (this.ink.simple > 0 || this.ink.list > 0)
+    return this.headingMoving && !!this.ink.pages && ((!this.row() && this.ink.simple > 0) || this.ink.list > 0)
   }
 
   private tint(from: ResourceColor, to: ResourceColor, amount: number): ResourceColor {
@@ -523,7 +557,7 @@ export struct GalleryFeedCard {
   // the same 51P. Each shared field now owns one run in card coordinates.
   @Builder
   private MovingFooter() {
-    if (this.ink.category && !this.row()) {
+    if (this.ink.category && (!this.row() || this.ink.list > 0)) {
       Text(this.gallery.category)
         .fontSize(this.ink.category.size)
         .fontWeight(this.ink.style === ListMode.LIST ? FontWeight.Medium : FontWeight.Normal)
@@ -632,7 +666,32 @@ export struct GalleryFeedCard {
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
       this.Cover()
-      if (this.simple()) {
+      if (this.headingMoving && this.ink.list > 0) {
+        // The list and waterfall share a card surface. Follow only its
+        // occupied caption rectangle, never the outer reversal reserve.
+        Stack({ alignContent: Alignment.TopStart }) {
+          if (this.ink.tags) {
+            GalleryCard({ gallery: this.gallery, flying: this.ink })
+          }
+          if (this.ink.note) {
+            Text($r('app.string.gallery_fav_note', this.gallery.favNote))
+              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+              .fontColor(this.tint($r('sys.color.font_secondary'), $r('sys.color.font_emphasize'), this.ink.list))
+              .width(this.ink.width)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .position({ x: this.ink.note.x - this.ink.metaX, y: this.ink.note.y - this.ink.metaY })
+              .opacity(this.ink.note.alpha)
+          }
+        }
+        .width(this.ink.metaWidth)
+        .height((this.ink.surfaceHeight ?? 0) + this.captionGap())
+        .padding({ top: this.captionGap() })
+        .backgroundColor(this.cardColor())
+        .opacity(this.ink.tile + this.ink.list)
+        .position({ x: this.ink.metaX, y: this.ink.metaY - this.captionGap() })
+        .hitTestBehavior(HitTestMode.None)
+      } else if (this.simple()) {
         GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
           .width(Math.max(0, this.ink.metaWidth))
           .backgroundColor(this.cell.inMotion && !this.selected() ?
@@ -686,7 +745,7 @@ export struct GalleryFeedCard {
       }
     }
     .width(this.cell.box.width)
-    .height(this.cell.box.height)
+    .height(this.paintedHeight())
     .backgroundColor(this.wall() || this.splitSurface() ? Color.Transparent : this.cardColor())
     .border({ width: { bottom: this.simple() ? ThemeConstants.SIMPLE_DIVIDER : 0 }, color: ThemeConstants.DIVIDER })
     .id(this.grid() ? this.keyForWork() + ':body' : this.source())
@@ -699,7 +758,7 @@ export struct GalleryFeedCard {
 @Builder
 function detachedListCaption(input: CaptionInput) {
   Row() {
-    GalleryCard({ gallery: input.gallery, captionOnly: true, listContentWidth: input.width })
+    GalleryCard({ gallery: input.gallery, captionOnly: true, reorderKey: input.key, listContentWidth: input.width })
   }
   .width('100%')
   .alignItems(VerticalAlign.Top)
@@ -712,7 +771,7 @@ struct WaterfallCaptionHost {
   @Require @Param input: CaptionInput
 
   build() {
-    GalleryWaterfallCard({ gallery: this.input.gallery, captionOnly: true,
+    GalleryWaterfallCard({ gallery: this.input.gallery, captionOnly: true, reorderKey: this.input.key,
       tagSig: this.input.tagSig, tagTranslation: this.input.tagTranslation })
   }
 }

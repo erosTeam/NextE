@@ -288,7 +288,7 @@ export struct GalleryWaterfallCard {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
-        .id(this.captionOnly && index === 1 ? this.reorderKey + ':secondTag' : '')
+        .id(this.captionOnly && this.reorderKey ? this.reorderKey + (index === 1 ? ':secondTag' : ':chip' + index) : '')
         .onClick(this.tagClickHandlers[index])
     }
   }
@@ -542,6 +542,7 @@ export struct GalleryWaterfallCard {
         .width('100%')
       if (this.gallery.favNote.length > 0) {
         Text($r('app.string.gallery_fav_note', this.gallery.favNote))
+          .id(this.reorderKey ? this.reorderKey + ':note' : '')
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor($r('sys.color.font_secondary'))
           .maxLines(1)

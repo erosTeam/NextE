@@ -1,3 +1,4 @@
+import { FeedInk, CaptionField } from '../state/GalleryFeedPlane'
 import { GalleryHeadingFlight, connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { UIUtils } from '@kit.ArkUI'
 import { ThemeConstants } from '../theme/ThemeConstants'
@@ -35,6 +36,7 @@ const CARD_TAG_LIMIT: number = 8
 @ComponentV2
 export struct GalleryCard {
   @Require @Param gallery: EhGallery;
+  @Param flying: FeedInk | undefined = undefined;
   @Param captionOnly: boolean = false;
   @Local visibleUploader: string = ''
   private boundGallery?: EhGallery
@@ -212,8 +214,9 @@ export struct GalleryCard {
       Flex({ wrap: FlexWrap.Wrap }) {
         ForEach(
           this.gallery.simpleTags.slice(0, CARD_TAG_LIMIT),
-          (t: SimpleTag) => {
+          (t: SimpleTag, index: number) => {
             Text(this.tagLabel(t))
+              .id(this.reorderKey ? this.reorderKey + ':chip' + index : '')
               .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
               .fontColor(this.chipText(t))
               .backgroundColor(this.chipBg(t))
@@ -259,7 +262,7 @@ export struct GalleryCard {
 
       if (this.visibleUploader.length > 0) {
         Text(this.visibleUploader)
-          .id(this.transitionCoverId ? this.transitionCoverId + '-uploader' : '')
+          .id(this.transitionCoverId ? this.transitionCoverId + '-uploader' : (this.reorderKey ? this.reorderKey + ':author' : ''))
           .visibility(this.headingMoving || this.titleRoute.heading.omit && this.titleRoute.heading.uploader?.source ===
             this.transitionCoverId + '-uploader' && this.titleRoute.heading.uploader?.text === this.visibleUploader
             ? Visibility.Hidden : Visibility.Visible)
@@ -278,6 +281,7 @@ export struct GalleryCard {
       // The name can arrive after the card is visible. Keep the user's note visible in either state.
       if (this.gallery.favNote.length > 0) {
         Text($r('app.string.gallery_fav_note', this.gallery.favNote))
+          .id(this.reorderKey ? this.reorderKey + ':note' : '')
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor($r('sys.color.font_emphasize'))
           .maxLines(1)
@@ -442,7 +446,28 @@ export struct GalleryCard {
   }
 
   build() {
-    if (this.captionOnly) {
+    if (this.flying) {
+      Stack({ alignContent: Alignment.TopStart }) {
+        ForEach(this.flying.tags, (chip: CaptionField, index: number) => {
+          Text(this.tagLabel(this.gallery.simpleTags[index]))
+            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+            .fontColor(this.chipText(this.gallery.simpleTags[index]))
+            .backgroundColor(this.chipBg(this.gallery.simpleTags[index]))
+            .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
+            .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
+            .position({ x: this.flying!.tags![index].x - this.flying!.x,
+              y: this.flying!.tags![index].y - this.flying!.metaY })
+            .opacity(this.flying!.tags![index].alpha)
+        }, (_chip: CaptionField, index: number) => index.toString())
+      }
+      .width(this.flying.width)
+      .height(this.flying.surfaceHeight)
+      .position({ x: this.flying.x - this.flying.metaX, y: 0 })
+      .clip(true)
+    } else if (this.captionOnly) {
       this.ListInfo()
     } else {
       this.FullCard()

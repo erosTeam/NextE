@@ -42,6 +42,10 @@ export interface CaptionRun {
 
 export interface FeedInk {
   runs?: CaptionRun[]
+  measuredHeight?: number
+  surfaceHeight?: number
+  tags?: CaptionField[]
+  note?: CaptionField
   date?: CaptionField
   rating?: CaptionField
   value?: CaptionField
@@ -121,6 +125,10 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
   }) : undefined
   return {
     runs,
+    surfaceHeight: mix(first.surfaceHeight ?? a.height - first.metaY, last.surfaceHeight ?? b.height - last.metaY),
+    tags: (first.tags ?? last.tags)?.map((tag: CaptionField, i: number): CaptionField =>
+      field(first.tags?.[i], last.tags?.[i])!),
+    note: field(first.note, last.note),
     date: field(first.date, last.date), rating: field(first.rating, last.rating),
     value: field(first.value, last.value), author: field(first.author, last.author),
     category: field(first.category, last.category), favorite: field(first.favorite, last.favorite),
