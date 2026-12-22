@@ -217,14 +217,15 @@ export class ReaderThumbnailTransitionState {
   }
 
   // A snapshot omits the native glass rim. With a page to fade out above
-  // the measured button, leave that button mounted and visible throughout.
+  // the measured button, use the real glass only once the page reaches it.
   closeOnLiveButton(): boolean {
     return this.closingProxyVisible() && this.rootCloseProxy && this.materialButtonClip() &&
       this.readerSnapshot !== undefined && this.closeTargetSnapshot !== undefined
   }
 
   sourceHidden(componentId: string): boolean {
-    if (this.closeOnLiveButton()) return false
+    // R96: while the page is still approaching, the button can lie outside its bounds.
+    if (this.closeOnLiveButton() && this.closeTargetSnapshotOpacity > 0) return false
     return componentId.length > 0 && componentId === this.sourceComponentId &&
       (this.phase === ReaderThumbnailTransitionPhase.OPENING ||
         this.phase === ReaderThumbnailTransitionPhase.OPEN_PROXY_HANDOFF ||
