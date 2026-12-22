@@ -475,6 +475,7 @@ export class FeedCardRig {
   baseImgH: number = 0
   baseMetaW: number = 0
   baseMetaH: number = 0
+  staticCaptionW: number = 0
   baseTitleW: number = 0
   baseTitleSize: number = T.FONT_SIZE_BODY
   baseTitleLine: number = 0
@@ -509,6 +510,7 @@ export class FeedCardRig {
   readonly thumbClip: FeedCommonUpdater = new FeedCommonUpdater()
   readonly image: FeedCommonUpdater = new FeedCommonUpdater()
   readonly cachedImage: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly coverOverlay: FeedCommonUpdater = new FeedCommonUpdater()
   readonly badge: FeedCommonUpdater = new FeedCommonUpdater()
   readonly coverCount: FeedCommonUpdater = new FeedCommonUpdater()
   readonly compactOverlay: FeedCommonUpdater = new FeedCommonUpdater()
@@ -602,8 +604,9 @@ export class FeedCardRig {
     const toRow = isFeedRow(end.mode)
     const mode = (!fromRow && toRow) || (end.mode === ListMode.COVER_WALL && !isFeedOverlay(start.mode)) ?
       start.mode : end.mode
+    const prevShapeKey = this.shapeKey
+    const prevRigMode = this.rigMode
     const nextShapeKey = this.computeShapeKey(start, end)
-    const shapeChanged = !reuseExtents || this.shapeKey !== nextShapeKey || this.rigMode !== mode
     this.shapeKey = nextShapeKey
     this.rigMode = mode
     this.isWall = mode === ListMode.COVER_WALL
@@ -611,6 +614,15 @@ export class FeedCardRig {
     this.isSimple = mode === ListMode.SIMPLE_LIST
     this.isRow = isFeedRow(mode)
     this.isListFlight = (si.list > 0 || ei.list > 0)
+    const sameModeWidthChange = !this.isListFlight && !this.isSimple && !isFeedOverlay(mode) &&
+      start.mode === end.mode && si.simple === 0 && ei.simple === 0 &&
+      si.list === 0 && ei.list === 0 && Math.abs(si.metaWidth - ei.metaWidth) > 0.5
+    const peakMetaW = Math.max(si.metaWidth, ei.metaWidth)
+    // On a same-mode column shrink (e.g. 2->3 col pinch), lay out the static
+    // caption at the destination width so right-aligned category/date neither
+    // bleeds onto the neighbor nor snaps back when progressive settle releases.
+    const nextStaticCaptionW = sameModeWidthChange ? ei.metaWidth : peakMetaW
+    const shapeChanged = !reuseExtents || prevShapeKey !== nextShapeKey || prevRigMode !== mode
     this.hasMovingFooter = !!(si.pages || ei.pages) &&
       ((!this.isRow && (si.simple > 0 || ei.simple > 0)) || this.isListFlight)
     this.hasSelected = selected
@@ -631,7 +643,6 @@ export class FeedCardRig {
         (si.metaY + (si.surfaceHeight ?? 0)), (ei.metaY + (ei.surfaceHeight ?? 0))) : 0)
     const peakCoverW = Math.max(start.coverWidth, end.coverWidth)
     const peakCoverH = Math.max(start.coverHeight, end.coverHeight)
-    const peakMetaW = Math.max(si.metaWidth, ei.metaWidth)
     const peakMetaH = Math.max(
       this.isListFlight ? Math.max(si.surfaceHeight ?? 0, ei.surfaceHeight ?? 0) : 0,
       start.height - start.textY, end.height - end.textY) + T.SPACE_SM
@@ -646,6 +657,7 @@ export class FeedCardRig {
       this.baseImgH = Math.max(start.imageHeight, end.imageHeight, 1)
       this.baseMetaW = peakMetaW
       this.baseMetaH = peakMetaH
+      this.staticCaptionW = nextStaticCaptionW
       this.baseTitleW = Math.max(si.width, ei.width, 1)
       this.baseTitleSize = Math.max(si.size, ei.size, 1)
       this.baseTitleLine = Math.max(si.line, ei.line, 0)
@@ -666,6 +678,7 @@ export class FeedCardRig {
       this.maxCoverH = Math.max(this.maxCoverH, peakCoverH)
       this.baseMetaW = Math.max(this.baseMetaW, peakMetaW)
       this.baseMetaH = Math.max(this.baseMetaH, peakMetaH)
+      this.staticCaptionW = Math.max(this.staticCaptionW, nextStaticCaptionW)
     }
 
     const runCount = Math.max(si.runs?.length ?? 0, ei.runs?.length ?? 0)
@@ -779,6 +792,7 @@ export class FeedCardRig {
     this.image.setScale(imgSx, imgSy, '50%', '50%')
     this.cachedImage.setTranslate(imgTx, imgTy)
     this.cachedImage.setScale(imgSx, imgSy, '50%', '50%')
+    this.coverOverlay.setTranslate(imgTx, imgTy)
 
     // 4. Cover-attached badges & compact overlay track cover right/bottom edges.
     if (!this.isRow) {
@@ -951,6 +965,7 @@ export class FeedCardRig {
     this.thumbClip.reset()
     this.image.reset()
     this.cachedImage.reset()
+    this.coverOverlay.reset()
     this.badge.reset()
     this.coverCount.reset()
     this.compactOverlay.reset()

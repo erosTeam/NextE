@@ -599,6 +599,7 @@ export struct GalleryFeedCard {
         feedClipUpdater: this.rigActive ? this.cell.rig.thumbClip : undefined,
         feedImageUpdater: this.rigActive ? this.cell.rig.image : undefined,
         feedCachedImageUpdater: this.rigActive ? this.cell.rig.cachedImage : undefined,
+        feedOverlayUpdater: this.rigActive ? this.cell.rig.coverOverlay : undefined,
         feedBaseImageWidth: this.rigActive ? this.cell.rig.baseImgW : 0,
         feedBaseImageHeight: this.rigActive ? this.cell.rig.baseImgH : 0,
         coverRatio: this.rigActive ? this.cell.rig.baseImgW / Math.max(1, this.cell.rig.baseImgH) : this.ratio(),
@@ -999,7 +1000,7 @@ export struct GalleryFeedCard {
         }
       } else if (!isFeedOverlay(this.cardMode)) {
         Stack({ alignContent: Alignment.TopStart }) {
-          FeedCaption({ available: this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth,
+          FeedCaption({ available: this.rigActive ? this.cell.rig.staticCaptionW : this.ink.metaWidth,
             target: this.cell.measureWidth,
             targetKnown: this.rigActive ? true : this.cell.targetKnown,
             room: !this.rigActive && this.cell.inMotion && !this.row() && !this.grid() ? this.cell.box.height - this.cell.box.textY : 0,
@@ -1025,7 +1026,7 @@ export struct GalleryFeedCard {
         }
         .opacity(!this.rigActive && this.headingMoving ? this.ink.tile : 1)
         .padding({ top: this.rigActive ? 0 : this.captionGap() })
-        .width(this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth)
+        .width(this.rigActive ? this.cell.rig.staticCaptionW : this.ink.metaWidth)
         .constraintSize({ minHeight: !this.rigActive && this.sideCaption() ? this.cell.box.coverHeight : 0 })
         .backgroundColor(!this.rigActive && this.splitSurface() ? this.cardColor() : Color.Transparent)
         // Only the outer card clips. A sized caption parent feeds its

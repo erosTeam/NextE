@@ -1010,3 +1010,29 @@ test('R124 isListFlight moves staticCaption with ink.metaX/metaY and gates the s
   close(star.ratingRegular.alpha,1)
   close(star.ratingRow.alpha,0)
 })
+
+test('R124 pinch shrink centers coverOverlay inside the clipped cover and sizes staticCaption to the target width',()=>{
+  const twoCol={x:6,y:100,width:180,height:300,insetX:0,insetY:0,coverWidth:180,coverHeight:220,imageWidth:180,imageHeight:220,mode:'waterfall',textX:0,textY:228}
+  const threeCol={x:4,y:100,width:116,height:210,insetX:0,insetY:0,coverWidth:116,coverHeight:142,imageWidth:116,imageHeight:142,mode:'waterfall',textX:0,textY:150}
+  twoCol.ink=GalleryFeedPlane.feedInk(twoCol,0,0)
+  threeCol.ink=GalleryFeedPlane.feedInk(threeCol,0,0)
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const rig=new GalleryFeedMotionRig.FeedCardRig()
+  const changed=rig.arm(twoCol,threeCol,false,'#222',{},metrics,false)
+  assert.equal(changed,true)
+  assert.equal(rig.baseMetaW,twoCol.ink.metaWidth,'backing surface retains max extent')
+  assert.equal(rig.staticCaptionW,threeCol.ink.metaWidth,'staticCaption lays out at target 3-col width so right-aligned text cannot bleed onto neighbor')
+  rig.apply(threeCol)
+  close(rig.coverOverlay.tx,(threeCol.coverWidth-twoCol.coverWidth)/2)
+  close(rig.coverOverlay.ty,(threeCol.coverHeight-twoCol.coverHeight)/2)
+  // Reversing back to 2-col reuses the mounted rig without rebuilding and grows staticCaptionW.
+  const revChanged=rig.arm(threeCol,twoCol,false,'#222',{},metrics,true)
+  assert.equal(revChanged,false)
+  assert.equal(rig.staticCaptionW,twoCol.ink.metaWidth)
+  rig.apply(twoCol)
+  close(rig.coverOverlay.tx,0)
+  close(rig.coverOverlay.ty,0)
+  rig.reset()
+  close(rig.coverOverlay.tx,0)
+  close(rig.coverOverlay.ty,0)
+})

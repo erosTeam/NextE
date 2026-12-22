@@ -66,6 +66,7 @@ export struct EhThumbnail {
   @Param feedClipUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
   @Param feedImageUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
   @Param feedCachedImageUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
+  @Param feedOverlayUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
   @Param feedBaseImageWidth: number = 0;
   @Param feedBaseImageHeight: number = 0;
   // Force crop inside a coverRatio slot. Waterfall uses this with a clamped source ratio: the card height
@@ -531,7 +532,13 @@ export struct EhThumbnail {
           .scale(this.feedSlot && this.feedRigActive ? undefined : { x: this.feedZoom(), y: this.feedZoom() })
           .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
           .attributeModifier(this.feedSlot && this.feedRigActive ? this.feedImageUpdater : undefined)
-        this.coverOverlay()
+        Stack({ alignContent: Alignment.Center }) {
+          this.coverOverlay()
+        }
+          .width('100%')
+          .height('100%')
+          .attributeModifier(this.feedSlot && this.feedRigActive ? this.feedOverlayUpdater : undefined)
+          .hitTestBehavior(HitTestMode.None)
       }
       // Both feed dimensions come from the same real cover slot. Never
       // compose the native lane position or an old inverse pose with it.
