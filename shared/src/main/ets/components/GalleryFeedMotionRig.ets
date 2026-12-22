@@ -438,6 +438,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
   }
 }
 
+
 export interface FeedRigPalette {
   card?: RgbaColor
   fontSecondary?: RgbaColor
@@ -492,6 +493,7 @@ export class FeedCardRig {
   pagesTextW: number = 0
   pagesTextH: number = 0
   hasFav: boolean = false
+  hasStar: boolean = false
   hasSelected: boolean = false
   isWall: boolean = false
   isGrid: boolean = false
@@ -514,11 +516,11 @@ export class FeedCardRig {
   readonly staticCaption: FeedCommonUpdater = new FeedCommonUpdater()
   readonly divider: FeedCommonUpdater = new FeedCommonUpdater()
   note: FeedTextUpdater = new FeedTextUpdater()
-  date: FeedCommonUpdater = new FeedCommonUpdater()
+  date: FeedTextUpdater = new FeedTextUpdater()
   ratingRegular: FeedCommonUpdater = new FeedCommonUpdater()
   ratingRow: FeedCommonUpdater = new FeedCommonUpdater()
-  value: FeedCommonUpdater = new FeedCommonUpdater()
-  author: FeedCommonUpdater = new FeedCommonUpdater()
+  value: FeedTextUpdater = new FeedTextUpdater()
+  author: FeedTextUpdater = new FeedTextUpdater()
   categoryBg: FeedCommonUpdater = new FeedCommonUpdater()
   category: FeedTextUpdater = new FeedTextUpdater()
   pagesBg: FeedCommonUpdater = new FeedCommonUpdater()
@@ -526,16 +528,16 @@ export class FeedCardRig {
   favorite: FeedCommonUpdater = new FeedCommonUpdater()
   language: FeedTextUpdater = new FeedTextUpdater()
   title: FeedTextUpdater = new FeedTextUpdater()
-  titleRuns: FeedCommonUpdater[] = []
-  tags: FeedCommonUpdater[] = []
+  titleRuns: FeedTextUpdater[] = []
+  tags: FeedTextUpdater[] = []
 
   private renewMovingUpdaters(runCount: number, tagCount: number): void {
     this.note = new FeedTextUpdater()
-    this.date = new FeedCommonUpdater()
+    this.date = new FeedTextUpdater()
     this.ratingRegular = new FeedCommonUpdater()
     this.ratingRow = new FeedCommonUpdater()
-    this.value = new FeedCommonUpdater()
-    this.author = new FeedCommonUpdater()
+    this.value = new FeedTextUpdater()
+    this.author = new FeedTextUpdater()
     this.categoryBg = new FeedCommonUpdater()
     this.category = new FeedTextUpdater()
     this.pagesBg = new FeedCommonUpdater()
@@ -549,16 +551,16 @@ export class FeedCardRig {
     this.ensureTags(tagCount)
   }
 
-  ensureTitleRuns(count: number): FeedCommonUpdater[] {
+  ensureTitleRuns(count: number): FeedTextUpdater[] {
     while (this.titleRuns.length < count) {
-      this.titleRuns.push(new FeedCommonUpdater())
+      this.titleRuns.push(new FeedTextUpdater())
     }
     return this.titleRuns
   }
 
-  ensureTags(count: number): FeedCommonUpdater[] {
+  ensureTags(count: number): FeedTextUpdater[] {
     while (this.tags.length < count) {
-      this.tags.push(new FeedCommonUpdater())
+      this.tags.push(new FeedTextUpdater())
     }
     return this.tags
   }
@@ -592,7 +594,8 @@ export class FeedCardRig {
   }
 
   arm(start: FeedBox, end: FeedBox, selected: boolean, cardBg: ResourceColor,
-    palette: FeedRigPalette, metrics: FeedRigTextMetrics, reuseExtents: boolean = false): boolean {
+    palette: FeedRigPalette, metrics: FeedRigTextMetrics, reuseExtents: boolean = false,
+    starEnds?: boolean): boolean {
     const si = start.ink ?? feedInk(start, 0, 0)
     const ei = end.ink ?? feedInk(end, 0, 0)
     const fromRow = isFeedRow(start.mode)
@@ -618,6 +621,9 @@ export class FeedCardRig {
     this.pagesTextW = metrics.pagesWidth
     this.pagesTextH = metrics.pagesHeight
     this.hasFav = !!(si.favorite || ei.favorite)
+    // Only a waterfall end that really shows a star owns the single glyph. A list
+    // or simple row always carries the five-star cluster, whatever the rating is.
+    this.hasStar = starEnds ?? !!((si.rating && si.regular > 0) || (ei.rating && ei.regular > 0))
 
     const peakHostW = Math.max(start.width, end.width)
     const peakHostH = Math.max(start.height, end.height,
@@ -797,6 +803,8 @@ export class FeedCardRig {
       this.captionSurface.setTranslate(ink.metaX, ink.metaY - gap)
       this.captionSurface.setClipRect(capCorners)
       this.captionSurface.setOpacity(ink.tile + ink.list)
+      this.staticCaption.setTranslate(ink.metaX, ink.metaY - gap)
+      this.staticCaption.setOpacity(1)
       if (ink.note) {
         this.note.setTranslate(ink.note.x - ink.metaX, ink.note.y - ink.metaY + gap)
         this.note.setOpacity(ink.note.alpha)
@@ -842,7 +850,7 @@ export class FeedCardRig {
       const rs = this.baseStarSize > 0 ? ink.rating.size / this.baseStarSize : 1
       this.ratingRegular.setTranslate(ink.rating.x, ink.rating.y)
       this.ratingRegular.setScale(rs, rs, '0%', '0%')
-      this.ratingRegular.setOpacity(ink.regular)
+      this.ratingRegular.setOpacity(this.hasStar ? ink.regular * ink.rating.alpha : 0)
       this.ratingRow.setTranslate(ink.rating.x, ink.rating.y)
       this.ratingRow.setScale(rs, rs, '0%', '0%')
       this.ratingRow.setOpacity(ink.simple + ink.list)

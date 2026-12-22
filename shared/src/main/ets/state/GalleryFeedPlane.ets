@@ -22,6 +22,15 @@ export interface FeedBox {
   travelling?: boolean
 }
 
+// Same painted slot in the same mode. A republished plane may keep the live box
+// object, so cards whose slot did not move do not re-render.
+export function feedSameSlot(a: FeedBox, b: FeedBox): boolean {
+  return a.mode === b.mode && a.travelling === b.travelling && a.x === b.x && a.y === b.y &&
+    a.width === b.width && a.height === b.height && a.insetX === b.insetX && a.insetY === b.insetY &&
+    a.coverWidth === b.coverWidth && a.coverHeight === b.coverHeight &&
+    a.imageWidth === b.imageWidth && a.imageHeight === b.imageHeight && a.textX === b.textX && a.textY === b.textY
+}
+
 // Distinguish the natural layout slot (measuring children) from ink. A
 // slot may need space for the taller endpoint. It never steers the image,
 // title or other painted parts, even on the first frame of a reversal.

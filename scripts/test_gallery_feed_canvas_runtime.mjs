@@ -70,7 +70,7 @@ function fixture(mode='grid') {
     "@kit.BasicServicesKit":{systemDateTime:{TimeType:{ACTIVE:1},getUptime:()=>clock*1e6}},
     ListModeState:{...ListModeState,connectListMode:()=>list},
     GalleryListReorderState:{connectGalleryListReorder:()=>({
-      hold:n=>runtime.held=n,releaseHold:()=>runtime.held=0})},
+      hold:n=>{runtime.held=n;runtime.holds=(runtime.holds??0)+1},releaseHold:()=>runtime.held=0})},
     GalleryWaterfallCard:{WATERFALL_TAG_STRIP_HEIGHT:48},
     LayoutSafeAreaState:{connectLayoutSafeArea:()=>({topAvoidHeight:35,bottomAvoidHeight:18})},
     MotionSettings:{MotionPolicy:{curve:()=>1,animated:()=>runtime.animated,delayFor:i=>Math.min(i,10)*22},
@@ -106,7 +106,7 @@ function fixture(mode='grid') {
   const settle=()=>{for(let i=0;q.length&&i<100;i++) step();assert.equal(q.length,0);assert.equal(runtime.held,0)}
   const cell=id=>c.cells.find(row=>row.id===id)
   const snap=id=>{const b=c.livePose(id)??cell(id).box;return [b.x,b.y-runtime.y,b.coverWidth,b.coverHeight]}
-  return {c,feed,list,cell,snap,step,settle,runtime}
+  return {c,feed,list,cell,snap,step,settle,runtime,queue:q}
 }
 
 test('cancel restores the original width and work from the live pose without committing',()=>{
@@ -829,4 +829,184 @@ test('R123 cross-mode early finisher keeps travelling rig state until all stagge
     assert.equal(early,undefined,'early finished cross-mode card must not drop travelling state before settle')
   }
   settle()
+})
+
+test('R124 fast reversal resets deferred pre-scroll rigs, pre-arms visible rigs, and uses Text updaters',()=>{
+  const {c,feed,step,settle,runtime,queue,cell}=fixture('simpleList')
+  runtime.y=900
+  c.scroll(0)
+  // Step 6: simpleList -> waterfall, advance 4 frames so cards are mid-flight before reversing.
+  feed.mode='waterfall';c.changed();step();step();step();step()
+  assert.ok(c.cells.some(cell=>cell.rig.active),'visible cells must be pre-armed immediately inside publish')
+  const rigSample=c.cells.find(cell=>cell.rig.active).rig
+  assert.equal(rigSample.hasStar,false,'an unrated waterfall end never owns the single star')
+  assert.equal(rigSample.date.constructor.name,'FeedTextUpdater')
+  assert.equal(rigSample.value.constructor.name,'FeedTextUpdater')
+  assert.equal(rigSample.author.constructor.name,'FeedTextUpdater')
+  for(const u of rigSample.titleRuns) assert.equal(u.constructor.name,'FeedTextUpdater')
+  for(const u of rigSample.tags) assert.equal(u.constructor.name,'FeedTextUpdater')
+  // Step 7: rapid reversal back to simpleList with scroll shift.
+  const painted=c.current()
+  const oldY=c.scrollY
+  feed.mode='simpleList';c.changed()
+  // No offscreen deferred card may stay stranded with rig.active=true at a pre-scroll coordinate.
+  for(const cell of c.cells){
+    const outside=GalleryFeedPlane.feedOutside(cell.box,c.plane.boxes.get(cell.id),c.scrollY,c.scrollY+c.viewportHeight)
+    if(!cell.focused&&outside){
+      assert.equal(cell.rig.active,false,'deferred offscreen card must not retain stale rig.active after reversal')
+    }
+  }
+  // Reversing mid-flight starts from the pose each card was painted at, never
+  // from a stale pre-scroll box, and every frame keeps interpolating.
+  const live=c.cells.filter(cell=>cell.rig.active)
+  assert.ok(live.length>0)
+  const shift=c.scrollY-oldY
+  for(const cell of live){
+    const was=painted.get(cell.id)
+    close(cell.rig.liveBox.x,was.x)
+    close(cell.rig.liveBox.width,was.width)
+    close(cell.rig.liveBox.coverHeight,was.coverHeight)
+    close(cell.rig.liveBox.y-was.y,shift,'the new origin is the painted pose plus the scroll shift')
+  }
+  assert.equal(runtime.holds,1,'a reversal must not queue a second stagger batch')
+  step()
+  // The first callback only stamps the clock; every later frame keeps interpolating.
+  for(let frame=0;frame<4;frame++){
+    const prior=new Map(c.cells.filter(cell=>cell.rig.active).map(cell=>[cell.id,cell.rig.liveBox]))
+    step()
+    const advancing=c.cells.some(cell=>{
+      const prev=prior.get(cell.id)
+      return cell.rig.active&&prev&&cell.rig.liveBox&&(cell.rig.liveBox.x!==prev.x||cell.rig.liveBox.y!==prev.y||
+        cell.rig.liveBox.width!==prev.width)
+    })
+    assert.ok(advancing,'frame '+(frame+1)+' after the reversal must keep moving visible cards')
+  }
+  for(let i=0;c.moving&&i<100;i++) step()
+  assert.equal(c.moving,false)
+  // Back in the starting mode every prefetched card was already retained.
+  settle()
+  for(const id of c.plane.window(c.scrollY,c.viewportHeight,c.viewportHeight)) assert.ok(cell(id),'retained '+id)
+  assert.equal(c.cells.filter(cell=>cell.inMotion).length,0)
+})
+
+test('R124 the prefetch window returns a few cards per frame after a flight',()=>{
+  const {c,feed,step,settle,runtime,queue,cell}=fixture('list')
+  runtime.y=300
+  c.scroll(0)
+  const before=c.cells.length
+  feed.mode='waterfall';c.changed()
+  for(let i=0;c.moving&&i<100;i++) step()
+  assert.equal(c.moving,false)
+  const target=c.plane.window(c.scrollY,c.viewportHeight,c.viewportHeight).length
+  assert.ok(target>before,'the taller document needs more prefetched cards')
+  for(let i=0;queue.length&&i<80;i++) step()
+  assert.equal(c.cells.length,target,'the prefetch window is complete once the settle frames ran')
+  // A wider prefetch window is filled by the same bounded batches.
+  const wide=c.plane.window(c.scrollY,c.viewportHeight,c.viewportHeight*5).length
+  assert.ok(wide-target>16,'a wider window needs several batches: '+(wide-target))
+  c.window(undefined,c.viewportHeight*5,false,false,8)
+  const first=c.cells.length
+  assert.ok(first-target>0&&first-target<=8,'the first batch is bounded')
+  const seen=[first]
+  for(let i=0;queue.length&&i<80;i++){
+    step()
+    seen.push(c.cells.length)
+  }
+  assert.equal(c.cells.length,wide)
+  const steps=seen.map((n,i)=>n-(seen[i-1]??target))
+  assert.ok(steps.length>2,'the wider window is restored over several frames: '+steps)
+  assert.ok(steps.every(n=>n>0&&n<=8),'at most 8 new cards mount per frame: '+steps)
+  assert.equal(c.cells.filter(cell=>cell.inMotion||cell.rig.active).length,0)
+  settle()
+})
+
+test('R124 settled cards return to the static layout a few per frame, and a scroll releases the rest at once',()=>{
+  const {feedSameSlot}=GalleryFeedPlane
+  const {c,feed,step,settle,runtime}=fixture('waterfall')
+  const held=()=>c.cells.filter(x=>x.rig.active||x.inMotion).length
+  feed.mode='simpleList';c.changed()
+  for(let i=0;c.moving&&i<100;i++) step()
+  assert.equal(c.moving,false)
+  // The final tick keeps every card at its painted final pose and releases only a few.
+  const remaining=held()
+  assert.ok(remaining>3,'the flight window keeps several held cards after the final tick: '+remaining)
+  const seen=[remaining]
+  for(let i=0;held()&&i<60;i++){step();seen.push(held())}
+  assert.equal(held(),0)
+  const drops=seen.map((n,i)=>n-seen[i+1]).filter(n=>!Number.isNaN(n))
+  assert.ok(drops.length>=2,'the static layout returns over several frames: '+seen)
+  assert.ok(drops.every(n=>n>0&&n<=3),'at most three cards are released per frame: '+drops)
+  assert.ok(c.cells.every(x=>x.box===c.plane.boxes.get(x.id)||feedSameSlot(x.box,c.plane.boxes.get(x.id))),'every released card rests at its plane slot')
+  settle()
+  // A scroll while cards are still held returns all of them in the same task.
+  feed.mode='waterfall';c.changed()
+  for(let i=0;c.moving&&i<100;i++) step()
+  assert.ok(held()>0,'cards are still held right after the final tick: '+held())
+  runtime.y+=200
+  c.scroll(0)
+  assert.equal(held(),0,'scrolling releases every held card at once')
+  settle()
+})
+
+test('R124 pre-arms inside the publish transaction for a scrolled mode switch',()=>{
+  const {c,feed,step,settle,runtime}=fixture('waterfall')
+  runtime.y=900
+  c.scroll(0)
+  const armed=new Map()
+  const arm=c.armCellRig.bind(c)
+  c.armCellRig=(cell,...rest)=>{
+    arm(cell,...rest)
+    armed.set(cell.id,(armed.get(cell.id)??0)+1)
+  }
+  // A card armed before publish() ends is built once, directly in rig mode.
+  let built=0
+  const window=c.window.bind(c)
+  c.window=(...args)=>{
+    const out=window(...args)
+    built++
+    return out
+  }
+  const publish=c.armWindow.bind(c)
+  c.armWindow=(...args)=>{
+    assert.equal(built,1,'rigs are armed after the window is built, before publish() returns')
+    publish(...args)
+  }
+  feed.mode='list';c.changed()
+  assert.equal(built,1)
+  assert.ok(c.cells.some(cell=>cell.rig.active),'visible cards are armed before the first frame')
+  for(const count of armed.values()) assert.equal(count,1,'each card is armed exactly once')
+  assert.notEqual(runtime.y,900,'the switch moved the scroll origin')
+  settle()
+})
+
+test('R124 isListFlight moves staticCaption with ink.metaX/metaY and gates the single star on a rated waterfall end',()=>{
+  const listBox={x:12,y:100,width:366,height:140,insetX:0,insetY:0,coverWidth:96,coverHeight:140,imageWidth:96,imageHeight:140,mode:'list',textX:96,textY:0}
+  listBox.ink={...GalleryFeedPlane.feedInk(listBox,0,0),surfaceHeight:140,tags:[{x:104,y:60,size:10,alpha:1}],note:{x:104,y:40,size:10,alpha:1},rating:{x:104,y:110,size:16,alpha:1},category:{x:104,y:125,size:10,alpha:1}}
+  const wfBox={x:6,y:200,width:180,height:300,insetX:0,insetY:0,coverWidth:180,coverHeight:220,imageWidth:180,imageHeight:220,mode:'waterfall',textX:0,textY:228}
+  wfBox.ink={...GalleryFeedPlane.feedInk(wfBox,0,0),surfaceHeight:72,tags:[{x:8,y:260,size:10,alpha:0.5}],note:{x:8,y:248,size:10,alpha:0.5}}
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const rig=new GalleryFeedMotionRig.FeedCardRig()
+  rig.arm(listBox,wfBox,false,'#222',{},metrics,false)
+  const mid=GalleryFeedPlane.feedInterpolate(listBox,wfBox,0.5)
+  rig.apply(mid)
+  assert.ok(Math.abs(rig.staticCaption.tx-mid.ink.metaX)<1e-3,'staticCaption.tx must track ink.metaX in listFlight')
+  const gap=Math.max(0,mid.textY-mid.coverHeight-mid.insetY)
+  assert.ok(Math.abs(rig.staticCaption.ty-(mid.ink.metaY-gap))<1e-3,'staticCaption.ty must follow the caption surface in listFlight')
+  assert.equal(rig.staticCaption.alpha,1,'staticCaption opacity must stay 1 in listFlight')
+  // The waterfall end shows no star for this work: the row cluster fades in, the single glyph never paints.
+  assert.equal(rig.hasStar,false)
+  assert.equal(rig.ratingRegular.alpha,0)
+  close(rig.ratingRow.alpha,mid.ink.simple+mid.ink.list)
+  // A rated waterfall end hands its single star over to the row cluster.
+  const rated={...wfBox,ink:{...wfBox.ink,rating:{x:8,y:222,size:12,alpha:1},value:{x:24,y:222,size:10,alpha:1}}}
+  const star=new GalleryFeedMotionRig.FeedCardRig()
+  star.arm(listBox,rated,false,'#222',{},metrics,false,true)
+  const half=GalleryFeedPlane.feedInterpolate(listBox,rated,0.5)
+  star.apply(half)
+  assert.equal(star.hasStar,true)
+  close(star.ratingRegular.alpha,half.ink.regular*half.ink.rating.alpha)
+  close(star.ratingRow.alpha,half.ink.simple+half.ink.list)
+  star.apply(GalleryFeedPlane.feedInterpolate(listBox,rated,1-1e-9))
+  close(star.ratingRegular.alpha,1)
+  close(star.ratingRow.alpha,0)
 })

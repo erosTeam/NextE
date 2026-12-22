@@ -1,7 +1,7 @@
 import { FeedInk, CaptionField } from '../state/GalleryFeedPlane'
 import { GalleryHeadingFlight, connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { AttributeUpdater, UIUtils } from '@kit.ArkUI'
-import { FeedCommonUpdater } from './GalleryFeedMotionRig'
+import { FeedTextUpdater } from './GalleryFeedMotionRig'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhGallery } from '../model/EhGallery'
 import { SimpleTag } from '../model/SimpleTag'
@@ -38,7 +38,7 @@ const CARD_TAG_LIMIT: number = 8
 export struct GalleryCard {
   @Require @Param gallery: EhGallery;
   @Param flying: FeedInk | undefined = undefined;
-  @Param rigTags: FeedCommonUpdater[] | undefined = undefined;
+  @Param rigTags: FeedTextUpdater[] | undefined = undefined;
   @Param captionOnly: boolean = false;
   @Local visibleUploader: string = ''
   private boundGallery?: EhGallery

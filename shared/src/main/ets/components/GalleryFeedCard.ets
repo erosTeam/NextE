@@ -418,13 +418,13 @@ export struct GalleryFeedCard {
     return this.cell.rigEpoch >= 0 && this.cell.inMotion && this.cell.rig.active
   }
 
-  @Computed
+  // flightBox is a plain field, so a @Computed here would cache the ink of the
+  // card's first flight forever. Read the current flight on every render.
   get flightInk(): FeedInk {
     const box = this.cell.flightBox ?? this.cell.box
     return box.ink ?? feedInk(box, 0, 0)
   }
 
-  @Computed
   get ink(): FeedInk {
     return this.rigActive ? this.flightInk : (this.cell.box.ink ?? feedInk(this.cell.box, 0, 0))
   }
@@ -628,20 +628,26 @@ export struct GalleryFeedCard {
       }
       if (!this.row()) {
         if (this.grid() || this.wall()) {
-          GalleryCategoryCornerBadge({ category: this.gallery.category,
-            translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated,
-            textCenterXRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
-            textCenterYRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO })
-            .opacity(this.rigActive ? 1 : (1 - this.ink.simple - this.ink.list))
-            .translate(this.rigActive ? undefined : { x: this.reorder.edgeOffset(this.keyForWork(), false) })
-            .attributeModifier(this.rigActive ? this.cell.rig.badge : undefined)
+          Stack({ alignContent: Alignment.TopStart }) {
+            GalleryCategoryCornerBadge({ category: this.gallery.category,
+              translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated,
+              textCenterXRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
+              textCenterYRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO })
+          }
+          .opacity(this.rigActive ? 1 : (1 - this.ink.simple - this.ink.list))
+          .translate(this.rigActive ? undefined : { x: this.reorder.edgeOffset(this.keyForWork(), false) })
+          .attributeModifier(this.rigActive ? this.cell.rig.badge : undefined)
+          .hitTestBehavior(HitTestMode.None)
         } else {
-          GalleryCategoryCornerBadge({ category: this.gallery.category,
-            translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated,
-            topRightRadius: ThemeConstants.RADIUS_CARD })
-            .opacity(this.rigActive ? 1 : (1 - this.ink.simple - this.ink.list))
-            .translate(this.rigActive ? undefined : { x: this.reorder.edgeOffset(this.keyForWork(), false) })
-            .attributeModifier(this.rigActive ? this.cell.rig.badge : undefined)
+          Stack({ alignContent: Alignment.TopStart }) {
+            GalleryCategoryCornerBadge({ category: this.gallery.category,
+              translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated,
+              topRightRadius: ThemeConstants.RADIUS_CARD })
+          }
+          .opacity(this.rigActive ? 1 : (1 - this.ink.simple - this.ink.list))
+          .translate(this.rigActive ? undefined : { x: this.reorder.edgeOffset(this.keyForWork(), false) })
+          .attributeModifier(this.rigActive ? this.cell.rig.badge : undefined)
+          .hitTestBehavior(HitTestMode.None)
         }
         if (!(this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) && !isFeedOverlay(this.cardMode)) {
           Stack({ alignContent: Alignment.TopEnd }) {
@@ -725,13 +731,15 @@ export struct GalleryFeedCard {
         .attributeModifier(this.cell.rig.pages)
         .hitTestBehavior(HitTestMode.None)
       if (this.ink.favorite) {
-        SymbolGlyph($r('sys.symbol.heart_fill'))
-          .fontSize(this.cell.rig.baseFavSize)
-          .fontColor([this.gallery.favcat.length > 0 ?
-            EhConstants.favCatColor(this.gallery.favcat) : ThemeConstants.FAV_HEART_DEFAULT])
-          .position({ x: this.cell.rig.favorite.baseX, y: this.cell.rig.favorite.baseY })
-          .attributeModifier(this.cell.rig.favorite)
-          .hitTestBehavior(HitTestMode.None)
+        Stack({ alignContent: Alignment.TopStart }) {
+          SymbolGlyph($r('sys.symbol.heart_fill'))
+            .fontSize(this.cell.rig.baseFavSize)
+            .fontColor([this.gallery.favcat.length > 0 ?
+              EhConstants.favCatColor(this.gallery.favcat) : ThemeConstants.FAV_HEART_DEFAULT])
+        }
+        .position({ x: this.cell.rig.favorite.baseX, y: this.cell.rig.favorite.baseY })
+        .attributeModifier(this.cell.rig.favorite)
+        .hitTestBehavior(HitTestMode.None)
       }
       if (this.ink.language) {
         Text(this.gallery.translated)
@@ -761,21 +769,24 @@ export struct GalleryFeedCard {
         .hitTestBehavior(HitTestMode.None)
     }
     if (this.ink.rating) {
-      if (this.ink.regular > 0 || this.cardMode === ListMode.WATERFALL) {
-        SymbolGlyph($r('sys.symbol.star_fill'))
-          .fontSize(this.cell.rig.baseStarSize)
-          .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
-          .position({ x: this.cell.rig.ratingRegular.baseX, y: this.cell.rig.ratingRegular.baseY })
-          .attributeModifier(this.cell.rig.ratingRegular)
-          .hitTestBehavior(HitTestMode.None)
+      if (this.cell.rig.hasStar) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          SymbolGlyph($r('sys.symbol.star_fill'))
+            .fontSize(this.cell.rig.baseStarSize)
+            .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
+        }
+        .position({ x: this.cell.rig.ratingRegular.baseX, y: this.cell.rig.ratingRegular.baseY })
+        .attributeModifier(this.cell.rig.ratingRegular)
+        .hitTestBehavior(HitTestMode.None)
       }
-      if (this.cell.rig.isListFlight || this.ink.simple > 0 || this.cardMode === ListMode.SIMPLE_LIST ||
-        this.cardMode === ListMode.LIST) {
-        RatingStars({ rating: this.gallery.ratingFallBack, colorRating: this.gallery.colorRating,
-          starSize: this.cell.rig.baseStarSize })
-          .position({ x: this.cell.rig.ratingRow.baseX, y: this.cell.rig.ratingRow.baseY })
-          .attributeModifier(this.cell.rig.ratingRow)
-          .hitTestBehavior(HitTestMode.None)
+      if (this.ink.simple + this.ink.list > 0) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          RatingStars({ rating: this.gallery.ratingFallBack, colorRating: this.gallery.colorRating,
+            starSize: this.cell.rig.baseStarSize })
+        }
+        .position({ x: this.cell.rig.ratingRow.baseX, y: this.cell.rig.ratingRow.baseY })
+        .attributeModifier(this.cell.rig.ratingRow)
+        .hitTestBehavior(HitTestMode.None)
       }
     }
     if (this.ink.value) {
@@ -968,7 +979,9 @@ export struct GalleryFeedCard {
         .position({ x: this.ink.metaX, y: this.ink.metaY - this.captionGap() })
         .hitTestBehavior(HitTestMode.None)
       } else if (this.simple()) {
-        GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
+        Stack({ alignContent: Alignment.TopStart }) {
+          GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
+        }
           .width(Math.max(0, this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth))
           .backgroundColor(this.cell.inMotion && !this.selected() ?
             $r('sys.color.ohos_id_color_sub_background') : Color.Transparent)

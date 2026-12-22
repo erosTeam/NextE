@@ -495,40 +495,42 @@ export struct EhThumbnail {
           this.coverBackgroundLayer()
         }
         this.cachedCoverRatioLayer()
-        EhImageKnifeImage({
-          src: EhConstants.cdnThumb(this.url),
-          // The native ContentSlot fills its host. Feed geometry changes
-          // only at the surface carrying the zoom, not via two nested
-          // V2 parameter updates underneath the already resized clip.
-          widthValue: this.feedSlot ? '100%' : this.coverRatioSurfaceWidth(),
-          heightValue: this.feedSlot ? '100%' : this.coverRatioSurfaceHeight(),
-          objectFit: this.coverRatioSurfaceObjectFit(),
-          radius: this.feedSlot ? 0 : this.radius,
-          contentTransition: ContentTransitionType.OPACITY,
-          maxRetries: THUMBNAIL_MAX_RETRIES,
-          retryDelayMs: THUMBNAIL_RETRY_DELAY_MS,
-          settleTimeoutMs: THUMBNAIL_SETTLE_TIMEOUT_MS,
-          connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
-          readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
-          reloadToken: this.reloadToken,
-          retainBitmap: this.retainCoverBitmap,
-          onComplete: () => {
-            this.loaded = true
-            this.onCoverReady()
-            this.failed = false
-          },
-          onError: () => {
-            this.loaded = true
-            this.onCoverFailed()
-            this.failed = true
-          },
-        })
+        Stack({ alignContent: Alignment.Center }) {
+          EhImageKnifeImage({
+            src: EhConstants.cdnThumb(this.url),
+            // The native ContentSlot fills its host. Feed geometry changes
+            // only at the surface carrying the zoom, not via two nested
+            // V2 parameter updates underneath the already resized clip.
+            widthValue: this.feedSlot ? '100%' : this.coverRatioSurfaceWidth(),
+            heightValue: this.feedSlot ? '100%' : this.coverRatioSurfaceHeight(),
+            objectFit: this.coverRatioSurfaceObjectFit(),
+            radius: this.feedSlot ? 0 : this.radius,
+            contentTransition: ContentTransitionType.OPACITY,
+            maxRetries: THUMBNAIL_MAX_RETRIES,
+            retryDelayMs: THUMBNAIL_RETRY_DELAY_MS,
+            settleTimeoutMs: THUMBNAIL_SETTLE_TIMEOUT_MS,
+            connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
+            readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
+            reloadToken: this.reloadToken,
+            retainBitmap: this.retainCoverBitmap,
+            onComplete: () => {
+              this.loaded = true
+              this.onCoverReady()
+              this.failed = false
+            },
+            onError: () => {
+              this.loaded = true
+              this.onCoverFailed()
+              this.failed = true
+            },
+          })
+            .id(this.surfaceId)
+        }
           .width(this.feedSlot ? (this.feedRigActive ? this.feedBaseImageWidth : this.coverRatioSurfaceWidth()) : undefined)
           .height(this.feedSlot ? (this.feedRigActive ? this.feedBaseImageHeight : this.coverRatioSurfaceHeight()) : undefined)
           .scale(this.feedSlot && this.feedRigActive ? undefined : { x: this.feedZoom(), y: this.feedZoom() })
           .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
           .attributeModifier(this.feedSlot && this.feedRigActive ? this.feedImageUpdater : undefined)
-          .id(this.surfaceId)
         this.coverOverlay()
       }
       // Both feed dimensions come from the same real cover slot. Never

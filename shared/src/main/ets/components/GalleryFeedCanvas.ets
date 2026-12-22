@@ -10,7 +10,7 @@ import { connectGalleryListReorder, ReorderRect } from '../state/GalleryListReor
 import { UserTagSignal } from '../state/UserTagSignal'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { MotionPolicy, appMotion } from '../state/MotionSettings'
-import { CaptionField, FeedAnchor, FeedBox, feedInk, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside } from '../state/GalleryFeedPlane'
+import { CaptionField, FeedAnchor, FeedBox, feedInk, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside, feedSameSlot } from '../state/GalleryFeedPlane'
 import { galleryCompactCoverRatio, galleryClampedCoverRatio, galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
 import { isUserScrollSource } from '../utils/ScrollUserInput'
 import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption, measureTitleRuns, TitleRunPairCache } from './GalleryFeedCard'
@@ -26,6 +26,11 @@ import { CardEmptyState } from './PageState'
 import { LoadingFooter } from './LoadingFooter'
 import { PullRefresh, PullRefreshController } from './PullRefresh'
 import { WATERFALL_TAG_STRIP_HEIGHT } from './GalleryWaterfallCard'
+
+// After a flight the cards return to their static layout a few per frame, and new
+// offscreen prefetch cards mount at most this many per frame while the canvas rests.
+const SETTLE_RELEASE_BATCH: number = 3
+const PREFETCH_MOUNT_BATCH: number = 2
 
 class FeedClock extends FrameCallback {
   private tick: (time: number) => void
@@ -77,6 +82,10 @@ export struct GalleryFeedCanvas {
   private lastPopulation: number = -1
   private reorder = connectGalleryListReorder()
   @Local private leaving: FeedCell[] = []
+  // Cards still holding their final rig pose after a flight, released a few per frame.
+  private settling: FeedCell[] = []
+  private prefetchPending: boolean = false
+  private settledThisFrame: number = 0
   @Local private cells: FeedCell[] = []
   @Local private extent: number = 1
   @Local private footer: number = 0
@@ -161,16 +170,63 @@ export struct GalleryFeedCanvas {
   }
 
   private resetAllRigs(settleBoxes?: Map<string, FeedBox>): void {
+    this.settling = []
+    this.prefetchPending = false
     for (const cell of this.cells) {
       const end = settleBoxes?.get(cell.id) ?? cell.rig.liveBox
       if (end && cell.box !== end) cell.box = end
-      cell.flightBox = undefined
-      if (cell.rig.active) {
-        cell.rig.reset()
-        cell.rigEpoch++
-      }
-      if (cell.inMotion) cell.inMotion = false
+      this.releaseCell(cell)
     }
+  }
+
+  private releaseCell(cell: FeedCell): void {
+    cell.flightBox = undefined
+    if (cell.rig.active) {
+      cell.rig.reset()
+      cell.rigEpoch++
+    }
+    if (cell.inMotion) cell.inMotion = false
+  }
+
+  // Any scroll, relayout or new flight first returns every held card at once.
+  // The caller's own window publication decides what to mount next.
+  private finishSettle(): void {
+    this.prefetchPending = false
+    if (!this.settling.length) return
+    const held = this.settling
+    this.settling = []
+    for (const cell of held) {
+      const end = this.plane?.boxes.get(cell.id)
+      if (end && cell.box !== end) cell.box = end
+      this.releaseCell(cell)
+    }
+  }
+
+  private restorePrefetch(batch: number): void {
+    this.prefetchPending = false
+    this.window(undefined, this.viewportHeight, false, false, batch)
+  }
+
+  private settleStep(): void {
+    if (!this.mounted) return
+    while (this.settling.length && this.settledThisFrame < SETTLE_RELEASE_BATCH) {
+      const cell = this.settling.shift()!
+      const end = this.plane?.boxes.get(cell.id)
+      if (end && cell.box !== end) cell.box = end
+      this.releaseCell(cell)
+      this.settledThisFrame++
+    }
+    if (this.settling.length) {
+      const revision = this.revision
+      this.getUIContext().postFrameCallback(new FeedClock((): void => {
+        if (this.mounted && revision === this.revision && this.settling.length) {
+          this.settledThisFrame = 0
+          this.settleStep()
+        }
+      }))
+      return
+    }
+    if (this.prefetchPending) this.restorePrefetch(PREFETCH_MOUNT_BATCH)
   }
 
   private cancel(preserveRigs: boolean = false): void {
@@ -261,8 +317,11 @@ export struct GalleryFeedCanvas {
     if (start.ink && !mixedStart.ink) mixedStart.ink = start.ink
     const staleRigMode = reuseExtents && start.mode === end.mode && !start.travelling &&
       cell.rig.rigMode.length > 0 && cell.rig.rigMode !== end.mode
+    // A list or simple row always carries the rating cluster, so only the raw
+    // endpoints can tell whether the waterfall end really owns the single star.
+    const starEnds = !!((si?.rating && si.regular > 0) || (ei?.rating && ei.regular > 0))
     const shapeChanged = cell.rig.arm(mixedStart, end, selected, cardBg, palette, metrics,
-      reuseExtents && !staleRigMode)
+      reuseExtents && !staleRigMode, starEnds)
     cell.rig.apply(mixedStart)
     cell.rig.liveBox = start
     cell.flightBox = mixedStart
@@ -355,6 +414,19 @@ export struct GalleryFeedCanvas {
     if (box.mode === ListMode.WATERFALL) ink.y += line(T.FONT_SIZE_CAPTION)
     if (box.mode === ListMode.WATERFALL_COMPACT) ink.y -= h
     if (box.mode === ListMode.GRID) ink.y += Math.max(0, (T.GALLERY_GRID_TITLE_HEIGHT - h) / 2)
+        // One native readback per card, shared by every field below.
+        const nodeKey = this.scope + ':' + row.gid
+        let cardX = Number.NaN
+        let cardY = 0
+        let cardW = 0
+        const item = (): boolean => {
+          if (!Number.isNaN(cardX)) return cardW > 0
+          const card = ui.getComponentUtils().getRectangleById(nodeKey + ':item')
+          cardX = ui.px2vp(card.windowOffset.x)
+          cardY = ui.px2vp(card.windowOffset.y)
+          cardW = ui.px2vp(card.size.width)
+          return cardW > 0
+        }
     if (!isFeedOverlay(box.mode)) {
       const simple = box.mode === ListMode.SIMPLE_LIST
       const grid = box.mode === ListMode.GRID
@@ -390,14 +462,12 @@ export struct GalleryFeedCanvas {
         if (measured) return { x: measured.x + box.textX, y: measured.y + box.textY, size: font, alpha: 1 }
         if (live) {
           try {
-            const nodes = ui.getComponentUtils()
-            const key = this.scope + ':' + row.gid
-            const card = nodes.getRectangleById(key + ':item')
-            const field = nodes.getRectangleById(name === 'author' ?
-              this.scope + '-' + box.mode + '-' + row.gid + '-cover-uploader' : key + ':' + name)
-            if (field.size.width > 0 && field.size.height > 0 && card.size.width > 0) {
-              x = ui.px2vp(field.windowOffset.x - card.windowOffset.x)
-              y = ui.px2vp(field.windowOffset.y - card.windowOffset.y) +
+            const hasItem = item()
+            const field = ui.getComponentUtils().getRectangleById(name === 'author' ?
+              this.scope + '-' + box.mode + '-' + row.gid + '-cover-uploader' : nodeKey + ':' + name)
+            if (field.size.width > 0 && field.size.height > 0 && hasItem) {
+              x = ui.px2vp(field.windowOffset.x) - cardX
+              y = ui.px2vp(field.windowOffset.y) - cardY +
                 (grid && name === 'date' ? (ui.px2vp(field.size.height) - lineHeight) / 2 : 0)
             }
           } catch (_) {
@@ -472,12 +542,11 @@ export struct GalleryFeedCanvas {
     }
     if (!live) return
     try {
-      const nodes = ui.getComponentUtils()
-      const item = nodes.getRectangleById(this.scope + ':' + row.gid + ':item')
-      const title = nodes.getRectangleById(this.scope + '-' + box.mode + '-' + row.gid + '-cover-heading')
-      if (title.size.width <= 0 || title.size.height <= 0 || item.size.width <= 0) return
-      ink.x = ui.px2vp(title.windowOffset.x - item.windowOffset.x)
-      ink.y = ui.px2vp(title.windowOffset.y - item.windowOffset.y) + (box.mode === ListMode.GRID ?
+      const hasItem = item()
+      const title = ui.getComponentUtils().getRectangleById(this.scope + '-' + box.mode + '-' + row.gid + '-cover-heading')
+      if (title.size.width <= 0 || title.size.height <= 0 || !hasItem) return
+      ink.x = ui.px2vp(title.windowOffset.x) - cardX
+      ink.y = ui.px2vp(title.windowOffset.y) - cardY + (box.mode === ListMode.GRID ?
         Math.max(0, (ui.px2vp(title.size.height) - h) / 2) : 0)
       ink.width = ui.px2vp(title.size.width)
     } catch (_) {
@@ -592,6 +661,7 @@ export struct GalleryFeedCanvas {
 
   private relayout(animate: boolean, anchor?: FeedAnchor, measurement: boolean = false): void {
     if (!this.mounted || this.viewportWidth <= 0 || this.viewportHeight <= 0) return
+    this.finishSettle()
     this.pendingMeasure = false
     const before = this.current()
     const old = this.scrollY
@@ -663,9 +733,13 @@ export struct GalleryFeedCanvas {
       this.scrollY = offset
       this.extent = next.height
       this.footer = next.footer
-      // Prefetched rows are not painted endpoints (R74 f19–22).
-      this.window(origins, outgoing || (!superseded && this.leaving.length > 0) ? 0 : this.viewportHeight,
-        inPlaceReversal)
+      // Prefetched rows are not painted endpoints (R74 f19–22). During play,
+      // mount only the viewport and the cards already in flight.
+      this.window(origins, play || outgoing || (!superseded && this.leaving.length > 0) ? 0 : this.viewportHeight,
+        inPlaceReversal, play, this.moving ? 0 : PREFETCH_MOUNT_BATCH)
+      // Arm in the same transaction: ArkUI builds frame 0 once, directly with
+      // rigActive=true (no bare target flash, no second full-tree rebuild).
+      if (play && !resume) this.armWindow(origins, next, offset, interrupted)
       if (superseded) this.clearLeaving()
       if (reorder) {
         // Capture this batch only. A superseded spring must not release newer cards.
@@ -747,10 +821,34 @@ export struct GalleryFeedCanvas {
     else if (play) this.play(next, origins, interrupted, modeChanged)
   }
 
+  // Every retained cell of the new window starts the flight from its own
+  // compensated origin. Offscreen deferred cards leave the rig so they can
+  // never stay painted at a pre-scroll coordinate.
+  private armWindow(origins: Map<string, FeedBox>, next: FeedPlane, offset: number, interrupted: boolean): void {
+    for (const cell of this.cells) {
+      const id = cell.id
+      const from = origins.get(id)
+      const end = next.boxes.get(id)
+      if (!from || !end) continue
+      if (!cell.focused && feedOutside(from, end, offset, offset + this.viewportHeight)) {
+        if (cell.rig.active) {
+          cell.rig.reset()
+          cell.rigEpoch++
+        }
+        if (cell.box !== from) cell.box = from
+        continue
+      }
+      this.armCellRig(cell, from, end, this.feed.rows.get(id), interrupted && cell.rig.active)
+    }
+  }
+
+  // batch > 0 mounts at most that many new offscreen cells per frame while the
+  // canvas rests and defers the rest to the next frames.
   private window(origins?: Map<string, FeedBox>, reserve: number = this.viewportHeight,
-    preserveLiveBoxes: boolean = false): void {
+    preserveLiveBoxes: boolean = false, skipNewOffscreen: boolean = false, batch: number = 0): void {
     const plane = this.plane
     if (!plane) return
+    if (this.settling.length) this.finishSettle()
     const ids = plane.window(this.scrollY, this.viewportHeight, reserve)
     if (origins) origins.forEach((_box: FeedBox, id: string): void => {
       if (ids.indexOf(id) < 0) ids.push(id)
@@ -760,17 +858,32 @@ export struct GalleryFeedCanvas {
     for (const cell of this.leaving) existing.set(cell.id, cell)
     for (const cell of this.cells) existing.set(cell.id, cell)
     const cells: FeedCell[] = []
+    const revision = this.revision
+    let fresh = 0
+    let deferred = false
     for (const id of ids) {
       const end = plane.boxes.get(id)!
       const box = origins?.get(id) ?? end
+      const prev = existing.get(id)
+      if (skipNewOffscreen && !prev && !(this.moving && this.anchor?.id === id) &&
+        feedOutside(box, end, this.scrollY, this.scrollY + this.viewportHeight)) {
+        continue
+      }
+      // Visible newcomers always mount now; only offscreen prefetch waits.
+      if (batch > 0 && !prev && fresh >= batch &&
+        feedOutside(box, end, this.scrollY, this.scrollY + this.viewportHeight)) {
+        deferred = true
+        continue
+      }
+      if (batch > 0 && !prev) fresh++
       const row = this.feed.rows.get(id)!
-      const cell = existing.get(id) ?? new FeedCell(id, box, this.shape + id, row)
+      const cell = prev ?? new FeedCell(id, box, this.shape + id, row)
       cell.row = row
       if (cell.leaving) {
         this.reorder.restoreDeparture(this.scope + ':' + id)
         cell.leaving = false
       }
-      if (!preserveLiveBoxes && cell.box !== box) cell.box = box
+      if (!preserveLiveBoxes && cell.box !== box && (this.moving || !feedSameSlot(cell.box, box))) cell.box = box
       if (preserveLiveBoxes) cell.rig.liveBox = box
       if (cell.inMotion !== this.moving) cell.inMotion = this.moving
       const focused = this.moving && this.anchor?.id === id
@@ -782,6 +895,15 @@ export struct GalleryFeedCanvas {
       this.cells = cells
     }
     if (!this.moving) this.report()
+    if (deferred) {
+      // Obsolete once anything else republished the window (it restores its own reserve).
+      const scheduled = this.cells
+      this.getUIContext().postFrameCallback(new FeedClock((): void => {
+        if (this.mounted && !this.moving && this.revision === revision && this.cells === scheduled) {
+          this.window(undefined, reserve, false, false, batch)
+        }
+      }))
+    }
   }
 
   private report(): void {
@@ -814,7 +936,7 @@ export struct GalleryFeedCanvas {
     let first = -1
     let rank = 0
     const delays = this.cells.map((cell: FeedCell): number => {
-      const box = cell.box
+      const box = origins.get(cell.id) ?? cell.rig.liveBox ?? cell.box
       const target = next.boxes.get(cell.id)!
       const visible = (value: FeedBox): boolean =>
         value.y < this.scrollY + this.viewportHeight && value.y + value.height > this.scrollY
@@ -861,30 +983,31 @@ export struct GalleryFeedCanvas {
     const classify = (): void => {
       for (const cell of this.cells) {
         const id = cell.id
-        if (!cell.focused && feedOutside(origins.get(id)!, next.boxes.get(id)!,
+        const from = origins.get(id)!
+        const end = next.boxes.get(id)!
+        if (!cell.focused && feedOutside(from, end,
           this.scrollY, this.scrollY + this.viewportHeight)) {
           offstage.delete(id)
           deferred.add(id)
+          // Never leave an offscreen deferred card stranded at a stale pre-scroll rig coordinate.
+          if (cell.rig.active) {
+            cell.rig.reset()
+            cell.rigEpoch++
+          }
+          if (cell.box !== from) cell.box = from
         } else if (deferred.delete(id) || offstage.delete(id)) {
           // Scrolling may expose a retained node between spring ticks.
-          const from = origins.get(id)!
-          const end = next.boxes.get(id)!
           const row = this.feed.rows.get(id)
           if (row && !end.ink && (from.travelling || from.mode !== end.mode)) this.measureFlight(from, end, row)
           const live = pose(id)
           this.armCellRig(cell, live, end, row, interrupted && cell.rig.active)
+        } else if (!cell.rig.active) {
+          const row = this.feed.rows.get(id)
+          this.armCellRig(cell, from, end, row, interrupted && cell.rig.active)
         }
       }
     }
     classify()
-    // Arm all currently non-deferred cells once so animation ticks never touch @Trace cell.box.
-    for (const cell of this.cells) {
-      if (deferred.has(cell.id)) continue
-      const from = origins.get(cell.id)!
-      const end = next.boxes.get(cell.id)!
-      const row = this.feed.rows.get(cell.id)
-      this.armCellRig(cell, from, end, row, interrupted && cell.rig.active)
-    }
     this.viewportMoved = classify
     this.retarget = (plane: FeedPlane, live: Map<string, FeedBox>): void => {
       retargets++
@@ -990,10 +1113,17 @@ export struct GalleryFeedCanvas {
         this.getUIContext().postFrameCallback(new FeedClock(tick))
         return
       }
-      this.resetAllRigs(next.boxes)
-      this.cancel()
-      this.window()
+      if (this.moving) this.reorder.releaseHold()
+      this.cancel(true)
+      this.moving = false
       this.onLayoutSettled()
+      // The cards already rest at their final pose. They return to the static
+      // layout a few per frame instead of one long rebuild, then the prefetch
+      // window returns the same way instead of one synchronous three-screen build.
+      this.settling = this.cells.filter((cell: FeedCell): boolean => cell.rig.active || cell.inMotion)
+      this.prefetchPending = true
+      this.settledThisFrame = 0
+      this.settleStep()
     }
     this.getUIContext().postFrameCallback(new FeedClock(tick))
   }
@@ -1050,6 +1180,7 @@ export struct GalleryFeedCanvas {
     const y = this.scroller.currentOffset().yOffset
     if (y !== this.scrollY) {
       this.stopPendingReorder()
+      this.finishSettle()
       this.scrollY = y
       if (this.moving) {
         this.anchor = undefined
