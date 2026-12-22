@@ -470,6 +470,19 @@ export struct GalleryFeedCard {
     return this.grid() || this.wall() ? ThemeConstants.GALLERY_GRID_CARD_RADIUS : ThemeConstants.RADIUS_CARD
   }
 
+  // At rest the card clips the left pair in a list and the top pair in
+  // waterfall. Those edges separate in flight (R119 1132). Carry exactly
+  // those corners on the cover itself, including its fill and badges. The
+  // original inner thumbnail still rounds its own bottom edge separately.
+  private coverCorners(): BorderRadiuses | number {
+    if (!this.headingMoving || !this.ink.list || !this.ink.regular) {
+      return this.grid() ? ThemeConstants.THUMB_RADIUS : 0
+    }
+    const left = ThemeConstants.RADIUS_MD * this.ink.list
+    const top = ThemeConstants.RADIUS_CARD * this.ink.regular
+    return { topLeft: left + top, topRight: top, bottomLeft: left, bottomRight: 0 }
+  }
+
   // The slot is measured by the real row/column. The image remains its first child in
   // all six layouts. The thumbnail's clip resizes independently of the row measure.
   @Builder
@@ -523,7 +536,8 @@ export struct GalleryFeedCard {
     .width(this.cell.box.coverWidth)
     .height(this.cell.box.coverHeight)
     .backgroundColor(this.splitSurface() ? this.cardColor() : Color.Transparent)
-    .borderRadius(this.grid() ? ThemeConstants.THUMB_RADIUS : 0)
+    .borderRadius(this.coverCorners())
+    .clip(this.headingMoving && this.ink.list > 0 && this.ink.regular > 0)
     .id(this.grid() ? this.source() : this.keyForWork() + ':cover')
     .visibility(this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
     .attributeModifier(this.reorder.coverModifierFor(this.keyForWork(), 0))
