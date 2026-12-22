@@ -112,6 +112,10 @@ export class EhGallery {
     this.favoriteUploaderLookup = lookup
   }
 
+  hasFavoriteUploaderLookup(): boolean {
+    return this.favoriteUploaderLookup !== undefined
+  }
+
   displayUploader(): string {
     const name: string = this.uploader.trim()
     if (name.length > 0) {
