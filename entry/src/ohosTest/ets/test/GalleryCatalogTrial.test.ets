@@ -1115,6 +1115,7 @@ export default function galleryCatalogTrial(): void {
     suite !== 'GallerySearchGridTrial' && suite !== 'GallerySearchWaterfallTrial') return
   try {
     path = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir + '/' + suite + '-c46.txt'
+    if (fileIo.accessSync(path) || fileIo.accessSync(path + '.band')) throw new Error('existing trial result')
     mark(1)
     describe(suite, () => {
       afterAll(reportCounts)

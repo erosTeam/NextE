@@ -421,10 +421,7 @@ export default function galleryPinchColumnMotionTest(): void {
         // 24vp threshold (unit explicit): 24 * density px. Never compare px with vp.
         expect(Math.abs(movedVp) <= 24).assertTrue()
       } finally {
-        // The test never writes product preferences: the only persisted write is the product's own
-        // pinch release (ListModeSettings.setColumnWidth inside the EntryAbility context). Restore
-        // only in-memory state; run these trials only in an isolated environment where that product
-        // write cannot touch user data.
+        // The gesture writes only to the process overlay. Restore the in-memory selection.
         presentation.mode = originalMode
         for (let w = 0; w < widthModes.length; w++) {
           presentation.setWidthFor(widthModes[w], originalByMode[w])
@@ -1122,6 +1119,7 @@ async function runPinchSequenceTrial(mode: string, control: boolean, measureWind
   let prefsCtx: common.Context = appContext
   const resultPath: string = `${appContext.cacheDir}/` +
     `${mode === ListMode.GRID ? 'pinch-grid-sequence-result.txt' : 'pinch-sequence-result.txt'}`
+  if (fileIo.accessSync(resultPath)) throw new Error('existing trial result')
   const lines: string[] = []
   const stats = measureWindow ? new FeedWindowMetrics() : undefined
   const rec = (line: string): void => {
@@ -1442,10 +1440,7 @@ async function runPinchSequenceTrial(mode: string, control: boolean, measureWind
     connectGalleryListReorder().feedTick = undefined
     connectGalleryListReorder().feedSample = undefined
     connectGalleryListReorder().feedCommit = undefined
-    // The test NEVER writes or restores product preferences: the only persisted width write is the
-    // product's own pinch release (ListModeSettings.setColumnWidth in the EntryAbility context).
-    // Restore only the in-memory mode/profile selection and log the read-only end state. These
-    // trials are only valid in a truly isolated environment (no user data in the product prefs).
+    // The real pinch release is isolated before launch, including late callbacks.
     presentation.mode = originalMode
     let pi: number = 0
     if (originalDisplay.length > 0) {
@@ -1481,6 +1476,7 @@ export function galleryPinchPrefsVerifyTest(): void {
       const appCtx: common.Context = delegator.getAppContext()
       let prefsCtx: common.Context = appCtx
       const outPath: string = `${appCtx.cacheDir}/pinch-prefs-verify.txt`
+      if (fileIo.accessSync(outPath)) throw new Error('existing trial result')
       const presentation = connectListMode()
       const lines: string[] = []
       const rec = (line: string): void => {
@@ -1585,6 +1581,7 @@ export function galleryPinchTopTest(): void {
       const appContext: common.Context = delegator.getAppContext()
       let prefsCtx: common.Context = appContext
       const resultPath: string = `${appContext.cacheDir}/pinch-top-result.txt`
+      if (fileIo.accessSync(resultPath)) throw new Error('existing trial result')
       const lines: string[] = []
       const rec = (line: string): void => {
         lines.push(line)
@@ -1919,6 +1916,7 @@ async function runMenuSwitchTrial(control: boolean, measureWindow: boolean): Pro
   const driver = Driver.create()
   const appContext: common.Context = delegator.getAppContext()
   const resultPath: string = `${appContext.cacheDir}/pinch-menu-switch-result.txt`
+  if (fileIo.accessSync(resultPath)) throw new Error('existing trial result')
   const lines: string[] = []
   const stats = measureWindow ? new FeedWindowMetrics() : undefined
   const rec = (line: string): void => {
@@ -2167,6 +2165,7 @@ async function runInterruptTrial(mode: string): Promise<void> {
   const driver = Driver.create()
   const appContext: common.Context = delegator.getAppContext()
   const resultPath: string = `${appContext.cacheDir}/pinch-interrupt-result.txt`
+  if (fileIo.accessSync(resultPath)) throw new Error('existing trial result')
   const lines: string[] = []
   const rec = (line: string): void => {
     lines.push(line)
