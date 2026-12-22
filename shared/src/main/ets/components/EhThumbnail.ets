@@ -448,8 +448,6 @@ export struct EhThumbnail {
     if (this.cachedCover !== undefined && (!this.feedSlot || !this.loaded || this.failed)) {
       if (this.feedSlot) {
         Image(this.cachedCover)
-          .width(this.feedRigActive ? this.feedBaseImageWidth : this.coverRatioSurfaceWidth())
-          .height(this.feedRigActive ? this.feedBaseImageHeight : this.coverRatioSurfaceHeight())
           .objectFit(ImageFit.Cover)
           .borderRadius(0)
           .opacity(this.transitionForegroundOpacity())
@@ -507,42 +505,71 @@ export struct EhThumbnail {
           this.coverBackgroundLayer()
         }
         this.cachedCoverRatioLayer()
-        Stack({ alignContent: Alignment.Center }) {
-          EhImageKnifeImage({
-            src: EhConstants.cdnThumb(this.url),
-            // The native ContentSlot fills its host. Feed geometry changes
-            // only at the surface carrying the zoom, not via two nested
-            // V2 parameter updates underneath the already resized clip.
-            widthValue: this.feedSlot ? '100%' : this.coverRatioSurfaceWidth(),
-            heightValue: this.feedSlot ? '100%' : this.coverRatioSurfaceHeight(),
-            objectFit: this.coverRatioSurfaceObjectFit(),
-            radius: this.feedSlot ? 0 : this.radius,
-            contentTransition: ContentTransitionType.OPACITY,
-            maxRetries: THUMBNAIL_MAX_RETRIES,
-            retryDelayMs: THUMBNAIL_RETRY_DELAY_MS,
-            settleTimeoutMs: THUMBNAIL_SETTLE_TIMEOUT_MS,
-            connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
-            readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
-            reloadToken: this.reloadToken,
-            retainBitmap: this.retainCoverBitmap,
-            onComplete: () => {
-              this.loaded = true
-              this.onCoverReady()
-              this.failed = false
-            },
-            onError: () => {
-              this.loaded = true
-              this.onCoverFailed()
-              this.failed = true
-            },
-          })
-            .id(this.surfaceId)
+        if (this.feedSlot) {
+          Stack({ alignContent: Alignment.Center }) {
+            EhImageKnifeImage({
+              src: EhConstants.cdnThumb(this.url),
+              // The native ContentSlot fills its host. Size, translate, and scale
+              // are owned exclusively by feedImageUpdater with zero declarative competition.
+              widthValue: '100%',
+              heightValue: '100%',
+              objectFit: this.coverRatioSurfaceObjectFit(),
+              radius: 0,
+              contentTransition: ContentTransitionType.OPACITY,
+              maxRetries: THUMBNAIL_MAX_RETRIES,
+              retryDelayMs: THUMBNAIL_RETRY_DELAY_MS,
+              settleTimeoutMs: THUMBNAIL_SETTLE_TIMEOUT_MS,
+              connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
+              readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
+              reloadToken: this.reloadToken,
+              retainBitmap: this.retainCoverBitmap,
+              onComplete: () => {
+                this.loaded = true
+                this.onCoverReady()
+                this.failed = false
+              },
+              onError: () => {
+                this.loaded = true
+                this.onCoverFailed()
+                this.failed = true
+              },
+            })
+              .id(this.surfaceId)
+          }
+            .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
+            .attributeModifier(this.feedImageUpdater)
+        } else {
+          Stack({ alignContent: Alignment.Center }) {
+            EhImageKnifeImage({
+              src: EhConstants.cdnThumb(this.url),
+              widthValue: this.coverRatioSurfaceWidth(),
+              heightValue: this.coverRatioSurfaceHeight(),
+              objectFit: this.coverRatioSurfaceObjectFit(),
+              radius: this.radius,
+              contentTransition: ContentTransitionType.OPACITY,
+              maxRetries: THUMBNAIL_MAX_RETRIES,
+              retryDelayMs: THUMBNAIL_RETRY_DELAY_MS,
+              settleTimeoutMs: THUMBNAIL_SETTLE_TIMEOUT_MS,
+              connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
+              readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
+              reloadToken: this.reloadToken,
+              retainBitmap: this.retainCoverBitmap,
+              onComplete: () => {
+                this.loaded = true
+                this.onCoverReady()
+                this.failed = false
+              },
+              onError: () => {
+                this.loaded = true
+                this.onCoverFailed()
+                this.failed = true
+              },
+            })
+              .id(this.surfaceId)
+          }
+            .scale({ x: this.feedZoom(), y: this.feedZoom() })
+            .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
         }
-          .width(this.feedSlot ? (this.feedRigActive ? this.feedBaseImageWidth : this.coverRatioSurfaceWidth()) : undefined)
-          .height(this.feedSlot ? (this.feedRigActive ? this.feedBaseImageHeight : this.coverRatioSurfaceHeight()) : undefined)
-          .scale(this.feedSlot ? undefined : { x: this.feedZoom(), y: this.feedZoom() })
-          .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
-          .attributeModifier(this.feedSlot ? this.feedImageUpdater : undefined)
         Stack({ alignContent: Alignment.Center }) {
           this.coverOverlay()
         }

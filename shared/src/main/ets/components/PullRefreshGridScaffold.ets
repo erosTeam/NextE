@@ -3,7 +3,7 @@ import { FrameCallback } from '@kit.ArkUI'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { PullRefresh, PullRefreshController } from './PullRefresh'
 import { connectLayoutSafeArea, LayoutSafeAreaState } from '../state/LayoutSafeAreaState'
-import { connectListMode, ListModeState } from '../state/ListModeState'
+import { connectListMode, ListMode, ListModeState } from '../state/ListModeState'
 import { ListModeSettings } from '../settings/ListModeSettings'
 import { galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
 import { LoadingFooter } from './LoadingFooter'
@@ -32,18 +32,22 @@ const PINCH_ANCHOR_MAX_FRAMES: number = 32
 class GridMotionCacheModifier implements AttributeModifier<GridAttribute> {
   private readonly state: GalleryListReorderState | undefined
   private readonly columnsFn: () => number
+  private readonly minCachedRows: number
 
-  constructor(state: GalleryListReorderState | undefined, columnsFn: () => number) {
+  constructor(state: GalleryListReorderState | undefined, columnsFn: () => number, minCachedRows: number = 0) {
     this.state = state
     this.columnsFn = columnsFn
+    this.minCachedRows = minCachedRows
   }
 
   applyNormalAttribute(node: GridAttribute): void {
-    if (this.state === undefined) return
-    const held: number = this.state.heldItems
+    if (this.state === undefined && this.minCachedRows <= 0) return
+    const held: number = this.state !== undefined ? this.state.heldItems : 0
     if (held > 0) {
       const cols: number = Math.max(1, this.columnsFn())
-      node.cachedCount(Math.max(3, Math.ceil(held / cols)), true)
+      node.cachedCount(Math.max(this.minCachedRows, 3, Math.ceil(held / cols)), true)
+    } else if (this.minCachedRows > 0) {
+      node.cachedCount(this.minCachedRows, true)
     } else {
       node.cachedCount(3, false)
     }
@@ -183,7 +187,11 @@ export struct PullRefreshGridScaffold {
         this.BottomSpacer()
       }
       .columnsTemplate(this.columnsTemplate())
-      .attributeModifier(new GridMotionCacheModifier(this.reorderMotion, (): number => this.currentColumns()))
+      .attributeModifier(new GridMotionCacheModifier(
+        this.reorderMotion,
+        (): number => this.currentColumns(),
+        this.pinchModeKey === ListMode.THUMBNAIL_GRID ? 12 : 0,
+      ))
       .columnsGap(this.gap)
       .rowsGap(this.gap)
       .enableScrollInteraction(this.scrollEnabled)

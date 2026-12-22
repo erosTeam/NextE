@@ -76,6 +76,7 @@ class ThumbnailMotionFrame extends FrameCallback {
  */
 export class ThumbnailGridItemUpdater extends AttributeUpdater<CommonAttribute> {
   hasTransform: boolean = false
+  writeIdentityOnInit: boolean = false
   tx: number = 0
   ty: number = 0
   sx: number = 1
@@ -96,11 +97,33 @@ export class ThumbnailGridItemUpdater extends AttributeUpdater<CommonAttribute> 
     if (this.hasTransform) {
       instance.translate({ x: this.tx, y: this.ty })
       instance.scale({ x: this.sx, y: this.sy, centerX: '0%', centerY: '0%' })
+    } else if (this.writeIdentityOnInit) {
+      instance.translate({ x: 0, y: 0 })
+      instance.scale({ x: 1, y: 1, centerX: '0%', centerY: '0%' })
     }
+  }
+
+  seedPose(tx: number, ty: number, sx: number, sy: number): void {
+    this.hasTransform = true
+    this.writeIdentityOnInit = false
+    this.tx = tx
+    this.ty = ty
+    this.sx = sx
+    this.sy = sy
+  }
+
+  seedIdentity(): void {
+    this.hasTransform = false
+    this.writeIdentityOnInit = true
+    this.tx = 0
+    this.ty = 0
+    this.sx = 1
+    this.sy = 1
   }
 
   setPose(tx: number, ty: number, sx: number, sy: number): void {
     this.hasTransform = true
+    this.writeIdentityOnInit = false
     this.tx = tx
     this.ty = ty
     this.sx = sx
@@ -119,6 +142,7 @@ export class ThumbnailGridItemUpdater extends AttributeUpdater<CommonAttribute> 
       attr.scale({ x: 1, y: 1, centerX: '0%', centerY: '0%' })
     }
     this.hasTransform = false
+    this.writeIdentityOnInit = false
     this.tx = 0
     this.ty = 0
     this.sx = 1
@@ -128,6 +152,7 @@ export class ThumbnailGridItemUpdater extends AttributeUpdater<CommonAttribute> 
 
 interface ActiveThumbnailFlight {
   id: string
+  base: ThumbnailGridRect
   from: ThumbnailGridRect
   to: ThumbnailGridRect
   delay: number
@@ -147,20 +172,159 @@ export class ThumbnailGridMotionController {
   private revision: number = 0
   private moving: boolean = false
   private armedSync: boolean = false
+  private currentEpoch: number = 0
 
-  modifierFor(id: string): ThumbnailGridItemUpdater {
-    let updater = this.updaters.get(id)
+  private updaterKey(id: string, epoch: number): string {
+    return `${epoch}:${id}`
+  }
+
+  modifierFor(id: string, epoch: number = 0): ThumbnailGridItemUpdater {
+    const key = this.updaterKey(id, epoch)
+    let updater = this.updaters.get(key)
     if (!updater) {
       updater = new ThumbnailGridItemUpdater()
-      this.updaters.set(id, updater)
+      if (epoch > 0) {
+        updater.seedIdentity()
+      }
+      this.updaters.set(key, updater)
     }
     return updater
   }
 
+  private pruneOldEpochs(keepEpoch: number): void {
+    const prefix = `${keepEpoch}:`
+    const stale: string[] = []
+    this.updaters.forEach((_u: ThumbnailGridItemUpdater, key: string): void => {
+      if (!key.startsWith(prefix)) {
+        stale.push(key)
+      }
+    })
+    for (const key of stale) {
+      this.updaters.delete(key)
+    }
+  }
+
   /**
-   * Synchronously arm inverse transforms BEFORE mutating column state so ArkUI's
-   * very first frame after column change (T1#1) renders every tile at its exact
-   * old screen rectangle with zero black gap or 1-frame layout flash.
+   * Prepare fresh updaters in JS memory for the NEXT motionEpoch BEFORE mutating
+   * columnsTemplate / explicitWidth / motionEpoch in the same synchronous JS turn.
+   * Never mutates already-attached live AttributeUpdater instances, eliminating
+   * the 1-frame early reverse-scale overshoot on ArkUI Grid/LazyForEach.
+   */
+  armForNextBuild(
+    nextEpoch: number,
+    oldRects: Map<string, ThumbnailGridRect>,
+    targetRects: Map<string, ThumbnailGridRect>,
+  ): void {
+    this.captured = oldRects
+    this.predictedTo = targetRects
+    this.armedSync = false
+    this.currentEpoch = nextEpoch
+    if (!MotionPolicy.animated() || oldRects.size === 0 || targetRects.size === 0) {
+      return
+    }
+    targetRects.forEach((to: ThumbnailGridRect, id: string): void => {
+      const from = oldRects.get(id)
+      const updater = new ThumbnailGridItemUpdater()
+      if (!from || to.width <= 0 || to.height <= 0) {
+        updater.seedIdentity()
+        this.updaters.set(this.updaterKey(id, nextEpoch), updater)
+        return
+      }
+      const dx = from.x - to.x
+      const dy = from.y - to.y
+      const dw = Math.abs(from.width - to.width)
+      const dh = Math.abs(from.height - to.height)
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && dw < 0.5 && dh < 0.5) {
+        updater.seedIdentity()
+      } else {
+        updater.seedPose(dx, dy, from.width / to.width, from.height / to.height)
+      }
+      this.updaters.set(this.updaterKey(id, nextEpoch), updater)
+    })
+    this.armedSync = true
+  }
+
+  /**
+   * Fixed-base forward animation for GalleryPreviewGrid's absolute Stack canvas:
+   * declarative layoutCols stays pinned at oldCols during flight, so tiles start
+   * at (0, 0, 1, 1) (zero T1#1 jump) and animate smoothly to targetRects relative
+   * to baseRects. On settle, onSettled() atomically commits layoutCols = targetCols
+   * and bumps motionEpoch to swap in fresh identity updaters without imperative reset().
+   */
+  playFromRestToTarget(
+    ui: UIContext,
+    ids: string[],
+    baseRects: Map<string, ThumbnailGridRect>,
+    targetRects: Map<string, ThumbnailGridRect>,
+    epoch: number,
+    onSettled?: () => void,
+  ): void {
+    this.currentEpoch = epoch
+    if (!MotionPolicy.animated()) {
+      this.moving = false
+      this.activeFlights.clear()
+      if (onSettled) onSettled()
+      return
+    }
+    const interrupted = this.moving
+    this.revision += 1
+    const rev = this.revision
+    const flights: ActiveThumbnailFlight[] = []
+    const nextMap: Map<string, ActiveThumbnailFlight> = new Map()
+    let rank = 0
+    for (const id of ids) {
+      const base = baseRects.get(id)
+      const to = targetRects.get(id)
+      if (!base || !to || base.width <= 0 || base.height <= 0) continue
+      const liveFlight = this.activeFlights.get(id)
+      const from: ThumbnailGridRect = interrupted && liveFlight
+        ? { x: liveFlight.live.x, y: liveFlight.live.y, width: liveFlight.live.width, height: liveFlight.live.height }
+        : { x: base.x, y: base.y, width: base.width, height: base.height }
+      const dx = from.x - to.x
+      const dy = from.y - to.y
+      const dw = Math.abs(from.width - to.width)
+      const dh = Math.abs(from.height - to.height)
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && dw < 0.5 && dh < 0.5) {
+        this.modifierFor(id, epoch).setPose(
+          to.x - base.x,
+          to.y - base.y,
+          to.width / base.width,
+          to.height / base.height,
+        )
+        continue
+      }
+      const delay = interrupted ? 0 : MotionPolicy.delayFor(rank++)
+      const flight: ActiveThumbnailFlight = {
+        id,
+        base,
+        from,
+        to,
+        delay,
+        live: { x: from.x, y: from.y, width: from.width, height: from.height },
+      }
+      this.modifierFor(id, epoch).setPose(
+        from.x - base.x,
+        from.y - base.y,
+        from.width / base.width,
+        from.height / base.height,
+      )
+      flights.push(flight)
+      nextMap.set(id, flight)
+    }
+    if (flights.length === 0) {
+      this.moving = false
+      this.activeFlights.clear()
+      if (onSettled) onSettled()
+      return
+    }
+    this.activeFlights = nextMap
+    this.moving = true
+    this.startLoop(ui, rev, epoch, flights, false, onSettled)
+  }
+
+  /**
+   * Synchronously arm inverse transforms BEFORE mutating column state.
+   * Kept for backwards compatibility; prefer armForNextBuild + motionEpoch on Grid.
    */
   predictAndArm(
     oldRects: Map<string, ThumbnailGridRect>,
@@ -180,15 +344,13 @@ export class ThumbnailGridMotionController {
       const dw = Math.abs(from.width - to.width)
       const dh = Math.abs(from.height - to.height)
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && dw < 0.5 && dh < 0.5) return
-      this.modifierFor(id).setPose(dx, dy, from.width / to.width, from.height / to.height)
+      this.modifierFor(id, this.currentEpoch).setPose(dx, dy, from.width / to.width, from.height / to.height)
     })
     this.armedSync = true
   }
 
   /**
-   * Self-owned absolute Stack animation (GalleryPreviewGrid): both oldRects and
-   * targetRects are mathematically exact, so there is zero wait for postFrameCallback
-   * layout measurement and zero possibility of a 1-frame layout flash.
+   * Self-owned absolute Stack animation (inverse-transform variant).
    */
   playImmediate(
     ui: UIContext,
@@ -205,6 +367,7 @@ export class ThumbnailGridMotionController {
     const interrupted = this.moving
     this.revision += 1
     const rev = this.revision
+    const epoch = this.currentEpoch
     const flights: ActiveThumbnailFlight[] = []
     const nextMap: Map<string, ActiveThumbnailFlight> = new Map()
     let rank = 0
@@ -220,18 +383,19 @@ export class ThumbnailGridMotionController {
       const dw = Math.abs(from.width - to.width)
       const dh = Math.abs(from.height - to.height)
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && dw < 0.5 && dh < 0.5) {
-        this.modifierFor(id).reset()
+        this.modifierFor(id, epoch).reset()
         continue
       }
       const delay = interrupted ? 0 : MotionPolicy.delayFor(rank++)
       const flight: ActiveThumbnailFlight = {
         id,
+        base: to,
         from,
         to,
         delay,
         live: { x: from.x, y: from.y, width: from.width, height: from.height },
       }
-      this.modifierFor(id).setPose(dx, dy, from.width / to.width, from.height / to.height)
+      this.modifierFor(id, epoch).setPose(dx, dy, from.width / to.width, from.height / to.height)
       flights.push(flight)
       nextMap.set(id, flight)
     }
@@ -243,7 +407,7 @@ export class ThumbnailGridMotionController {
     }
     this.activeFlights = nextMap
     this.moving = true
-    this.startLoop(ui, rev, flights, onSettled)
+    this.startLoop(ui, rev, epoch, flights, true, onSettled)
   }
 
   capture(ui: UIContext, ids: string[]): void {
@@ -276,15 +440,16 @@ export class ThumbnailGridMotionController {
     const before = this.captured
     const predicted = this.predictedTo
     const hadSyncArm = this.armedSync
+    const epoch = this.currentEpoch
     this.captured = new Map()
     this.predictedTo = new Map()
     this.armedSync = false
     this.revision += 1
     const rev = this.revision
     // Reconcile the predicted pose against actual post-layout Grid coordinates.
-    // Because predictAndArm() already set the inverse transform before setWidthFor(),
-    // T1#1 renders seamlessly with zero flash while this callback only corrects any
-    // scroll-clamping delta.
+    // Because armForNextBuild() attached fresh inverse-pose updaters on the same V2
+    // frame as columnsTemplate/explicitWidth, T1#1 renders seamlessly with zero
+    // overshoot and zero flash while this callback only corrects scroll-clamp deltas.
     ui.postFrameCallback(new ThumbnailMotionFrame((): void => {
       if (rev !== this.revision) return
       const flights: ActiveThumbnailFlight[] = []
@@ -292,12 +457,10 @@ export class ThumbnailGridMotionController {
       let rank = 0
       for (const id of ids) {
         const from = before.get(id)
-        // Prefer real post-layout rect when available; fall back to predicted rect.
         const measuredTo = this.measure(ui, id)
-        // Note: getRectangleById returns pre-transform layout box in window coords.
         const to = measuredTo ?? predicted.get(id)
         if (!from || !to || to.width <= 0 || to.height <= 0) {
-          if (hadSyncArm) this.modifierFor(id).reset()
+          if (hadSyncArm) this.modifierFor(id, epoch).reset()
           continue
         }
         const dx = from.x - to.x
@@ -305,36 +468,40 @@ export class ThumbnailGridMotionController {
         const dw = Math.abs(from.width - to.width)
         const dh = Math.abs(from.height - to.height)
         if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && dw < 0.5 && dh < 0.5) {
-          this.modifierFor(id).reset()
+          this.modifierFor(id, epoch).reset()
           continue
         }
         const delay = interrupted ? 0 : MotionPolicy.delayFor(rank++)
         const flight: ActiveThumbnailFlight = {
           id,
+          base: to,
           from,
           to,
           delay,
           live: { x: from.x, y: from.y, width: from.width, height: from.height },
         }
-        this.modifierFor(id).setPose(dx, dy, from.width / to.width, from.height / to.height)
+        this.modifierFor(id, epoch).setPose(dx, dy, from.width / to.width, from.height / to.height)
         flights.push(flight)
         nextMap.set(id, flight)
       }
       if (flights.length === 0) {
         this.moving = false
         this.activeFlights.clear()
+        this.pruneOldEpochs(epoch)
         return
       }
       this.activeFlights = nextMap
       this.moving = true
-      this.startLoop(ui, rev, flights)
+      this.startLoop(ui, rev, epoch, flights, true)
     }))
   }
 
   private startLoop(
     ui: UIContext,
     rev: number,
+    epoch: number,
     flights: ActiveThumbnailFlight[],
+    resetOnSettle: boolean,
     onSettled?: () => void,
   ): void {
     const profile = appMotion()
@@ -357,11 +524,11 @@ export class ThumbnailGridMotionController {
         const lw = flight.from.width + (flight.to.width - flight.from.width) * t
         const lh = flight.from.height + (flight.to.height - flight.from.height) * t
         flight.live = { x: lx, y: ly, width: lw, height: lh }
-        this.modifierFor(flight.id).setPose(
-          lx - flight.to.x,
-          ly - flight.to.y,
-          lw / flight.to.width,
-          lh / flight.to.height,
+        this.modifierFor(flight.id, epoch).setPose(
+          lx - flight.base.x,
+          ly - flight.base.y,
+          lw / flight.base.width,
+          lh / flight.base.height,
         )
       }
       if (!done) {
@@ -370,12 +537,20 @@ export class ThumbnailGridMotionController {
       }
       this.moving = false
       this.activeFlights.clear()
-      for (const flight of flights) {
-        this.modifierFor(flight.id).reset()
+      if (resetOnSettle) {
+        for (const flight of flights) {
+          this.modifierFor(flight.id, epoch).reset()
+        }
+        this.pruneOldEpochs(epoch)
       }
       if (onSettled) onSettled()
     }
     ui.postFrameCallback(new ThumbnailMotionFrame(tick))
+  }
+
+  releaseOldEpochs(keepEpoch: number): void {
+    this.currentEpoch = keepEpoch
+    this.pruneOldEpochs(keepEpoch)
   }
 
   reset(): void {

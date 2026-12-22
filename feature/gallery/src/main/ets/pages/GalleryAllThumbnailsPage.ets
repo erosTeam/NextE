@@ -47,6 +47,7 @@ export struct GalleryAllThumbnailsContent {
   @Event onUserScroll?: () => void;
   @Local thumbnailReloadToken: number = 0;
   @Local gridMeasuredWidth: number = 0;
+  @Local motionEpoch: number = 0;
   @Local listMode: ListModeState = connectListMode();
   private thumbMotion: ThumbnailGridMotionController = new ThumbnailGridMotionController();
 
@@ -119,7 +120,12 @@ export struct GalleryAllThumbnailsContent {
       const pred: ThumbnailGridRect = computeThumbGridRect(i, w, padX, 0, gap, nextCols, labelH)
       predRects.set(id, { x: pred.x, y: originY + pred.y, width: pred.width, height: pred.height })
     }
-    this.thumbMotion.predictAndArm(oldRects, predRects)
+    // Prepare fresh updaters in JS memory WITHOUT touching live attached attributes, then
+    // bump motionEpoch in the same synchronous JS turn as setWidthFor so ArkUI commits
+    // columnsTemplate, explicitWidth, and initial inverse transform atomically on T1#1.
+    const nextEpoch: number = this.motionEpoch + 1
+    this.thumbMotion.armForNextBuild(nextEpoch, oldRects, predRects)
+    this.motionEpoch = nextEpoch
   }
 
   aboutToDisappear(): void {
@@ -211,7 +217,10 @@ export struct GalleryAllThumbnailsContent {
         this.thumbMotion.play(this.getUIContext(), this.loadedMotionIds())
       },
       onPinchCancel: () => {
+        const nextEpoch: number = this.motionEpoch + 1
         this.thumbMotion.reset()
+        this.motionEpoch = nextEpoch
+        this.thumbMotion.releaseOldEpochs(nextEpoch)
       },
     }) {
       LazyForEach(
@@ -232,7 +241,7 @@ export struct GalleryAllThumbnailsContent {
             })
           }
           .id(this.tileMotionId(img))
-          .attributeModifier(this.thumbMotion.modifierFor(this.tileMotionId(img)))
+          .attributeModifier(this.thumbMotion.modifierFor(this.tileMotionId(img), this.motionEpoch))
           .onAppear(() => {
             this.loadNextIfTailAppeared(index)
           })

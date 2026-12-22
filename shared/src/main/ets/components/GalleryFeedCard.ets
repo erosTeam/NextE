@@ -460,7 +460,7 @@ export struct GalleryFeedCard {
         { x: this.cell.rig.titleRuns[index].baseX, y: this.cell.rig.titleRuns[index].baseY })
       .width(index < 0 ? this.cell.rig.baseTitleW : undefined)
       .attributeModifier(index < 0 ? this.cell.rig.title : this.cell.rig.titleRuns[index])
-      .opacity(0)
+      .opacity(index < 0 ? this.cell.rig.title.alpha : this.cell.rig.titleRuns[index].alpha)
       .hitTestBehavior(HitTestMode.None)
       .accessibilityLevel('no')
   }
@@ -674,8 +674,6 @@ export struct GalleryFeedCard {
     }
     .position(this.rigActive ? { x: this.cell.rig.cover.baseX, y: this.cell.rig.cover.baseY } :
       { x: this.cell.box.insetX, y: this.cell.box.insetY })
-    .width(this.rigActive ? this.cell.rig.maxCoverW : this.cell.box.coverWidth)
-    .height(this.rigActive ? this.cell.rig.maxCoverH : this.cell.box.coverHeight)
     .borderRadius(0)
     .clip(false)
     .id(this.grid() ? this.source() : this.keyForWork() + ':cover')
@@ -715,7 +713,7 @@ export struct GalleryFeedCard {
         .height(Math.max(0.1, this.cell.rig.catTextH + 6))
         .backgroundColor(EhConstants.categoryColor(this.gallery.category))
         .position({ x: this.cell.rig.categoryBg.baseX, y: this.cell.rig.categoryBg.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.categoryBg.alpha)
         .attributeModifier(this.cell.rig.categoryBg)
         .hitTestBehavior(HitTestMode.None)
       Text(this.gallery.category)
@@ -724,7 +722,7 @@ export struct GalleryFeedCard {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .position({ x: this.cell.rig.category.baseX, y: this.cell.rig.category.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.category.alpha)
         .attributeModifier(this.cell.rig.category)
         .hitTestBehavior(HitTestMode.None)
     }
@@ -734,14 +732,14 @@ export struct GalleryFeedCard {
           (this.cell.rig.hasFav ? ThemeConstants.FONT_SIZE_BODY + ThemeConstants.SPACE_XS : 0)))
         .height(Math.max(0.1, this.cell.rig.pagesTextH + 6))
         .position({ x: this.cell.rig.pagesBg.baseX, y: this.cell.rig.pagesBg.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.pagesBg.alpha)
         .attributeModifier(this.cell.rig.pagesBg)
         .hitTestBehavior(HitTestMode.None)
       Text(`${this.gallery.fileCount}P`)
         .fontSize(this.cell.rig.basePagesSize)
         .fontWeight(isFeedRow(this.ink.style) ? FontWeight.Normal : FontWeight.Medium)
         .position({ x: this.cell.rig.pages.baseX, y: this.cell.rig.pages.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.pages.alpha)
         .attributeModifier(this.cell.rig.pages)
         .hitTestBehavior(HitTestMode.None)
       if (this.ink.favorite) {
@@ -752,7 +750,7 @@ export struct GalleryFeedCard {
               EhConstants.favCatColor(this.gallery.favcat) : ThemeConstants.FAV_HEART_DEFAULT])
         }
         .position({ x: this.cell.rig.favorite.baseX, y: this.cell.rig.favorite.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.favorite.alpha)
         .attributeModifier(this.cell.rig.favorite)
         .hitTestBehavior(HitTestMode.None)
       }
@@ -764,7 +762,7 @@ export struct GalleryFeedCard {
           .textAlign(TextAlign.Center)
           .markAnchor({ x: '50%', y: '50%' })
           .position({ x: this.cell.rig.language.baseX, y: this.cell.rig.language.baseY })
-          .opacity(0)
+          .opacity(this.cell.rig.language.alpha)
           .attributeModifier(this.cell.rig.language)
           .hitTestBehavior(HitTestMode.None)
       }
@@ -783,7 +781,7 @@ export struct GalleryFeedCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width(this.cell.rig.baseDateMaxW > 0 ? this.cell.rig.baseDateMaxW : undefined)
         .position({ x: this.cell.rig.date.baseX, y: this.cell.rig.date.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.date.alpha)
         .attributeModifier(this.cell.rig.date)
         .hitTestBehavior(HitTestMode.None)
     }
@@ -795,7 +793,7 @@ export struct GalleryFeedCard {
             .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
         }
         .position({ x: this.cell.rig.ratingRegular.baseX, y: this.cell.rig.ratingRegular.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.ratingRegular.alpha)
         .attributeModifier(this.cell.rig.ratingRegular)
         .hitTestBehavior(HitTestMode.None)
       }
@@ -805,7 +803,7 @@ export struct GalleryFeedCard {
             starSize: this.cell.rig.baseStarSize })
         }
         .position({ x: this.cell.rig.ratingRow.baseX, y: this.cell.rig.ratingRow.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.ratingRow.alpha)
         .attributeModifier(this.cell.rig.ratingRow)
         .hitTestBehavior(HitTestMode.None)
       }
@@ -816,7 +814,7 @@ export struct GalleryFeedCard {
         .fontWeight(this.ink.style === ListMode.SIMPLE_LIST ? FontWeight.Normal : FontWeight.Medium)
         .fontColor(this.ink.style === ListMode.SIMPLE_LIST ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
         .position({ x: this.cell.rig.value.baseX, y: this.cell.rig.value.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.value.alpha)
         .attributeModifier(this.cell.rig.value)
         .hitTestBehavior(HitTestMode.None)
     }
@@ -828,7 +826,7 @@ export struct GalleryFeedCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width(this.cell.rig.baseTitleW)
         .position({ x: this.cell.rig.author.baseX, y: this.cell.rig.author.baseY })
-        .opacity(0)
+        .opacity(this.cell.rig.author.alpha)
         .attributeModifier(this.cell.rig.author)
         .hitTestBehavior(HitTestMode.None)
     }

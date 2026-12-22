@@ -792,8 +792,9 @@ test('R123 shared render rig never mutates @Trace cell.box during active ticks a
   close(sc.bottomLeft,TC.THUMB_RADIUS*0.5)
   close(sc.bottomRight,TC.THUMB_RADIUS*0.5)
   const rig=new FeedCardRig()
-  const attached={bg:null,clip:null,tx:0,ty:0,alpha:1}
+  const attached={bg:null,clip:null,tx:0,ty:0,alpha:1,w:0,h:0}
   rig.cover.attribute={
+    width:w=>{attached.w=w},height:h=>{attached.h=h},
     translate:p=>{attached.tx=p.x;attached.ty=p.y},
     scale:()=>{},rotate:()=>{},opacity:a=>{attached.alpha=a},
     backgroundColor:col=>{attached.bg=col},
@@ -803,6 +804,8 @@ test('R123 shared render rig never mutates @Trace cell.box during active ticks a
   rig.cover.initializeModifier(rig.cover.attribute)
   assert.equal(attached.bg,'#80ffffff','simple<->waterfall cover backing must blend transparently')
   assert.deepEqual(Array.from(attached.clip.r),[sc.topLeft,sc.topRight,sc.bottomLeft,sc.bottomRight])
+  close(attached.w,rig.maxCoverW,'R130: cover attribute receives atomic maxCoverW')
+  close(attached.h,rig.maxCoverH,'R130: cover attribute receives atomic maxCoverH')
 })
 
 test('R123 mid-flight reversal keeps cached measurements and avoids rebuilds',()=>{
@@ -1222,11 +1225,11 @@ test('R129 fixes: zero-flash thumbnails, permanent image updaters, attached corn
   const simpleSrc=read('shared/src/main/ets/components/GallerySimpleCard.ets')
   const rigSrc=read('shared/src/main/ets/components/GalleryFeedMotionRig.ets')
 
-  // P0: PreviewThumbTile explicitWidth + GalleryPreviewGrid absolute Stack + AllThumbnails predictAndArm
+  // P0: PreviewThumbTile explicitWidth + GalleryPreviewGrid fixed-base absolute Stack + AllThumbnails armForNextBuild
   assert.ok(thumbTile.includes('@Param explicitWidth: number = 0'))
-  assert.ok(thumbMotion.includes('predictAndArm(') && thumbMotion.includes('playImmediate('))
-  assert.ok(previewSrc.includes('playImmediate(') && previewSrc.includes('explicitWidth:') && !previewSrc.includes('GridItem()'))
-  assert.ok(allThumbSrc.includes('armPredictedPinch(') && allThumbSrc.includes('explicitWidth: this.currentCellWidth()'))
+  assert.ok(thumbMotion.includes('armForNextBuild(') && thumbMotion.includes('playFromRestToTarget(') && thumbMotion.includes('seedIdentity('))
+  assert.ok(previewSrc.includes('playFromRestToTarget(') && previewSrc.includes('layoutCols') && previewSrc.includes('motionEpoch') && previewSrc.includes('explicitWidth:') && !previewSrc.includes('GridItem()'))
+  assert.ok(allThumbSrc.includes('armForNextBuild(') && allThumbSrc.includes('motionEpoch') && allThumbSrc.includes('explicitWidth: this.currentCellWidth()'))
 
   // P1: Permanent updaters in EhThumbnail & GalleryFeedCard (no conditional undefined mount, no competing scale)
   assert.ok(!ehThumb.includes('this.feedSlot && this.feedRigActive ? this.feedImageUpdater : undefined'))
@@ -1274,9 +1277,57 @@ test('R129 fixes: zero-flash thumbnails, permanent image updaters, attached corn
   assert.equal(rigWfSimple.pages.alpha,0,'destination-only pages must start hidden')
   assert.equal(rigWfSimple.language.angle,0)
 
-  // applyRest pushes exact restZoom when image overflows cover slot
+  // R130: applyRest drives exact image/cover dimensions via setSize with scale(1,1)
   const zoomBox={...wf,imageWidth:200,imageHeight:300,coverWidth:160,coverHeight:200}
   rigWfSimple.applyRest(zoomBox,false,'#222')
-  close(rigWfSimple.image.sx,1.25,'applyRest pushes exact restZoom to permanent image updater')
-  close(rigWfSimple.cachedImage.sx,1.25,'applyRest pushes exact restZoom to permanent cachedImage updater')
+  close(rigWfSimple.cover.w,160,'applyRest sets cover width via setSize')
+  close(rigWfSimple.cover.h,200,'applyRest sets cover height via setSize')
+  close(rigWfSimple.image.w,200,'applyRest sets image width via setSize')
+  close(rigWfSimple.image.h,300,'applyRest sets image height via setSize')
+  close(rigWfSimple.image.sx,1,'applyRest keeps image scale at 1 under setSize model')
+  close(rigWfSimple.cachedImage.w,200,'applyRest sets cachedImage width via setSize')
+  close(rigWfSimple.cachedImage.h,300,'applyRest sets cachedImage height via setSize')
+  close(rigWfSimple.cachedImage.sx,1,'applyRest keeps cachedImage scale at 1 under setSize model')
+})
+
+test('R130 atomic frame sync: setSize on cover/image, live alpha bindings, and Grid cachedCount(12, true)',()=>{
+  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
+  const ehThumb=read('shared/src/main/ets/components/EhThumbnail.ets')
+  const cardSrc=read('shared/src/main/ets/components/GalleryFeedCard.ets')
+  const rigSrc=read('shared/src/main/ets/components/GalleryFeedMotionRig.ets')
+  const gridScaf=read('shared/src/main/ets/components/PullRefreshGridScaffold.ets')
+  const previewSrc=read('feature/gallery/src/main/ets/components/GalleryPreviewGrid.ets')
+  const allThumbSrc=read('feature/gallery/src/main/ets/pages/GalleryAllThumbnailsPage.ets')
+
+  // 1. FeedCommonUpdater owns width/height atomically on cover/image/cachedImage
+  assert.ok(rigSrc.includes('setSize(width: number, height: number): void'))
+  assert.ok(rigSrc.includes('this.cover.setSize(this.maxCoverW, this.maxCoverH)'))
+  assert.ok(rigSrc.includes('this.image.setSize(this.baseImgW, this.baseImgH)'))
+  assert.ok(rigSrc.includes('this.cachedImage.setSize(this.baseImgW, this.baseImgH)'))
+  // EhThumbnail feedSlot branch has zero declarative width/height/scale competition
+  const feedSlotIdx=ehThumb.indexOf('if (this.feedSlot) {')
+  assert.ok(feedSlotIdx>0)
+  const feedSlotSlice=ehThumb.slice(feedSlotIdx,ehThumb.indexOf('} else {',feedSlotIdx))
+  assert.ok(!feedSlotSlice.includes('.width('),'feedSlot image stack must not bind declarative .width(')
+  assert.ok(!feedSlotSlice.includes('.height('),'feedSlot image stack must not bind declarative .height(')
+  assert.ok(!feedSlotSlice.includes('.scale('),'feedSlot image stack must not bind declarative .scale(')
+  const cachedIdx=ehThumb.indexOf('cachedCoverRatioLayer()')
+  const cachedFeedSlice=ehThumb.slice(cachedIdx,ehThumb.indexOf('} else {',cachedIdx))
+  assert.ok(!cachedFeedSlice.includes('.width('),'feedSlot cachedImage must not bind declarative .width(')
+  assert.ok(!cachedFeedSlice.includes('.height('),'feedSlot cachedImage must not bind declarative .height(')
+  // GalleryFeedCard Cover Stack removes declarative width/height flipping
+  const coverStart=cardSrc.indexOf('private Cover()')
+  const coverEnd=cardSrc.indexOf('private movingFooter()',coverStart)
+  const coverSlice=cardSrc.slice(coverStart,coverEnd)
+  assert.ok(!coverSlice.includes('this.rigActive ? this.cell.rig.maxCoverW'))
+  assert.ok(!coverSlice.includes('this.rigActive ? this.cell.rig.maxCoverH'))
+
+  // 2. No hardcoded .opacity(0) on MovingTitleRig / MovingFooterRig / MovingFieldsRig
+  assert.ok(!cardSrc.includes('.opacity(0)'), 'GalleryFeedCard must bind updater.alpha instead of hardcoded .opacity(0)')
+  assert.ok(cardSrc.includes('.opacity(index < 0 ? this.cell.rig.title.alpha : this.cell.rig.titleRuns[index].alpha)'))
+
+  // 3. Thumbnail grid atomic motionEpoch + Grid cachedCount(12, true)
+  assert.ok(previewSrc.includes('this.layoutCols = baseCols') && previewSrc.includes('this.motionEpoch = nextEpoch'))
+  assert.ok(allThumbSrc.includes('this.thumbMotion.armForNextBuild(nextEpoch, oldRects, predRects)'))
+  assert.ok(gridScaf.includes('this.pinchModeKey === ListMode.THUMBNAIL_GRID ? 12 : 0'))
 })

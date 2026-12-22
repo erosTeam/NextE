@@ -160,6 +160,9 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
   hasClip: boolean = false
   clipSpec?: ClipRectSpec = undefined
   clearClip: boolean = false
+  hasSize: boolean = false
+  w: number = 0
+  h: number = 0
   private attached: boolean = false
   private pushed: boolean = false
 
@@ -174,6 +177,10 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
   }
 
   private flush(instance: CommonAttribute): void {
+    if (this.hasSize) {
+      instance.width(this.w)
+      instance.height(this.h)
+    }
     if (this.hasTx) instance.translate({ x: this.tx - this.baseX, y: this.ty - this.baseY })
     if (this.hasScale) instance.scale({ x: this.sx, y: this.sy, centerX: this.centerX, centerY: this.centerY })
     if (this.hasRotate) instance.rotate({ angle: this.angle })
@@ -185,6 +192,21 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
       instance.clipShape(undefined)
     }
     this.pushed = true
+  }
+
+  setSize(width: number, height: number): void {
+    const safeW = Math.max(0.1, width)
+    const safeH = Math.max(0.1, height)
+    if (this.pushed && this.hasSize && Math.abs(this.w - safeW) < 1e-3 && Math.abs(this.h - safeH) < 1e-3) return
+    this.hasSize = true
+    this.w = safeW
+    this.h = safeH
+    const attr = this.attribute
+    if (attr) {
+      attr.width(safeW)
+      attr.height(safeH)
+      this.pushed = true
+    }
   }
 
   setBase(x: number, y: number): void {
@@ -820,10 +842,11 @@ export class FeedCardRig {
 
     if (!this.active) return
 
-    // 2. Cover box: translate + exact 4-corner clipShape + backing color.
+    // 2. Cover box: atomic size + translate + exact 4-corner clipShape + backing color.
     const coverCorners = computeCoverCorners(ink, this.isGrid, this.rigMode)
     coverCorners.width = box.coverWidth
     coverCorners.height = box.coverHeight
+    this.cover.setSize(this.maxCoverW, this.maxCoverH)
     this.cover.setTranslate(box.insetX, box.insetY)
     this.cover.setClipRect(coverCorners)
     const solidBackingAlpha = clampUnit(1 - ink.simple - (ink.wall ?? 0))
@@ -852,8 +875,10 @@ export class FeedCardRig {
     const imgSy = this.baseImgH > 0 ? box.imageHeight / this.baseImgH : 1
     const imgTx = (box.coverWidth - this.maxCoverW) / 2
     const imgTy = (box.coverHeight - this.maxCoverH) / 2
+    this.image.setSize(this.baseImgW, this.baseImgH)
     this.image.setTranslate(imgTx, imgTy)
     this.image.setScale(imgSx, imgSy, '50%', '50%')
+    this.cachedImage.setSize(this.baseImgW, this.baseImgH)
     this.cachedImage.setTranslate(imgTx, imgTy)
     this.cachedImage.setScale(imgSx, imgSy, '50%', '50%')
     this.coverOverlay.setTranslate(imgTx, imgTy)
@@ -1055,6 +1080,7 @@ export class FeedCardRig {
     this.hasSelected = selected
     this.cardBgResource = cardBg
     const cc = modeCoverCorners(box.mode)
+    this.cover.setSize(box.coverWidth, box.coverHeight)
     this.cover.setBase(box.insetX, box.insetY)
     this.cover.setTranslate(box.insetX, box.insetY)
     this.cover.setClipRect({
@@ -1069,14 +1095,12 @@ export class FeedCardRig {
       height: box.coverHeight,
       topLeft: tr, topRight: tr, bottomLeft: tr, bottomRight: tr,
     })
-    const restZoom = Math.max(1, Math.min(
-      box.coverWidth > 0 ? box.imageWidth / box.coverWidth : 1,
-      box.coverHeight > 0 ? box.imageHeight / box.coverHeight : 1,
-    ))
+    this.image.setSize(box.imageWidth, box.imageHeight)
     this.image.setTranslate(0, 0)
-    this.image.setScale(restZoom, restZoom, '50%', '50%')
+    this.image.setScale(1, 1, '50%', '50%')
+    this.cachedImage.setSize(box.imageWidth, box.imageHeight)
     this.cachedImage.setTranslate(0, 0)
-    this.cachedImage.setScale(restZoom, restZoom, '50%', '50%')
+    this.cachedImage.setScale(1, 1, '50%', '50%')
     this.coverOverlay.setTranslate(0, 0)
     this.coverBg.setTranslate(0, 0)
     this.coverBg.setScale(1, 1, '50%', '50%')
