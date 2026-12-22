@@ -105,6 +105,9 @@ export struct GalleryFeedCanvas {
   private pinchChange: boolean = false
   private anchor?: FeedAnchor
   private pendingMeasure: boolean = false
+  private inViewport: boolean = false
+  private layoutPending: boolean = false
+  private detachFirstDraw?: () => void
 
   aboutToAppear(): void {
     this.mounted = true
@@ -139,6 +142,7 @@ export struct GalleryFeedCanvas {
   }
 
   private cancel(): void {
+    this.detachFirstDraw?.()
     this.retarget = undefined
     this.deferredPose = undefined
     this.viewportMoved = undefined
@@ -196,6 +200,12 @@ export struct GalleryFeedCanvas {
       (row.simpleTags.length ? WATERFALL_TAG_STRIP_HEIGHT + T.SPACE_XS : 0)
     this.estimates.set(key, value)
     return value
+  }
+
+  private measureFlight(start: FeedBox, end: FeedBox, row: EhGallery): void {
+    this.measureInk(start, row, true)
+    this.measureInk(end, row, false)
+    measureTitleRuns(this.getUIContext(), row.title(), start.ink, end.ink)
   }
 
   private measureInk(box: FeedBox, row: EhGallery, live: boolean): void {
@@ -298,6 +308,13 @@ export struct GalleryFeedCanvas {
   changed(): void {
     if (this.columns !== this.count(this.minimum()) || this.mode !== this.feed.mode ||
       this.fixed !== this.list.fixedHeight) {
+      // R102: 82 caption measures before first movement belonged to three
+      // other retained pages. Keep their keyed cells and scroll position.
+      // Swiper can expose a neighbour before its selection becomes active.
+      if (!this.active && !this.inViewport && this.plane) {
+        this.layoutPending = true
+        return
+      }
       // Observe the actual commit before relayout cancels the previous clock.
       if (this.active && this.pinchChange && this.columns !== this.count(this.minimum())) {
         this.reorder.feedCommit?.(this.scope, this.columns, this.count(this.minimum()), this.moving, this.revision)
@@ -321,8 +338,16 @@ export struct GalleryFeedCanvas {
     this.relayout(this.moving, this.moving ? this.anchor : this.center())
   }
 
+  private syncRetainedLayout(): void {
+    if (!this.layoutPending) return
+    this.layoutPending = false
+    if (this.mode !== this.feed.mode || this.columns !== this.count(this.minimum()) ||
+      this.fixed !== this.list.fixedHeight) this.relayout(false, this.center())
+  }
+
   @Monitor('active')
   foreground(): void {
+    if (this.active) this.syncRetainedLayout()
     if (!this.active) this.stopPendingReorder()
     if (!this.active && this.moving) this.relayout(false, this.center())
   }
@@ -405,6 +430,7 @@ export struct GalleryFeedCanvas {
     const play = animate && this.active && before.size > 0 && MotionPolicy.animated()
     const resume = measurement && play && this.mode === this.feed.mode &&
       this.columns === this.count(this.minimum()) && this.fixed === this.list.fixedHeight ? this.retarget : undefined
+    const modeChanged = this.mode !== this.feed.mode
     const interrupted = this.moving && this.pinchChange
     if (!resume) this.cancel()
     this.anchor = anchor
@@ -420,10 +446,8 @@ export struct GalleryFeedCanvas {
       const end = next.boxes.get(id)
       const row = this.feed.rows.get(id)
       if (!end || !row || (start.mode === end.mode && !start.travelling)) return
-      this.measureInk(start, row, true)
-      this.measureInk(end, row, false)
       if (!feedOutside(start, end, offset, offset + this.viewportHeight)) {
-        measureTitleRuns(this.getUIContext(), row.title(), start.ink, end.ink)
+        this.measureFlight(start, end, row)
       }
     })
     this.moving = play
@@ -514,7 +538,7 @@ export struct GalleryFeedCanvas {
       }
     }
     if (resume) resume(next, origins)
-    else if (play) this.play(next, origins, interrupted)
+    else if (play) this.play(next, origins, interrupted, modeChanged)
   }
 
   private window(origins?: Map<string, FeedBox>, reserve: number = this.viewportHeight): void {
@@ -575,7 +599,7 @@ export struct GalleryFeedCanvas {
     cell.targetKnown = this.measured.has(cell.measureKey)
   }
 
-  private play(next: FeedPlane, origins: Map<string, FeedBox>, interrupted: boolean): void {
+  private play(next: FeedPlane, origins: Map<string, FeedBox>, interrupted: boolean, modeChanged: boolean): void {
     const rev = this.revision
     const profile = appMotion()
     let first = -1
@@ -630,6 +654,10 @@ export struct GalleryFeedCanvas {
           deferred.add(id)
         } else if (deferred.delete(id)) {
           // Scrolling may expose a retained node between spring ticks.
+          const from = origins.get(id)!
+          const end = next.boxes.get(id)!
+          const row = this.feed.rows.get(id)
+          if (row && !end.ink && (from.travelling || from.mode !== end.mode)) this.measureFlight(from, end, row)
           cell.box = pose(id)
         }
       }
@@ -653,7 +681,28 @@ export struct GalleryFeedCanvas {
       // R96: the first vsync can predate target measurement by hundreds of ms.
       // Start at the actual publication, using one monotonic clock for all cells.
       const time = systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE, true)
-      if (first < 0) first = time
+      if (first < 0) {
+        first = time
+        // R100: switching modes can still measure the outgoing and incoming
+        // layouts after onFrame (403 ms before the first grid → waterfall draw).
+        // Stamp that first draw once, never re-time a running spring or a pinch.
+        const ui = this.getUIContext()
+        if (modeChanged && ui.getUIObserver) {
+          const observer = ui.getUIObserver()
+          const begin = (): void => {
+            if (rev !== this.revision) return
+            first = systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE, true)
+            this.detachFirstDraw?.()
+          }
+          this.detachFirstDraw = (): void => {
+            observer.off('willDraw', begin)
+            this.detachFirstDraw = undefined
+          }
+          observer.on('willDraw', begin)
+        }
+      } else {
+        this.detachFirstDraw?.()
+      }
       const elapsed = (time - first) / 1000000
       let done = true
       const interval = elapsed - lastElapsed
@@ -858,6 +907,10 @@ export struct GalleryFeedCanvas {
           if (!this.committed) this.pinch = undefined
         })
         .onActionCancel(() => { this.cancelPinch() }))
+      .onVisibleAreaChange([0], (_expanding: boolean, ratio: number) => {
+        this.inViewport = ratio > 0
+        if (this.inViewport) this.syncRetainedLayout()
+      })
       .onAreaChange((_old: Area, area: Area) => {
         const width = Number.parseFloat(`${area.width}`)
         const height = Number.parseFloat(`${area.height}`)
