@@ -640,7 +640,8 @@ export struct DownloadQueuePage {
     this.reorderSeq++
     const token = this.reorderSeq
     let start: () => void = (): void => {}
-    start = this.listReorder.prepare(ui, before, after, (key: string): number => keys.indexOf(key),
+    const ranks = this.taskRanks(keys)
+    start = this.listReorder.prepare(ui, before, after, (key: string): number => ranks.get(key) ?? 0,
       undefined, (cancel: () => void): () => void => {
         let queued = false
         return (): void => {
@@ -657,13 +658,29 @@ export struct DownloadQueuePage {
     return true
   }
 
-  // The visible task rows of one view in render order (folded groups contribute no rows).
+  // Keep the inline header through the last task's exit. Surviving
+  // headers move with the first row, without adding a stagger step.
+  private headerKey(view: string, group: number): string {
+    return `header:${view}:${group}`
+  }
+
+  private taskRanks(keys: string[]): Map<string, number> {
+    const ranks = new Map<string, number>()
+    let rank = 0
+    for (const key of keys) {
+      ranks.set(key, rank)
+      if (!key.startsWith('header:')) rank++
+    }
+    return ranks
+  }
+
   private visibleReorderKeys(viewType: string, projection?: DownloadQueueTaskProjection): string[] {
     const gallery = projection ? projection.galleryGroups : this.galleryTaskGroups
     const archive = projection ? projection.archiverGroups : this.archiverTaskGroups
     const keys: string[] = []
     if (viewType === DownloadViewType.ARCHIVER) {
       for (let group: number = 0; group < archive.length; group++) {
+        if (archive[group].length > 0) keys.push(this.headerKey(viewType, group))
         if (this.downloadView.groupFolded(viewType, group)) {
           continue
         }
@@ -674,6 +691,7 @@ export struct DownloadQueuePage {
       return keys
     }
     for (let group: number = 0; group < gallery.length; group++) {
+      if (gallery[group].length > 0) keys.push(this.headerKey(viewType, group))
       if (this.downloadView.groupFolded(viewType, group)) {
         continue
       }
@@ -764,11 +782,7 @@ export struct DownloadQueuePage {
       const viewType: string = this.downloadView.viewType
       const after: Map<string, ReorderRect> = this.measureVisibleTasks(viewType)
       if (before.size > 0 && after.size > 0) {
-        const order: Map<string, number> = new Map<string, number>()
-        const keys: string[] = this.visibleReorderKeys(viewType)
-        for (let i: number = 0; i < keys.length; i++) {
-          order.set(keys[i], i)
-        }
+        const order = this.taskRanks(this.visibleReorderKeys(viewType))
         const rankOf = (key: string): number => {
           const r: number | undefined = order.get(key)
           return r === undefined ? 0 : r
@@ -1876,6 +1890,8 @@ export struct DownloadQueuePage {
         this.refreshReorderBaseline()
       },
     })
+    .id(this.reorderItemId(viewType, this.headerKey(viewType, group)))
+    .attributeModifier(this.listReorder.modifierFor(this.headerKey(viewType, group)))
   }
 
   @Builder
