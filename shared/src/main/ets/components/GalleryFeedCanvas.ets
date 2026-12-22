@@ -13,7 +13,10 @@ import { MotionPolicy, appMotion } from '../state/MotionSettings'
 import { CaptionField, FeedAnchor, FeedBox, feedInk, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside } from '../state/GalleryFeedPlane'
 import { galleryCompactCoverRatio, galleryClampedCoverRatio, galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
 import { isUserScrollSource } from '../utils/ScrollUserInput'
-import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption, measureTitleRuns } from './GalleryFeedCard'
+import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption, measureTitleRuns, TitleRunPairCache } from './GalleryFeedCard'
+import { FeedRigPalette, FeedRigTextMetrics, parseRgbaColor, RgbaColor } from './GalleryFeedMotionRig'
+import { EhConstants } from '../constants/EhConstants'
+import { connectNavStack, NavStackHolder } from '../state/NavStackHolder'
 import {
   CATEGORY_BADGE_W, CATEGORY_BADGE_H, CATEGORY_BADGE_TEXT_SIZE,
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO, CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
@@ -69,6 +72,7 @@ export struct GalleryFeedCanvas {
 
   @Local private list: ListModeState = connectListMode()
   @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea()
+  private nav: NavStackHolder = connectNavStack()
   private pendingReorder?: () => void
   private lastPopulation: number = -1
   private reorder = connectGalleryListReorder()
@@ -96,6 +100,11 @@ export struct GalleryFeedCanvas {
   private plane?: FeedPlane
   private indices: Map<string, number> = new Map<string, number>()
   private captionParts = new Map<string, Map<string, CaptionField>>()
+  private titleRunPairCache = new Map<string, TitleRunPairCache>()
+  private lineHeightCache = new Map<number, number>()
+  private textWidthCache = new Map<string, number>()
+  private categoryColorCache = new Map<string, RgbaColor>()
+  private paletteCache?: FeedRigPalette = undefined
   private measured: Map<string, number> = new Map<string, number>()
   private fixed: boolean = false
   private estimates: Map<string, number> = new Map<string, number>()
@@ -147,14 +156,120 @@ export struct GalleryFeedCanvas {
     this.pendingReorder = undefined
   }
 
-  private cancel(): void {
+  private cellRigActive(cell: FeedCell): boolean {
+    return cell.rigEpoch >= 0 && cell.inMotion && cell.rig.active
+  }
+
+  private resetAllRigs(settleBoxes?: Map<string, FeedBox>): void {
+    for (const cell of this.cells) {
+      const end = settleBoxes?.get(cell.id) ?? cell.rig.liveBox
+      if (end && cell.box !== end) cell.box = end
+      cell.flightBox = undefined
+      if (cell.rig.active) {
+        cell.rig.reset()
+        cell.rigEpoch++
+      }
+      if (cell.inMotion) cell.inMotion = false
+    }
+  }
+
+  private cancel(preserveRigs: boolean = false): void {
     this.detachFirstDraw?.()
     this.retarget = undefined
     this.deferredPose = undefined
     this.viewportMoved = undefined
     this.revision++
-    if (this.moving) this.reorder.releaseHold()
-    this.moving = false
+    if (!preserveRigs) {
+      this.resetAllRigs()
+      if (this.moving) this.reorder.releaseHold()
+      this.moving = false
+    }
+  }
+
+  private clearCaches(): void {
+    this.captionParts.clear()
+    this.titleRunPairCache.clear()
+    this.lineHeightCache.clear()
+    this.textWidthCache.clear()
+    this.estimates.clear()
+    this.paletteCache = undefined
+  }
+
+  private cachedLineHeight(size: number): number {
+    const hit = this.lineHeightCache.get(size)
+    if (hit !== undefined) return hit
+    const ui = this.getUIContext()
+    const val = ui.getMeasureUtils ?
+      ui.px2vp(Number(ui.getMeasureUtils().measureTextSize({ textContent: '0', fontSize: size }).height)) : 0
+    this.lineHeightCache.set(size, val)
+    return val
+  }
+
+  private cachedTextWidth(text: string, fontSize: number, fontWeight: number = 400): number {
+    const key = fontSize + ':' + fontWeight + ':' + text
+    const hit = this.textWidthCache.get(key)
+    if (hit !== undefined) return hit
+    const ui = this.getUIContext()
+    const val = ui.getMeasureUtils ?
+      ui.px2vp(Number(ui.getMeasureUtils().measureTextSize({ textContent: text, fontSize, fontWeight }).width)) : 0
+    this.textWidthCache.set(key, val)
+    return val
+  }
+
+  private resolvePalette(): FeedRigPalette {
+    if (this.paletteCache) return this.paletteCache
+    const palette: FeedRigPalette = {
+      card: parseRgbaColor($r('app.color.card_background')),
+      fontSecondary: parseRgbaColor($r('sys.color.font_secondary')),
+      fontEmphasize: parseRgbaColor($r('sys.color.font_emphasize')),
+      fontTertiary: parseRgbaColor($r('sys.color.font_tertiary')),
+      textOnBrand: parseRgbaColor(T.TEXT_ON_BRAND),
+    }
+    this.paletteCache = palette
+    return palette
+  }
+
+  private armCellRig(cell: FeedCell, start: FeedBox, end: FeedBox, row: EhGallery | undefined,
+    reuseExtents: boolean): void {
+    const si = start.ink
+    const ei = end.ink
+    const catSize = Math.max(si?.category?.size ?? 0, ei?.category?.size ?? 0, T.FONT_SIZE_TINY)
+    const pagesSize = Math.max(si?.pages?.size ?? 0, ei?.pages?.size ?? 0, T.FONT_SIZE_TINY)
+    const catWeight = ei?.style === ListMode.LIST ? 500 : 400
+    const pagesWeight = isFeedRow(ei?.style ?? end.mode) ? 400 : 500
+    const metrics: FeedRigTextMetrics = {
+      categoryWidth: row?.category ? this.cachedTextWidth(row.category, catSize, catWeight) : 0,
+      categoryHeight: this.cachedLineHeight(catSize),
+      pagesWidth: row?.fileCount ? this.cachedTextWidth(row.fileCount + 'P', pagesSize, pagesWeight) : 0,
+      pagesHeight: this.cachedLineHeight(pagesSize),
+    }
+    const selected = this.highlightPrimary && !!row &&
+      !!this.nav?.isPrimaryPaneGallerySelected?.(row.gid, row.token)
+    const cardBg: ResourceColor = selected ? $r('app.color.navigation_item_selected') :
+      (end.mode === ListMode.SIMPLE_LIST && start.mode === ListMode.SIMPLE_LIST ? Color.Transparent : $r('app.color.card_background'))
+    const palette = this.resolvePalette()
+    if (row?.category) {
+      let catColor = this.categoryColorCache.get(row.category)
+      if (!catColor) {
+        catColor = parseRgbaColor(EhConstants.categoryColor(row.category))
+        if (catColor) this.categoryColorCache.set(row.category, catColor)
+      }
+      palette.categoryBg = catColor
+    }
+    // Prepare a snapshot containing the resolved ink endpoints so GalleryFeedCard builds once.
+    const mixedStart = start.mode !== end.mode && si && ei ? feedInterpolate(start, end, 1e-6) : start
+    if (start.ink && !mixedStart.ink) mixedStart.ink = start.ink
+    const staleRigMode = reuseExtents && start.mode === end.mode && !start.travelling &&
+      cell.rig.rigMode.length > 0 && cell.rig.rigMode !== end.mode
+    const shapeChanged = cell.rig.arm(mixedStart, end, selected, cardBg, palette, metrics,
+      reuseExtents && !staleRigMode)
+    cell.rig.apply(mixedStart)
+    cell.rig.liveBox = start
+    cell.flightBox = mixedStart
+    if (shapeChanged || !cell.inMotion) {
+      cell.inMotion = true
+      cell.rigEpoch++
+    }
   }
 
   private minimum(): number {
@@ -170,9 +285,19 @@ export struct GalleryFeedCanvas {
       galleryWaterfallColumnCount(this.viewportWidth, minimum, T.GALLERY_GRID_GAP, T.GALLERY_GRID_GAP)
   }
 
+  livePose(id: string): FeedBox | undefined {
+    const cell = this.cells.find((item: FeedCell): boolean => item.id === id)
+    if (!cell) return this.deferredPose?.(id)
+    if (cell.rig.active && cell.rig.liveBox) return cell.rig.liveBox
+    return this.deferredPose?.(id) ?? cell.box
+  }
+
   private current(): Map<string, FeedBox> {
     const boxes = new Map<string, FeedBox>()
-    for (const cell of this.cells) boxes.set(cell.id, this.deferredPose?.(cell.id) ?? cell.box)
+    for (const cell of this.cells) {
+      const live = cell.rig.active && cell.rig.liveBox ? cell.rig.liveBox : undefined
+      boxes.set(cell.id, live ?? this.deferredPose?.(cell.id) ?? cell.box)
+    }
     return boxes
   }
 
@@ -213,7 +338,7 @@ export struct GalleryFeedCanvas {
     const listFlight = start.mode === ListMode.LIST || end.mode === ListMode.LIST || !!start.ink?.list
     this.measureInk(start, row, true, footer, listFlight)
     this.measureInk(end, row, false, footer, listFlight)
-    measureTitleRuns(this.getUIContext(), row.title(), start.ink, end.ink)
+    measureTitleRuns(this.getUIContext(), row.title(), start.ink, end.ink, this.titleRunPairCache, row.gid)
   }
 
   private measureInk(box: FeedBox, row: EhGallery, live: boolean, footer: boolean, listFlight: boolean): void {
@@ -223,8 +348,7 @@ export struct GalleryFeedCanvas {
     box.ink = ink
     if (!ink.alpha || !ui.getMeasureUtils) return
     const measure = ui.getMeasureUtils()
-    const line = (size: number): number =>
-      ui.px2vp(Number(measure.measureTextSize({ textContent: '0', fontSize: size }).height))
+    const line = (size: number): number => this.cachedLineHeight(size)
     if (!ink.line) ink.line = line(ink.size)
     const h = ui.px2vp(Number(measure.measureTextSize({ textContent: row.title(), fontSize: ink.size,
       constraintWidth: ink.width, maxLines: ink.lines }).height))
@@ -255,8 +379,7 @@ export struct GalleryFeedCanvas {
       }
       const size = simple ? T.FONT_SIZE_TINY : T.FONT_SIZE_CAPTION
       const lineHeight = line(size)
-      const dateWidth = ui.px2vp(Number(measure.measureTextSize({
-        textContent: row.postTime || row.category, fontSize: size }).width))
+      const dateWidth = this.cachedTextWidth(row.postTime || row.category, size)
       const foot = simple ? box.textY + T.SIMPLE_THUMB_H : box.height - T.SPACE_SM
       const categoryHeight = lineHeight + (simple ? 2 : row.category ? 6 : 0)
       const dateY = grid ? box.textY + T.GALLERY_GRID_TITLE_HEIGHT + T.SPACE_XS +
@@ -307,7 +430,7 @@ export struct GalleryFeedCanvas {
         const heartSize = inRow ? T.FONT_SIZE_CAPTION : T.FONT_SIZE_BODY
         const font = list ? T.FONT_SIZE_CAPTION : T.FONT_SIZE_TINY
         const widthOf = (text: string, fontSize: number, weight: number): number =>
-          ui.px2vp(Number(measure.measureTextSize({ textContent: text, fontSize, fontWeight: weight }).width))
+          this.cachedTextWidth(text, fontSize, weight)
         const textHeight = line(font)
         const center = inRow ? foot - categoryHeight - T.SPACE_XS -
           Math.max(simple ? T.FONT_SIZE_CAPTION : 16, textHeight) / 2 :
@@ -413,8 +536,7 @@ export struct GalleryFeedCanvas {
       this.measured.clear()
       this.lastPinch = undefined
     }
-    this.captionParts.clear()
-    this.estimates.clear()
+    this.clearCaches()
     this.relayout(this.moving, this.moving ? this.anchor : this.center())
   }
 
@@ -513,7 +635,8 @@ export struct GalleryFeedCanvas {
       this.columns === this.count(this.minimum()) && this.fixed === this.list.fixedHeight ? this.retarget : undefined
     const modeChanged = this.mode !== this.feed.mode
     const interrupted = this.moving && (this.pinchChange || modeChanged)
-    if (!resume) this.cancel()
+    const inPlaceReversal = play && interrupted && !resume
+    if (!resume) this.cancel(inPlaceReversal)
     this.anchor = anchor
     this.columns = this.count(this.minimum())
     this.mode = this.feed.mode
@@ -532,7 +655,7 @@ export struct GalleryFeedCanvas {
       }
     })
     this.moving = play
-    if (play && !resume) this.reorder.hold(origins.size)
+    if (play && !resume && !inPlaceReversal) this.reorder.hold(origins.size)
     // A taller document can require a larger scroll range. Extend it while
     // the old nodes still own their old positions. Publish the new content
     // origin and all compensated live boxes in one native transaction.
@@ -541,7 +664,8 @@ export struct GalleryFeedCanvas {
       this.extent = next.height
       this.footer = next.footer
       // Prefetched rows are not painted endpoints (R74 f19–22).
-      this.window(origins, outgoing || (!superseded && this.leaving.length > 0) ? 0 : this.viewportHeight)
+      this.window(origins, outgoing || (!superseded && this.leaving.length > 0) ? 0 : this.viewportHeight,
+        inPlaceReversal)
       if (superseded) this.clearLeaving()
       if (reorder) {
         // Capture this batch only. A superseded spring must not release newer cards.
@@ -623,7 +747,8 @@ export struct GalleryFeedCanvas {
     else if (play) this.play(next, origins, interrupted, modeChanged)
   }
 
-  private window(origins?: Map<string, FeedBox>, reserve: number = this.viewportHeight): void {
+  private window(origins?: Map<string, FeedBox>, reserve: number = this.viewportHeight,
+    preserveLiveBoxes: boolean = false): void {
     const plane = this.plane
     if (!plane) return
     const ids = plane.window(this.scrollY, this.viewportHeight, reserve)
@@ -645,9 +770,11 @@ export struct GalleryFeedCanvas {
         this.reorder.restoreDeparture(this.scope + ':' + id)
         cell.leaving = false
       }
-      if (cell.box !== box) cell.box = box
-      cell.inMotion = this.moving
-      cell.focused = this.moving && this.anchor?.id === id
+      if (!preserveLiveBoxes && cell.box !== box) cell.box = box
+      if (preserveLiveBoxes) cell.rig.liveBox = box
+      if (cell.inMotion !== this.moving) cell.inMotion = this.moving
+      const focused = this.moving && this.anchor?.id === id
+      if (cell.focused !== focused) cell.focused = focused
       this.destination(cell, end)
       cells.push(cell)
     }
@@ -744,11 +871,20 @@ export struct GalleryFeedCanvas {
           const end = next.boxes.get(id)!
           const row = this.feed.rows.get(id)
           if (row && !end.ink && (from.travelling || from.mode !== end.mode)) this.measureFlight(from, end, row)
-          cell.box = pose(id)
+          const live = pose(id)
+          this.armCellRig(cell, live, end, row, interrupted && cell.rig.active)
         }
       }
     }
     classify()
+    // Arm all currently non-deferred cells once so animation ticks never touch @Trace cell.box.
+    for (const cell of this.cells) {
+      if (deferred.has(cell.id)) continue
+      const from = origins.get(cell.id)!
+      const end = next.boxes.get(cell.id)!
+      const row = this.feed.rows.get(cell.id)
+      this.armCellRig(cell, from, end, row, interrupted && cell.rig.active)
+    }
     this.viewportMoved = classify
     this.retarget = (plane: FeedPlane, live: Map<string, FeedBox>): void => {
       retargets++
@@ -772,9 +908,10 @@ export struct GalleryFeedCanvas {
         first = time
         // R100: switching modes can still measure the outgoing and incoming
         // layouts after onFrame (403 ms before the first grid → waterfall draw).
-        // Stamp that first draw once, never re-time a running spring or a pinch.
+        // Stamp that first draw once, never re-time a running spring or a pinch
+        // or a mid-flight reversal (which already has live mounted rigs).
         const ui = this.getUIContext()
-        if (modeChanged && ui.getUIObserver) {
+        if (modeChanged && !interrupted && ui.getUIObserver) {
           const observer = ui.getUIObserver()
           const begin = (): void => {
             if (rev !== this.revision) return
@@ -792,6 +929,12 @@ export struct GalleryFeedCanvas {
       }
       const elapsed = (time - first) / 1000000
       let done = true
+      for (const cell of this.cells) {
+        if (phaseFor(cell.id, elapsed) < 1) {
+          done = false
+          break
+        }
+      }
       const interval = elapsed - lastElapsed
       lastElapsed = elapsed
       const record = this.active ? this.reorder.feedTick : undefined
@@ -799,15 +942,18 @@ export struct GalleryFeedCanvas {
       let poses = ''
       this.cells.forEach((cell: FeedCell): void => {
         const phase = phaseFor(cell.id, elapsed)
-        if (phase < 1) done = false
         cell.advancing = false
         if (deferred.has(cell.id)) return
         const t = progressSinceBase(cell.id, phase)
         // Crossings are intentional. Both axes and cover geometry follow
         // the same spring from the live pose, independent of neighbours.
+        const from = cell.rig.liveBox ?? cell.box
         if (t > 0) {
-          const from = cell.box
-          const current = feedInterpolate(origins.get(cell.id)!, next.boxes.get(cell.id)!, t)
+          const originBox = origins.get(cell.id)!
+          const endBox = next.boxes.get(cell.id)!
+          const effectiveT = t >= 1 && !done && (originBox.mode !== endBox.mode || originBox.travelling) ?
+            1 - 1e-6 : t
+          const current = feedInterpolate(originBox, endBox, effectiveT)
           // R103: an item may leave long before its staggered neighbours.
           // Publish its actual exit frame, then keep only the clock running
           // offscreen. Scroll and reversal still read the exact live pose.
@@ -818,20 +964,20 @@ export struct GalleryFeedCanvas {
             return
           }
           offstage.delete(cell.id)
-          cell.box = current
-          cell.advancing = phase < 1 && (from.x !== cell.box.x || from.y !== cell.box.y ||
-            from.width !== cell.box.width || from.height !== cell.box.height)
+          cell.rig.apply(current)
+          cell.advancing = phase < 1 && (from.x !== current.x || from.y !== current.y ||
+            from.width !== current.width || from.height !== current.height)
         }
-        if (record && cell.box.y < this.scrollY + this.viewportHeight &&
-          cell.box.y + cell.box.height > this.scrollY) {
-          const box = cell.box
-          poses += cell.id + ',' + box.x.toFixed(2) + ',' + (box.y - this.scrollY).toFixed(2) + ',' +
-            box.width.toFixed(2) + ',' + box.height.toFixed(2) + ',' + phase.toFixed(4) + '|'
+        const live = cell.rig.liveBox ?? cell.box
+        if (record && live.y < this.scrollY + this.viewportHeight &&
+          live.y + live.height > this.scrollY) {
+          poses += cell.id + ',' + live.x.toFixed(2) + ',' + (live.y - this.scrollY).toFixed(2) + ',' +
+            live.width.toFixed(2) + ',' + live.height.toFixed(2) + ',' + phase.toFixed(4) + '|'
         }
         if (cell.focused && this.reorder.feedSample) {
           const index = indices.get(cell.id) ?? 0
           this.reorder.feedSample(this.scope, cell.id, rev, elapsed, delays[index], retargets,
-            cell.box.x, cell.box.coverWidth, phase)
+            live.x, live.coverWidth, phase)
         }
       })
       if (record) {
@@ -844,6 +990,7 @@ export struct GalleryFeedCanvas {
         this.getUIContext().postFrameCallback(new FeedClock(tick))
         return
       }
+      this.resetAllRigs(next.boxes)
       this.cancel()
       this.window()
       this.onLayoutSettled()
@@ -954,15 +1101,18 @@ export struct GalleryFeedCanvas {
                 measured: (key: string, height: number) => this.record(key, height) })
             }
             // The data-reorder modifier only owns ordinary page replacement.
-            // No column or mode transition publishes a pose to this modifier.
+            // During active layout/column motion, cell.rig.host drives translate
+            // directly on the render layer without @Trace rerender or FlushLayout.
             .id(this.scope + ':' + cell.id + ':item')
-            .width(cell.box.width)
-            .height(cell.box.height)
-            .attributeModifier(this.reorder.modifierFor(this.scope + ':' + cell.id))
+            .width(this.cellRigActive(cell) ? cell.rig.hostW : cell.box.width)
+            .height(this.cellRigActive(cell) ? cell.rig.hostH : cell.box.height)
+            .attributeModifier(this.cellRigActive(cell) ? cell.rig.host :
+              this.reorder.modifierFor(this.scope + ':' + cell.id))
             .zIndex(cell.leaving ? -1 : cell.focused ? 1 : 0)
             .hitTestBehavior(cell.leaving ? HitTestMode.None : HitTestMode.Default)
             .accessibilityLevel(cell.leaving ? 'no-hide-descendants' : 'auto')
-            .position({ x: cell.box.x, y: cell.box.y })
+            .position(this.cellRigActive(cell) ?
+              { x: cell.rig.host.baseX, y: cell.rig.host.baseY } : { x: cell.box.x, y: cell.box.y })
             .onClick(() => {
               if (cell.leaving) return
               const row = this.feed.rows.get(cell.id)
@@ -1016,7 +1166,7 @@ export struct GalleryFeedCanvas {
         const anchor = this.center()
         this.estimates.clear()
         this.measured.clear()
-        this.captionParts.clear()
+        this.clearCaches()
         this.viewportWidth = width
         this.viewportHeight = height
         LayoutSafeAreaBridge.publishGalleryContentWidth(width)

@@ -1,0 +1,968 @@
+import { AttributeUpdater, ColorMetrics, RectShape } from '@kit.ArkUI'
+import { ThemeConstants as T } from '../theme/ThemeConstants'
+import { isFeedOverlay, isFeedRow, ListMode } from '../state/ListModeState'
+import { CaptionField, CaptionRun, FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
+import { CATEGORY_BADGE_TEXT_ANGLE } from './GalleryCategoryCornerBadge'
+
+export interface RgbaColor {
+  r: number
+  g: number
+  b: number
+  a: number
+}
+
+export function parseRgbaColor(color: ResourceColor): RgbaColor | undefined {
+  if (color === Color.Transparent) {
+    return { r: 0, g: 0, b: 0, a: 0 }
+  }
+  try {
+    const resolved = ColorMetrics.resourceColor(color)
+    return { r: resolved.red, g: resolved.green, b: resolved.blue, a: resolved.alpha / 255 }
+  } catch (_) {
+    return undefined
+  }
+}
+
+function clampByte(value: number): number {
+  if (value <= 0) return 0
+  if (value >= 255) return 255
+  return Math.round(value)
+}
+
+function clampUnit(value: number): number {
+  if (value <= 0) return 0
+  if (value >= 1) return 1
+  return value
+}
+
+function toHexByte(value: number): string {
+  const s = clampByte(value).toString(16)
+  return s.length === 1 ? '0' + s : s
+}
+
+export function mixRgbaHex(from: RgbaColor | undefined, to: RgbaColor | undefined, amount: number): string | undefined {
+  if (!from && !to) return undefined
+  const t = clampUnit(amount)
+  if (t <= 0) {
+    if (!from) return undefined
+    return '#' + toHexByte(from.a * 255) + toHexByte(from.r) + toHexByte(from.g) + toHexByte(from.b)
+  }
+  if (t >= 1) {
+    if (!to) return undefined
+    return '#' + toHexByte(to.a * 255) + toHexByte(to.r) + toHexByte(to.g) + toHexByte(to.b)
+  }
+  const a = from ?? { r: to!.r, g: to!.g, b: to!.b, a: 0 }
+  const b = to ?? { r: from!.r, g: from!.g, b: from!.b, a: 0 }
+  if (a.a <= 0 && b.a > 0) {
+    return '#' + toHexByte(t * b.a * 255) + toHexByte(b.r) + toHexByte(b.g) + toHexByte(b.b)
+  }
+  if (b.a <= 0 && a.a > 0) {
+    return '#' + toHexByte((1 - t) * a.a * 255) + toHexByte(a.r) + toHexByte(a.g) + toHexByte(a.b)
+  }
+  const r = a.r + (b.r - a.r) * t
+  const g = a.g + (b.g - a.g) * t
+  const bl = a.b + (b.b - a.b) * t
+  const al = a.a + (b.a - a.a) * t
+  return '#' + toHexByte(al * 255) + toHexByte(r) + toHexByte(g) + toHexByte(bl)
+}
+
+export function rgbaWithAlpha(color: RgbaColor | undefined, alpha: number): string | undefined {
+  if (!color) return undefined
+  const a = clampUnit(alpha * color.a)
+  return '#' + toHexByte(a * 255) + toHexByte(color.r) + toHexByte(color.g) + toHexByte(color.b)
+}
+
+export function blackAlphaHex(alpha: number): string {
+  return '#' + toHexByte(clampUnit(alpha) * 255) + '000000'
+}
+
+export interface ClipRectSpec {
+  width: number
+  height: number
+  topLeft: number
+  topRight: number
+  bottomLeft: number
+  bottomRight: number
+}
+
+function buildRectShape(spec: ClipRectSpec): RectShape {
+  const w = Math.max(0.1, spec.width)
+  const h = Math.max(0.1, spec.height)
+  const cap = Math.min(w, h) / 2
+  const tl = Math.max(0, Math.min(cap, spec.topLeft))
+  const tr = Math.max(0, Math.min(cap, spec.topRight))
+  const bl = Math.max(0, Math.min(cap, spec.bottomLeft))
+  const br = Math.max(0, Math.min(cap, spec.bottomRight))
+  const shape = new RectShape({ width: w, height: h })
+  if (tl > 0 || tr > 0 || bl > 0 || br > 0) {
+    shape.radius([tl, tr, bl, br])
+  }
+  return shape
+}
+
+export function computeCoverCorners(ink: FeedInk, grid: boolean, mode: string = ''): ClipRectSpec {
+  const movingEdge = ink.regular > 0 && (ink.list > 0 || ink.simple > 0)
+  if (movingEdge) {
+    const simple = T.THUMB_RADIUS * ink.simple
+    const left = T.RADIUS_MD * ink.list
+    const top = T.RADIUS_CARD * ink.regular
+    return {
+      width: 0,
+      height: 0,
+      topLeft: left + top + simple,
+      topRight: top + simple,
+      bottomLeft: left + simple,
+      bottomRight: simple,
+    }
+  }
+  if (mode === ListMode.COVER_WALL) {
+    const r = T.GALLERY_GRID_CARD_RADIUS
+    return { width: 0, height: 0, topLeft: r, topRight: r, bottomLeft: r, bottomRight: r }
+  }
+  if (mode === ListMode.WATERFALL_COMPACT) {
+    const r = T.RADIUS_CARD
+    return { width: 0, height: 0, topLeft: r, topRight: r, bottomLeft: r, bottomRight: r }
+  }
+  if (mode === ListMode.SIMPLE_LIST) {
+    return { width: 0, height: 0, topLeft: 0, topRight: 0, bottomLeft: 0, bottomRight: 0 }
+  }
+  if (mode === ListMode.LIST) {
+    const r = T.RADIUS_MD
+    return { width: 0, height: 0, topLeft: r, topRight: 0, bottomLeft: r, bottomRight: 0 }
+  }
+  const top = grid ? T.GALLERY_GRID_CARD_RADIUS : T.RADIUS_CARD
+  return { width: 0, height: 0, topLeft: top, topRight: top, bottomLeft: 0, bottomRight: 0 }
+}
+
+export function computeCaptionCorners(ink: FeedInk): ClipRectSpec {
+  const topRight = T.RADIUS_MD * ink.list
+  const gridPortion = Math.max(0, ink.tile - ink.regular)
+  const bottomLeft = T.RADIUS_CARD * ink.regular + gridPortion * T.GALLERY_GRID_CARD_RADIUS
+  const bottomRight = T.RADIUS_MD * ink.list + T.RADIUS_CARD * ink.regular + gridPortion * T.GALLERY_GRID_CARD_RADIUS
+  return { width: 0, height: 0, topLeft: 0, topRight, bottomLeft, bottomRight }
+}
+
+/**
+ * Direct ArkUI attribute bridge for render-only frame updates.
+ * Never mutates @Trace state during flight, avoiding JSView ExecuteRerender
+ * and FlushLayoutTask text remeasurement on active animation frames.
+ */
+export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
+  baseX: number = 0
+  baseY: number = 0
+  hasTx: boolean = false
+  tx: number = 0
+  ty: number = 0
+  hasScale: boolean = false
+  sx: number = 1
+  sy: number = 1
+  centerX: string = '0%'
+  centerY: string = '0%'
+  hasRotate: boolean = false
+  angle: number = 0
+  hasOpacity: boolean = false
+  alpha: number = 1
+  hasBg: boolean = false
+  bg?: ResourceColor = undefined
+  hasClip: boolean = false
+  clipSpec?: ClipRectSpec = undefined
+  clearClip: boolean = false
+  private attached: boolean = false
+  private pushed: boolean = false
+
+  override initializeModifier(instance: CommonAttribute): void {
+    this.attached = true
+    this.flush(instance)
+  }
+
+  override applyNormalAttribute(instance: CommonAttribute): void {
+    this.attached = true
+    this.flush(instance)
+  }
+
+  private flush(instance: CommonAttribute): void {
+    if (this.hasTx) instance.translate({ x: this.tx - this.baseX, y: this.ty - this.baseY })
+    if (this.hasScale) instance.scale({ x: this.sx, y: this.sy, centerX: this.centerX, centerY: this.centerY })
+    if (this.hasRotate) instance.rotate({ angle: this.angle })
+    if (this.hasOpacity) instance.opacity(this.alpha)
+    if (this.hasBg && this.bg !== undefined) instance.backgroundColor(this.bg)
+    if (this.hasClip && this.clipSpec) {
+      instance.clipShape(buildRectShape(this.clipSpec))
+    } else if (this.clearClip) {
+      instance.clipShape(undefined)
+    }
+    this.pushed = true
+  }
+
+  setBase(x: number, y: number): void {
+    this.baseX = x
+    this.baseY = y
+    this.pushed = false
+  }
+
+  setTranslate(x: number, y: number): void {
+    if (this.pushed && this.hasTx && Math.abs(this.tx - x) < 1e-4 && Math.abs(this.ty - y) < 1e-4) return
+    this.hasTx = true
+    this.tx = x
+    this.ty = y
+    const attr = this.attribute
+    if (attr) {
+      attr.translate({ x: x - this.baseX, y: y - this.baseY })
+      this.pushed = true
+    }
+  }
+
+  setScale(sx: number, sy: number, centerX: string = '0%', centerY: string = '0%'): void {
+    if (this.pushed && this.hasScale && Math.abs(this.sx - sx) < 1e-4 && Math.abs(this.sy - sy) < 1e-4 &&
+      this.centerX === centerX && this.centerY === centerY) return
+    this.hasScale = true
+    this.sx = sx
+    this.sy = sy
+    this.centerX = centerX
+    this.centerY = centerY
+    const attr = this.attribute
+    if (attr) {
+      attr.scale({ x: sx, y: sy, centerX, centerY })
+      this.pushed = true
+    }
+  }
+
+  setRotate(angle: number): void {
+    if (this.pushed && this.hasRotate && Math.abs(this.angle - angle) < 1e-3) return
+    this.hasRotate = true
+    this.angle = angle
+    const attr = this.attribute
+    if (attr) {
+      attr.rotate({ angle })
+      this.pushed = true
+    }
+  }
+
+  setOpacity(alpha: number): void {
+    const clamped = clampUnit(alpha)
+    if (this.pushed && this.hasOpacity && Math.abs(this.alpha - clamped) < 1e-4) return
+    this.hasOpacity = true
+    this.alpha = clamped
+    const attr = this.attribute
+    if (attr) {
+      attr.opacity(clamped)
+      this.pushed = true
+    }
+  }
+
+  setBackgroundColor(color: ResourceColor): void {
+    if (this.pushed && this.hasBg && this.bg === color) return
+    this.hasBg = true
+    this.bg = color
+    const attr = this.attribute
+    if (attr) {
+      attr.backgroundColor(color)
+      this.pushed = true
+    }
+  }
+
+  setClipRect(spec: ClipRectSpec): void {
+    this.clearClip = false
+    this.hasClip = true
+    this.clipSpec = spec
+    const attr = this.attribute
+    if (attr) {
+      attr.clipShape(buildRectShape(spec))
+      this.pushed = true
+    }
+  }
+
+  reset(): void {
+    const attr = this.attribute
+    if (attr && this.attached) {
+      if (this.hasTx) attr.translate({ x: 0, y: 0 })
+      if (this.hasScale) attr.scale({ x: 1, y: 1, centerX: this.centerX, centerY: this.centerY })
+      if (this.hasRotate) attr.rotate({ angle: 0 })
+      if (this.hasOpacity) attr.opacity(1)
+      if (this.hasClip) attr.clipShape(undefined)
+    }
+    this.baseX = 0
+    this.baseY = 0
+    this.hasTx = false
+    this.tx = 0
+    this.ty = 0
+    this.hasScale = false
+    this.sx = 1
+    this.sy = 1
+    this.centerX = '0%'
+    this.centerY = '0%'
+    this.hasRotate = false
+    this.angle = 0
+    this.hasOpacity = false
+    this.alpha = 1
+    this.hasBg = false
+    this.bg = undefined
+    this.hasClip = false
+    this.clipSpec = undefined
+    this.clearClip = false
+    this.pushed = false
+  }
+}
+
+export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
+  baseX: number = 0
+  baseY: number = 0
+  hasTx: boolean = false
+  tx: number = 0
+  ty: number = 0
+  hasScale: boolean = false
+  sx: number = 1
+  sy: number = 1
+  centerX: string = '0%'
+  centerY: string = '0%'
+  hasRotate: boolean = false
+  angle: number = 0
+  hasOpacity: boolean = false
+  alpha: number = 1
+  hasColor: boolean = false
+  color?: ResourceColor = undefined
+  private attached: boolean = false
+  private pushed: boolean = false
+
+  override initializeModifier(instance: TextAttribute): void {
+    this.attached = true
+    this.flush(instance)
+  }
+
+  override applyNormalAttribute(instance: TextAttribute): void {
+    this.attached = true
+    this.flush(instance)
+  }
+
+  private flush(instance: TextAttribute): void {
+    if (this.hasTx) instance.translate({ x: this.tx - this.baseX, y: this.ty - this.baseY })
+    if (this.hasScale) instance.scale({ x: this.sx, y: this.sy, centerX: this.centerX, centerY: this.centerY })
+    if (this.hasRotate) instance.rotate({ angle: this.angle })
+    if (this.hasOpacity) instance.opacity(this.alpha)
+    if (this.hasColor && this.color !== undefined) instance.fontColor(this.color)
+    this.pushed = true
+  }
+
+  setBase(x: number, y: number): void {
+    this.baseX = x
+    this.baseY = y
+    this.pushed = false
+  }
+
+  setTranslate(x: number, y: number): void {
+    if (this.pushed && this.hasTx && Math.abs(this.tx - x) < 1e-4 && Math.abs(this.ty - y) < 1e-4) return
+    this.hasTx = true
+    this.tx = x
+    this.ty = y
+    const attr = this.attribute
+    if (attr) {
+      attr.translate({ x: x - this.baseX, y: y - this.baseY })
+      this.pushed = true
+    }
+  }
+
+  setScale(sx: number, sy: number, centerX: string = '0%', centerY: string = '0%'): void {
+    if (this.pushed && this.hasScale && Math.abs(this.sx - sx) < 1e-4 && Math.abs(this.sy - sy) < 1e-4 &&
+      this.centerX === centerX && this.centerY === centerY) return
+    this.hasScale = true
+    this.sx = sx
+    this.sy = sy
+    this.centerX = centerX
+    this.centerY = centerY
+    const attr = this.attribute
+    if (attr) {
+      attr.scale({ x: sx, y: sy, centerX, centerY })
+      this.pushed = true
+    }
+  }
+
+  setRotate(angle: number): void {
+    if (this.pushed && this.hasRotate && Math.abs(this.angle - angle) < 1e-3) return
+    this.hasRotate = true
+    this.angle = angle
+    const attr = this.attribute
+    if (attr) {
+      attr.rotate({ angle })
+      this.pushed = true
+    }
+  }
+
+  setOpacity(alpha: number): void {
+    const clamped = clampUnit(alpha)
+    if (this.pushed && this.hasOpacity && Math.abs(this.alpha - clamped) < 1e-4) return
+    this.hasOpacity = true
+    this.alpha = clamped
+    const attr = this.attribute
+    if (attr) {
+      attr.opacity(clamped)
+      this.pushed = true
+    }
+  }
+
+  setFontColor(color: ResourceColor): void {
+    if (this.pushed && this.hasColor && this.color === color) return
+    this.hasColor = true
+    this.color = color
+    const attr = this.attribute
+    if (attr) {
+      attr.fontColor(color)
+      this.pushed = true
+    }
+  }
+
+  reset(): void {
+    const attr = this.attribute
+    if (attr && this.attached) {
+      if (this.hasTx) attr.translate({ x: 0, y: 0 })
+      if (this.hasScale) attr.scale({ x: 1, y: 1, centerX: this.centerX, centerY: this.centerY })
+      if (this.hasRotate) attr.rotate({ angle: 0 })
+      if (this.hasOpacity) attr.opacity(1)
+    }
+    this.baseX = 0
+    this.baseY = 0
+    this.hasTx = false
+    this.tx = 0
+    this.ty = 0
+    this.hasScale = false
+    this.sx = 1
+    this.sy = 1
+    this.centerX = '0%'
+    this.centerY = '0%'
+    this.hasRotate = false
+    this.angle = 0
+    this.hasOpacity = false
+    this.alpha = 1
+    this.hasColor = false
+    this.color = undefined
+    this.pushed = false
+  }
+}
+
+export interface FeedRigPalette {
+  card?: RgbaColor
+  fontSecondary?: RgbaColor
+  fontEmphasize?: RgbaColor
+  fontTertiary?: RgbaColor
+  textOnBrand?: RgbaColor
+  categoryBg?: RgbaColor
+}
+
+export interface FeedRigTextMetrics {
+  categoryWidth: number
+  categoryHeight: number
+  pagesWidth: number
+  pagesHeight: number
+}
+
+/**
+ * Per-card render-layer motion driver. One instance stays bound to one keyed FeedCell.
+ * `arm()` prepares immutable flight geometry & palette once per transition; `apply()`
+ * pushes per-frame poses straight to AttributeUpdater instances with zero @Trace writes.
+ */
+export class FeedCardRig {
+  active: boolean = false
+  liveBox?: FeedBox = undefined
+  rigMode: string = ''
+  shapeKey: string = ''
+
+  // Immutable layout extents used only while `active` so nodes never change width/height mid-flight.
+  hostW: number = 0
+  hostH: number = 0
+  maxCoverW: number = 0
+  maxCoverH: number = 0
+  baseImgW: number = 0
+  baseImgH: number = 0
+  baseMetaW: number = 0
+  baseMetaH: number = 0
+  baseTitleW: number = 0
+  baseTitleSize: number = T.FONT_SIZE_BODY
+  baseTitleLine: number = 0
+  baseTitleLines: number = 2
+  baseTitleStyle: string = ''
+  baseCatSize: number = T.FONT_SIZE_CAPTION
+  basePagesSize: number = T.FONT_SIZE_TINY
+  baseLangSize: number = T.FONT_SIZE_TINY
+  baseFavSize: number = T.FONT_SIZE_CAPTION
+  baseStarSize: number = T.FONT_SIZE_CAPTION
+  baseValueSize: number = T.FONT_SIZE_CAPTION
+  baseDateSize: number = T.FONT_SIZE_CAPTION
+  baseAuthorSize: number = T.FONT_SIZE_CAPTION
+  catTextW: number = 0
+  catTextH: number = 0
+  pagesTextW: number = 0
+  pagesTextH: number = 0
+  hasFav: boolean = false
+  hasSelected: boolean = false
+  isWall: boolean = false
+  isGrid: boolean = false
+  isSimple: boolean = false
+  isRow: boolean = false
+  isListFlight: boolean = false
+  hasMovingFooter: boolean = false
+  cardBgResource: ResourceColor = $r('app.color.card_background')
+  palette: FeedRigPalette = {}
+
+  readonly host: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly cover: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly thumbClip: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly image: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly cachedImage: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly badge: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly coverCount: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly compactOverlay: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly captionSurface: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly staticCaption: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly divider: FeedCommonUpdater = new FeedCommonUpdater()
+  note: FeedTextUpdater = new FeedTextUpdater()
+  date: FeedCommonUpdater = new FeedCommonUpdater()
+  ratingRegular: FeedCommonUpdater = new FeedCommonUpdater()
+  ratingRow: FeedCommonUpdater = new FeedCommonUpdater()
+  value: FeedCommonUpdater = new FeedCommonUpdater()
+  author: FeedCommonUpdater = new FeedCommonUpdater()
+  categoryBg: FeedCommonUpdater = new FeedCommonUpdater()
+  category: FeedTextUpdater = new FeedTextUpdater()
+  pagesBg: FeedCommonUpdater = new FeedCommonUpdater()
+  pages: FeedTextUpdater = new FeedTextUpdater()
+  favorite: FeedCommonUpdater = new FeedCommonUpdater()
+  language: FeedTextUpdater = new FeedTextUpdater()
+  title: FeedTextUpdater = new FeedTextUpdater()
+  titleRuns: FeedCommonUpdater[] = []
+  tags: FeedCommonUpdater[] = []
+
+  private renewMovingUpdaters(runCount: number, tagCount: number): void {
+    this.note = new FeedTextUpdater()
+    this.date = new FeedCommonUpdater()
+    this.ratingRegular = new FeedCommonUpdater()
+    this.ratingRow = new FeedCommonUpdater()
+    this.value = new FeedCommonUpdater()
+    this.author = new FeedCommonUpdater()
+    this.categoryBg = new FeedCommonUpdater()
+    this.category = new FeedTextUpdater()
+    this.pagesBg = new FeedCommonUpdater()
+    this.pages = new FeedTextUpdater()
+    this.favorite = new FeedCommonUpdater()
+    this.language = new FeedTextUpdater()
+    this.title = new FeedTextUpdater()
+    this.titleRuns = []
+    this.tags = []
+    this.ensureTitleRuns(runCount)
+    this.ensureTags(tagCount)
+  }
+
+  ensureTitleRuns(count: number): FeedCommonUpdater[] {
+    while (this.titleRuns.length < count) {
+      this.titleRuns.push(new FeedCommonUpdater())
+    }
+    return this.titleRuns
+  }
+
+  ensureTags(count: number): FeedCommonUpdater[] {
+    while (this.tags.length < count) {
+      this.tags.push(new FeedCommonUpdater())
+    }
+    return this.tags
+  }
+
+  computeShapeKey(start: FeedBox, end: FeedBox): string {
+    const si = start.ink
+    const ei = end.ink
+    const fromRow = isFeedRow(start.mode)
+    const toRow = isFeedRow(end.mode)
+    const mode = (!fromRow && toRow) || (end.mode === ListMode.COVER_WALL && !isFeedOverlay(start.mode)) ?
+      start.mode : end.mode
+    const hasRuns = !!(si?.runs?.length || ei?.runs?.length)
+    const runKey = hasRuns ? (si?.runs?.length ?? ei?.runs?.length ?? 0) : 0
+    const listFlight = !!(si?.list || ei?.list)
+    const hasNote = !!(si?.note || ei?.note)
+    const tagCount = Math.max(si?.tags?.length ?? 0, ei?.tags?.length ?? 0)
+    const hasDate = !!(si?.date || ei?.date)
+    const hasRating = !!(si?.rating || ei?.rating)
+    const hasValue = !!(si?.value || ei?.value)
+    const hasAuthor = !!(si?.author || ei?.author)
+    const hasCat = !!(si?.category || ei?.category)
+    const hasPages = !!(si?.pages || ei?.pages)
+    const hasFav = !!(si?.favorite || ei?.favorite)
+    const hasLang = !!(si?.language || ei?.language)
+    return mode + '|' + runKey + '|' + (listFlight ? 1 : 0) + '|' + (hasNote ? 1 : 0) + '|' +
+      tagCount + '|' + (hasDate ? 1 : 0) + '|' + (hasRating ? 1 : 0) + '|' +
+      (hasValue ? 1 : 0) + '|' + (hasAuthor ? 1 : 0) + '|' + (hasCat ? 1 : 0) + '|' +
+      (hasPages ? 1 : 0) + '|' + (hasFav ? 1 : 0) + '|' + (hasLang ? 1 : 0) + '|' +
+      (start.mode === ListMode.LIST || end.mode === ListMode.LIST || (si?.list ?? 0) > 0 || (ei?.list ?? 0) > 0 ? 1 : 0) + '|' +
+      (start.mode === ListMode.SIMPLE_LIST || end.mode === ListMode.SIMPLE_LIST || (si?.simple ?? 0) > 0 || (ei?.simple ?? 0) > 0 ? 1 : 0)
+  }
+
+  arm(start: FeedBox, end: FeedBox, selected: boolean, cardBg: ResourceColor,
+    palette: FeedRigPalette, metrics: FeedRigTextMetrics, reuseExtents: boolean = false): boolean {
+    const si = start.ink ?? feedInk(start, 0, 0)
+    const ei = end.ink ?? feedInk(end, 0, 0)
+    const fromRow = isFeedRow(start.mode)
+    const toRow = isFeedRow(end.mode)
+    const mode = (!fromRow && toRow) || (end.mode === ListMode.COVER_WALL && !isFeedOverlay(start.mode)) ?
+      start.mode : end.mode
+    const nextShapeKey = this.computeShapeKey(start, end)
+    const shapeChanged = !reuseExtents || this.shapeKey !== nextShapeKey || this.rigMode !== mode
+    this.shapeKey = nextShapeKey
+    this.rigMode = mode
+    this.isWall = mode === ListMode.COVER_WALL
+    this.isGrid = mode === ListMode.GRID
+    this.isSimple = mode === ListMode.SIMPLE_LIST
+    this.isRow = isFeedRow(mode)
+    this.isListFlight = (si.list > 0 || ei.list > 0)
+    this.hasMovingFooter = !!(si.pages || ei.pages) &&
+      ((!this.isRow && (si.simple > 0 || ei.simple > 0)) || this.isListFlight)
+    this.hasSelected = selected
+    this.cardBgResource = cardBg
+    this.palette = palette
+    this.catTextW = metrics.categoryWidth
+    this.catTextH = metrics.categoryHeight
+    this.pagesTextW = metrics.pagesWidth
+    this.pagesTextH = metrics.pagesHeight
+    this.hasFav = !!(si.favorite || ei.favorite)
+
+    const peakHostW = Math.max(start.width, end.width)
+    const peakHostH = Math.max(start.height, end.height,
+      this.isListFlight ? Math.max(start.coverHeight, end.coverHeight,
+        (si.metaY + (si.surfaceHeight ?? 0)), (ei.metaY + (ei.surfaceHeight ?? 0))) : 0)
+    const peakCoverW = Math.max(start.coverWidth, end.coverWidth)
+    const peakCoverH = Math.max(start.coverHeight, end.coverHeight)
+    const peakMetaW = Math.max(si.metaWidth, ei.metaWidth)
+    const peakMetaH = Math.max(
+      this.isListFlight ? Math.max(si.surfaceHeight ?? 0, ei.surfaceHeight ?? 0) : 0,
+      start.height - start.textY, end.height - end.textY) + T.SPACE_SM
+
+    // On reversal, only grow extents if needed so mounted nodes never shrink/reflow mid-flight.
+    if (shapeChanged) {
+      this.hostW = peakHostW
+      this.hostH = peakHostH
+      this.maxCoverW = peakCoverW
+      this.maxCoverH = peakCoverH
+      this.baseImgW = Math.max(start.imageWidth, end.imageWidth, 1)
+      this.baseImgH = Math.max(start.imageHeight, end.imageHeight, 1)
+      this.baseMetaW = peakMetaW
+      this.baseMetaH = peakMetaH
+      this.baseTitleW = Math.max(si.width, ei.width, 1)
+      this.baseTitleSize = Math.max(si.size, ei.size, 1)
+      this.baseTitleLine = Math.max(si.line, ei.line, 0)
+      this.baseTitleLines = Math.max(si.lines, ei.lines, 2)
+      this.baseTitleStyle = ei.style
+      this.baseCatSize = Math.max(si.category?.size ?? 0, ei.category?.size ?? 0, T.FONT_SIZE_TINY)
+      this.basePagesSize = Math.max(si.pages?.size ?? 0, ei.pages?.size ?? 0, T.FONT_SIZE_TINY)
+      this.baseLangSize = Math.max(si.language?.size ?? 0, ei.language?.size ?? 0, T.FONT_SIZE_TINY)
+      this.baseFavSize = Math.max(si.favorite?.size ?? 0, ei.favorite?.size ?? 0, T.FONT_SIZE_CAPTION)
+      this.baseStarSize = Math.max(si.rating?.size ?? 0, ei.rating?.size ?? 0, T.FONT_SIZE_CAPTION)
+      this.baseValueSize = Math.max(si.value?.size ?? 0, ei.value?.size ?? 0, T.FONT_SIZE_TINY)
+      this.baseDateSize = Math.max(si.date?.size ?? 0, ei.date?.size ?? 0, T.FONT_SIZE_TINY)
+      this.baseAuthorSize = Math.max(si.author?.size ?? 0, ei.author?.size ?? 0, T.FONT_SIZE_TINY)
+    } else {
+      this.hostW = Math.max(this.hostW, peakHostW)
+      this.hostH = Math.max(this.hostH, peakHostH)
+      this.maxCoverW = Math.max(this.maxCoverW, peakCoverW)
+      this.maxCoverH = Math.max(this.maxCoverH, peakCoverH)
+      this.baseMetaW = Math.max(this.baseMetaW, peakMetaW)
+      this.baseMetaH = Math.max(this.baseMetaH, peakMetaH)
+    }
+
+    const runCount = Math.max(si.runs?.length ?? 0, ei.runs?.length ?? 0)
+    const tagCount = Math.max(si.tags?.length ?? 0, ei.tags?.length ?? 0)
+    if (shapeChanged) {
+      this.renewMovingUpdaters(runCount, tagCount)
+    } else {
+      if (runCount > 0) this.ensureTitleRuns(runCount)
+      if (tagCount > 0) this.ensureTags(tagCount)
+    }
+
+    // Anchor every node's initial declarative position to its exact start pose
+    // so frame 0 renders accurately even before AttributeUpdater attaches.
+    // During an in-place reversal with an unchanged shapeKey, keep the mounted
+    // declarative baseX/baseY fixed so translate(tx - base) stays exact with zero jump.
+    const hadBase = this.active
+    if (shapeChanged || !hadBase) {
+      this.host.setBase(start.x, start.y)
+      this.cover.setBase(start.insetX, start.insetY)
+      const startGap = !this.isRow ? Math.max(0, start.textY - start.coverHeight - start.insetY) : 0
+      this.captionSurface.setBase(si.metaX, si.metaY - startGap)
+      this.staticCaption.setBase(si.metaX, si.metaY - startGap)
+    }
+    if (shapeChanged) {
+      const startGap = !this.isRow ? Math.max(0, start.textY - start.coverHeight - start.insetY) : 0
+      if (si.note) this.note.setBase(si.note.x - si.metaX, si.note.y - si.metaY + startGap)
+      if (si.tags) {
+        for (let i = 0; i < si.tags.length && i < this.tags.length; i++) {
+          this.tags[i].setBase(si.tags[i].x - si.metaX, si.tags[i].y - si.metaY + startGap)
+        }
+      }
+      if (si.date) this.date.setBase(si.date.x, si.date.y)
+      if (si.rating) {
+        this.ratingRegular.setBase(si.rating.x, si.rating.y)
+        this.ratingRow.setBase(si.rating.x, si.rating.y)
+      }
+      if (si.value) this.value.setBase(si.value.x, si.value.y)
+      if (si.author) this.author.setBase(si.author.x, si.author.y)
+      if (si.category) {
+        const spx = 6 * si.simple + T.SPACE_SM * si.list
+        const spy = si.simple + 3 * si.list
+        this.categoryBg.setBase(si.category.x, si.category.y)
+        this.category.setBase(si.category.x + spx, si.category.y + spy)
+      }
+      if (si.pages) {
+        const spl = (7 + (this.hasFav ? T.FONT_SIZE_BODY + T.SPACE_XS : 0)) * si.tile
+        const spy = 3 * si.tile
+        this.pagesBg.setBase(si.pages.x - spl, si.pages.y - spy)
+        this.pages.setBase(si.pages.x, si.pages.y)
+      }
+      if (si.favorite) this.favorite.setBase(si.favorite.x, si.favorite.y)
+      if (si.language) this.language.setBase(si.language.x, si.language.y)
+      if (si.runs && si.runs.length > 0) {
+        for (let i = 0; i < si.runs.length && i < this.titleRuns.length; i++) {
+          this.titleRuns[i].setBase(si.x + si.runs[i].x, si.y + si.runs[i].y)
+        }
+      } else {
+        this.title.setBase(si.x, si.y)
+      }
+    }
+
+    this.active = true
+    this.apply(start)
+    return shapeChanged
+  }
+
+  apply(box: FeedBox): void {
+    this.liveBox = box
+    const ink = box.ink ?? feedInk(box, 0, 0)
+    const travelling = box.travelling === true
+
+    // 1. Host translation in content coordinates (no layout position mutation).
+    this.host.setTranslate(box.x, box.y)
+
+    if (!this.active) return
+
+    // 2. Cover box: translate + exact 4-corner clipShape + backing color.
+    const movingEdge = travelling && ink.regular > 0 && (ink.list > 0 || ink.simple > 0)
+    const coverCorners = computeCoverCorners(ink, this.isGrid, this.rigMode)
+    coverCorners.width = box.coverWidth
+    coverCorners.height = box.coverHeight
+    this.cover.setTranslate(box.insetX, box.insetY)
+    this.cover.setClipRect(coverCorners)
+    if (movingEdge && ink.simple > 0 && !this.hasSelected) {
+      const hex = mixRgbaHex({ r: 0, g: 0, b: 0, a: 0 }, this.palette.card, 1 - ink.simple)
+      this.cover.setBackgroundColor(hex ?? Color.Transparent)
+    } else if (this.isWall) {
+      this.cover.setBackgroundColor(Color.Transparent)
+    } else if (this.isSimple) {
+      this.cover.setBackgroundColor(this.hasSelected ? this.cardBgResource : Color.Transparent)
+    } else {
+      this.cover.setBackgroundColor(this.cardBgResource)
+    }
+
+    // 3. Inner thumbnail clip + uniform bitmap scaling (center-aligned inside maxCoverW x maxCoverH).
+    const thumbRadius = this.isWall ? T.GALLERY_GRID_CARD_RADIUS :
+      this.rigMode === ListMode.LIST ? 0 : T.THUMB_RADIUS * (1 - ink.list)
+    this.thumbClip.setClipRect({
+      width: box.coverWidth,
+      height: box.coverHeight,
+      topLeft: thumbRadius,
+      topRight: thumbRadius,
+      bottomLeft: thumbRadius,
+      bottomRight: thumbRadius,
+    })
+    const imgSx = this.baseImgW > 0 ? box.imageWidth / this.baseImgW : 1
+    const imgSy = this.baseImgH > 0 ? box.imageHeight / this.baseImgH : 1
+    const imgTx = (box.coverWidth - this.maxCoverW) / 2
+    const imgTy = (box.coverHeight - this.maxCoverH) / 2
+    this.image.setTranslate(imgTx, imgTy)
+    this.image.setScale(imgSx, imgSy, '50%', '50%')
+    this.cachedImage.setTranslate(imgTx, imgTy)
+    this.cachedImage.setScale(imgSx, imgSy, '50%', '50%')
+
+    // 4. Cover-attached badges & compact overlay track cover right/bottom edges.
+    if (!this.isRow) {
+      const badgeAlpha = clampUnit(1 - ink.simple - ink.list)
+      this.badge.setTranslate(box.coverWidth - this.maxCoverW, 0)
+      this.badge.setOpacity(badgeAlpha)
+      this.coverCount.setTranslate(box.coverWidth - this.maxCoverW, box.coverHeight - this.maxCoverH)
+      this.coverCount.setOpacity(ink.tile)
+    }
+    if (this.rigMode === ListMode.WATERFALL_COMPACT) {
+      this.compactOverlay.setTranslate(0, box.coverHeight - this.maxCoverH)
+    }
+
+    // 5. Caption backing surface & static caption subtree (never remeasured per frame).
+    const gap = !this.isRow ? Math.max(0, box.textY - box.coverHeight - box.insetY) : 0
+    if (this.isListFlight) {
+      const capH = (ink.surfaceHeight ?? 0) + gap
+      const capW = Math.max(0.1, ink.metaWidth)
+      const capCorners = computeCaptionCorners(ink)
+      capCorners.width = capW
+      capCorners.height = capH
+      this.captionSurface.setTranslate(ink.metaX, ink.metaY - gap)
+      this.captionSurface.setClipRect(capCorners)
+      this.captionSurface.setOpacity(ink.tile + ink.list)
+      if (ink.note) {
+        this.note.setTranslate(ink.note.x - ink.metaX, ink.note.y - ink.metaY + gap)
+        this.note.setOpacity(ink.note.alpha)
+        const noteHex = mixRgbaHex(this.palette.fontSecondary, this.palette.fontEmphasize, ink.list)
+        if (noteHex) this.note.setFontColor(noteHex)
+      }
+      if (ink.tags) {
+        for (let i = 0; i < ink.tags.length && i < this.tags.length; i++) {
+          const chip = ink.tags[i]
+          this.tags[i].setTranslate(chip.x - ink.metaX, chip.y - ink.metaY + gap)
+          this.tags[i].setOpacity(chip.alpha)
+        }
+      }
+    } else if (this.isSimple) {
+      this.staticCaption.setTranslate(ink.metaX, ink.metaY)
+      const divScale = this.hostW > 0 ? box.width / this.hostW : 1
+      this.divider.setTranslate(0, box.height - T.SIMPLE_DIVIDER)
+      this.divider.setScale(divScale, 1, '0%', '0%')
+    } else if (!isFeedOverlay(this.rigMode)) {
+      this.staticCaption.setTranslate(ink.metaX, ink.metaY - gap)
+      const crossRest = !travelling && this.rigMode !== box.mode
+      this.staticCaption.setOpacity(travelling ? ink.tile : (crossRest ? 0 : 1))
+      const capH = Math.max(box.height - (ink.metaY - gap), this.isRow ? box.coverHeight : 0)
+      const capW = Math.max(0.1, ink.metaWidth)
+      const capCorners = computeCaptionCorners(ink)
+      capCorners.width = capW
+      capCorners.height = capH
+      this.captionSurface.setTranslate(ink.metaX, ink.metaY - gap)
+      this.captionSurface.setClipRect(capCorners)
+      this.captionSurface.setOpacity(travelling ? ink.tile : (crossRest ? 0 : 1))
+    }
+
+    if (!travelling) return
+
+    // 6. Travelling fields (render-only translate + opacity + uniform scale/rotate).
+    if (ink.date) {
+      const ds = this.baseDateSize > 0 ? ink.date.size / this.baseDateSize : 1
+      this.date.setTranslate(ink.date.x, ink.date.y)
+      this.date.setScale(ds, ds, '0%', '0%')
+      this.date.setOpacity(ink.date.alpha)
+    }
+    if (ink.rating) {
+      const rs = this.baseStarSize > 0 ? ink.rating.size / this.baseStarSize : 1
+      this.ratingRegular.setTranslate(ink.rating.x, ink.rating.y)
+      this.ratingRegular.setScale(rs, rs, '0%', '0%')
+      this.ratingRegular.setOpacity(ink.regular)
+      this.ratingRow.setTranslate(ink.rating.x, ink.rating.y)
+      this.ratingRow.setScale(rs, rs, '0%', '0%')
+      this.ratingRow.setOpacity(ink.simple + ink.list)
+    }
+    if (ink.value) {
+      const vs = this.baseValueSize > 0 ? ink.value.size / this.baseValueSize : 1
+      this.value.setTranslate(ink.value.x, ink.value.y)
+      this.value.setScale(vs, vs, '0%', '0%')
+      this.value.setOpacity(ink.value.alpha)
+    }
+    if (ink.author) {
+      const aus = this.baseAuthorSize > 0 ? ink.author.size / this.baseAuthorSize : 1
+      this.author.setTranslate(ink.author.x, ink.author.y)
+      this.author.setScale(aus, aus, '0%', '0%')
+      this.author.setOpacity(ink.author.alpha)
+    }
+    if (ink.category && (!this.isRow || ink.list > 0)) {
+      const bgAlpha = clampUnit(ink.simple + ink.list)
+      const padX = 6 * ink.simple + T.SPACE_SM * ink.list
+      const padY = ink.simple + 3 * ink.list
+      const cs = this.baseCatSize > 0 ? ink.category.size / this.baseCatSize : 1
+      const pillW = Math.max(0.1, this.catTextW * cs + 2 * padX)
+      const pillH = Math.max(0.1, this.catTextH * cs + 2 * padY)
+      const pillR = T.RADIUS_SM * ink.simple + T.LIST_TAG_RADIUS * ink.list
+      this.categoryBg.setTranslate(ink.category.x, ink.category.y)
+      this.categoryBg.setClipRect({
+        width: pillW, height: pillH,
+        topLeft: pillR, topRight: pillR, bottomLeft: pillR, bottomRight: pillR,
+      })
+      this.categoryBg.setOpacity(ink.category.alpha * bgAlpha)
+      this.category.setTranslate(ink.category.x + padX, ink.category.y + padY)
+      this.category.setScale(cs, cs, '0%', '0%')
+      this.category.setOpacity(ink.category.alpha)
+      const catTextHex = mixRgbaHex(this.palette.fontSecondary, this.palette.textOnBrand, bgAlpha)
+      if (catTextHex) this.category.setFontColor(catTextHex)
+    }
+    if (this.hasMovingFooter && ink.pages) {
+      const padLeft = (7 + (this.hasFav ? T.FONT_SIZE_BODY + T.SPACE_XS : 0)) * ink.tile
+      const padRight = 7 * ink.tile
+      const padY = 3 * ink.tile
+      const ps = this.basePagesSize > 0 ? ink.pages.size / this.basePagesSize : 1
+      this.pagesBg.setTranslate(ink.pages.x - padLeft, ink.pages.y - padY)
+      this.pagesBg.setClipRect({
+        width: Math.max(0.1, this.pagesTextW * ps + padLeft + padRight),
+        height: Math.max(0.1, this.pagesTextH * ps + 2 * padY),
+        topLeft: T.RADIUS_MD, topRight: T.RADIUS_MD, bottomLeft: T.RADIUS_MD, bottomRight: T.RADIUS_MD,
+      })
+      this.pagesBg.setBackgroundColor(blackAlphaHex(0.48 * ink.tile))
+      this.pagesBg.setOpacity(ink.pages.alpha)
+      this.pages.setTranslate(ink.pages.x, ink.pages.y)
+      this.pages.setScale(ps, ps, '0%', '0%')
+      this.pages.setOpacity(ink.pages.alpha)
+      const pagesTextHex = mixRgbaHex(this.palette.fontSecondary, this.palette.textOnBrand, ink.tile)
+      if (pagesTextHex) this.pages.setFontColor(pagesTextHex)
+      if (ink.favorite) {
+        const fs = this.baseFavSize > 0 ? ink.favorite.size / this.baseFavSize : 1
+        this.favorite.setTranslate(ink.favorite.x, ink.favorite.y)
+        this.favorite.setScale(fs, fs, '0%', '0%')
+        this.favorite.setOpacity(ink.favorite.alpha)
+      }
+      if (ink.language) {
+        const ls = this.baseLangSize > 0 ? ink.language.size / this.baseLangSize : 1
+        this.language.setTranslate(ink.language.x, ink.language.y)
+        this.language.setScale(ls, ls, '50%', '50%')
+        this.language.setRotate(CATEGORY_BADGE_TEXT_ANGLE * ink.tile)
+        this.language.setOpacity(ink.language.alpha)
+        const langTextHex = mixRgbaHex(this.palette.fontTertiary, this.palette.textOnBrand, ink.tile)
+        if (langTextHex) this.language.setFontColor(langTextHex)
+      }
+    }
+
+    // 7. Moving title / split runs (zero TextLayoutAlgorithm::MeasureContent per frame).
+    if (ink.alpha > 0) {
+      const ts = this.baseTitleSize > 0 ? ink.size / this.baseTitleSize : 1
+      if (ink.runs && ink.runs.length > 0) {
+        for (let i = 0; i < ink.runs.length && i < this.titleRuns.length; i++) {
+          const span: CaptionRun = ink.runs[i]
+          const u = this.titleRuns[i]
+          u.setTranslate(ink.x + span.x, ink.y + span.y)
+          u.setScale(ts, ts, '0%', '0%')
+          u.setOpacity(ink.alpha * span.alpha)
+        }
+      } else {
+        this.title.setTranslate(ink.x, ink.y)
+        this.title.setScale(ts, ts, '0%', '0%')
+        this.title.setOpacity(ink.alpha)
+      }
+    }
+  }
+
+  reset(): void {
+    this.active = false
+    this.liveBox = undefined
+    this.rigMode = ''
+    this.shapeKey = ''
+    this.host.reset()
+    this.cover.reset()
+    this.thumbClip.reset()
+    this.image.reset()
+    this.cachedImage.reset()
+    this.badge.reset()
+    this.coverCount.reset()
+    this.compactOverlay.reset()
+    this.captionSurface.reset()
+    this.staticCaption.reset()
+    this.divider.reset()
+    this.note.reset()
+    this.date.reset()
+    this.ratingRegular.reset()
+    this.ratingRow.reset()
+    this.value.reset()
+    this.author.reset()
+    this.categoryBg.reset()
+    this.category.reset()
+    this.pagesBg.reset()
+    this.pages.reset()
+    this.favorite.reset()
+    this.language.reset()
+    this.title.reset()
+    for (const u of this.titleRuns) u.reset()
+    for (const u of this.tags) u.reset()
+  }
+}

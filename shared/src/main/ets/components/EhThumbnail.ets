@@ -1,3 +1,4 @@
+import { AttributeUpdater } from '@kit.ArkUI'
 import { FeedBox } from '../state/GalleryFeedPlane'
 import { ContentTransitionType } from '@ohos/imageknifepro'
 import { image } from '@kit.ImageKit'
@@ -61,6 +62,12 @@ export struct EhThumbnail {
   @Param feedBox: FeedBox | undefined = undefined;
   @Param feedSlot: boolean = false;
   @Param feedClipId: string = '';
+  @Param feedRigActive: boolean = false;
+  @Param feedClipUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
+  @Param feedImageUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
+  @Param feedCachedImageUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
+  @Param feedBaseImageWidth: number = 0;
+  @Param feedBaseImageHeight: number = 0;
   // Force crop inside a coverRatio slot. Waterfall uses this with a clamped source ratio: the card height
   // remains bounded for extreme strip covers, but the image itself crops instead of letterboxing grey.
   @Param forceCoverFit: boolean = false;
@@ -428,13 +435,23 @@ export struct EhThumbnail {
   @Builder
   cachedCoverRatioLayer() {
     if (this.cachedCover !== undefined && (!this.feedSlot || !this.loaded || this.failed)) {
-      Image(this.cachedCover)
-        .width(this.coverRatioSurfaceWidth())
-        .height(this.coverRatioSurfaceHeight())
-        .objectFit(this.coverRatioSurfaceObjectFit())
-        .scale({ x: this.feedZoom(), y: this.feedZoom() })
-        .borderRadius(this.radius)
-        .opacity(this.transitionForegroundOpacity())
+      if (this.feedSlot && this.feedRigActive) {
+        Image(this.cachedCover)
+          .width(this.feedBaseImageWidth)
+          .height(this.feedBaseImageHeight)
+          .objectFit(ImageFit.Cover)
+          .borderRadius(0)
+          .opacity(this.transitionForegroundOpacity())
+          .attributeModifier(this.feedCachedImageUpdater)
+      } else {
+        Image(this.cachedCover)
+          .width(this.coverRatioSurfaceWidth())
+          .height(this.coverRatioSurfaceHeight())
+          .objectFit(this.coverRatioSurfaceObjectFit())
+          .scale({ x: this.feedZoom(), y: this.feedZoom() })
+          .borderRadius(this.radius)
+          .opacity(this.transitionForegroundOpacity())
+      }
     }
   }
 
@@ -506,10 +523,11 @@ export struct EhThumbnail {
             this.failed = true
           },
         })
-          .width(this.feedSlot ? this.coverRatioSurfaceWidth() : undefined)
-          .height(this.feedSlot ? this.coverRatioSurfaceHeight() : undefined)
-          .scale({ x: this.feedZoom(), y: this.feedZoom() })
+          .width(this.feedSlot ? (this.feedRigActive ? this.feedBaseImageWidth : this.coverRatioSurfaceWidth()) : undefined)
+          .height(this.feedSlot ? (this.feedRigActive ? this.feedBaseImageHeight : this.coverRatioSurfaceHeight()) : undefined)
+          .scale(this.feedSlot && this.feedRigActive ? undefined : { x: this.feedZoom(), y: this.feedZoom() })
           .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
+          .attributeModifier(this.feedSlot && this.feedRigActive ? this.feedImageUpdater : undefined)
           .id(this.surfaceId)
         this.coverOverlay()
       }
@@ -521,11 +539,11 @@ export struct EhThumbnail {
       .id(this.feedClipId)
       .aspectRatio(this.feedSlot ? undefined : this.coverRatio)
       .backgroundColor(ThemeConstants.COVER_PLACEHOLDER)
-      .borderRadius(this.radius)
-      .clip(true)
+      .borderRadius(this.feedSlot && this.feedRigActive ? 0 : this.radius)
+      .clip(this.feedSlot && this.feedRigActive ? false : true)
       // Koma cardStep scales the clipped cover surface (placeholder + radius + clip move together),
       // not just the inner bitmap; the `image` pose applies here.
-      .attributeModifier(this.imageLayoutModifier)
+      .attributeModifier(this.feedSlot && this.feedRigActive ? this.feedClipUpdater : this.imageLayoutModifier)
     } else if (this.containFit && this.hasSourceSize() && !this.fillHeight && !this.stretchHeight) {
       // Transparent layout slot. Only the REAL image surface is visible; its size follows the EH cover
       // dimensions, and the radius clips that visible image instead of a permanent grey frame. When the

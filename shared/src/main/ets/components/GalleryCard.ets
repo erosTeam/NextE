@@ -1,6 +1,7 @@
 import { FeedInk, CaptionField } from '../state/GalleryFeedPlane'
 import { GalleryHeadingFlight, connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
-import { UIUtils } from '@kit.ArkUI'
+import { AttributeUpdater, UIUtils } from '@kit.ArkUI'
+import { FeedCommonUpdater } from './GalleryFeedMotionRig'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhGallery } from '../model/EhGallery'
 import { SimpleTag } from '../model/SimpleTag'
@@ -37,6 +38,7 @@ const CARD_TAG_LIMIT: number = 8
 export struct GalleryCard {
   @Require @Param gallery: EhGallery;
   @Param flying: FeedInk | undefined = undefined;
+  @Param rigTags: FeedCommonUpdater[] | undefined = undefined;
   @Param captionOnly: boolean = false;
   @Local visibleUploader: string = ''
   private boundGallery?: EhGallery
@@ -447,26 +449,48 @@ export struct GalleryCard {
 
   build() {
     if (this.flying) {
-      Stack({ alignContent: Alignment.TopStart }) {
-        ForEach(this.flying.tags, (chip: CaptionField, index: number) => {
-          Text(this.tagLabel(this.gallery.simpleTags[index]))
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor(this.chipText(this.gallery.simpleTags[index]))
-            .backgroundColor(this.chipBg(this.gallery.simpleTags[index]))
-            .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
-            .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
-            .position({ x: this.flying!.tags![index].x - this.flying!.x,
-              y: this.flying!.tags![index].y - this.flying!.metaY })
-            .opacity(this.flying!.tags![index].alpha)
-        }, (_chip: CaptionField, index: number) => index.toString())
+      if (this.rigTags) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          ForEach(this.flying.tags, (_chip: CaptionField, index: number) => {
+            Text(this.tagLabel(this.gallery.simpleTags[index]))
+              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+              .fontColor(this.chipText(this.gallery.simpleTags[index]))
+              .backgroundColor(this.chipBg(this.gallery.simpleTags[index]))
+              .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
+              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
+              .position({ x: this.rigTags![index].baseX, y: this.rigTags![index].baseY })
+              .attributeModifier(this.rigTags![index])
+          }, (_chip: CaptionField, index: number) => index.toString())
+        }
+        .width('100%')
+        .height('100%')
+        .position({ x: 0, y: 0 })
+        .clip(false)
+      } else {
+        Stack({ alignContent: Alignment.TopStart }) {
+          ForEach(this.flying.tags, (chip: CaptionField, index: number) => {
+            Text(this.tagLabel(this.gallery.simpleTags[index]))
+              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+              .fontColor(this.chipText(this.gallery.simpleTags[index]))
+              .backgroundColor(this.chipBg(this.gallery.simpleTags[index]))
+              .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
+              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
+              .position({ x: this.flying!.tags![index].x - this.flying!.x,
+                y: this.flying!.tags![index].y - this.flying!.metaY })
+              .opacity(this.flying!.tags![index].alpha)
+          }, (_chip: CaptionField, index: number) => index.toString())
+        }
+        .width(this.flying.width)
+        .height(this.flying.surfaceHeight)
+        .position({ x: this.flying.x - this.flying.metaX, y: 0 })
+        .clip(true)
       }
-      .width(this.flying.width)
-      .height(this.flying.surfaceHeight)
-      .position({ x: this.flying.x - this.flying.metaX, y: 0 })
-      .clip(true)
     } else if (this.captionOnly) {
       this.ListInfo()
     } else {

@@ -10,6 +10,7 @@ import { TagTranslationSettingsState } from '../state/TagTranslationSettingsStat
 import { UserTagSignal } from '../state/UserTagSignal'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { CaptionField, CaptionRun, FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
+import { FeedCardRig } from './GalleryFeedMotionRig'
 import { EhThumbnail } from './EhThumbnail'
 import { EhConstants } from '../constants/EhConstants'
 import { RatingStars } from './RatingStars'
@@ -30,6 +31,9 @@ import {
 export class FeedCell {
   readonly id: string
   advancing: boolean = false
+  readonly rig: FeedCardRig = new FeedCardRig()
+  flightBox?: FeedBox = undefined
+  @Trace rigEpoch: number = 0
   @Trace box: FeedBox
   @Trace leaving: boolean = false
   @Trace row: EhGallery
@@ -157,6 +161,12 @@ export function measureFeedCaption(ui: UIContext, cell: FeedCell, gallery: EhGal
   }
 }
 
+export interface CachedTitleLayout {
+  breaks: number[]
+  visible: number
+  mark?: CaptionRun
+}
+
 class CaptionLayout {
   value: string
   ink: FeedInk
@@ -169,6 +179,22 @@ class CaptionLayout {
     this.value = value
     this.visible = value.length
     this.ink = ink
+  }
+
+  applyCached(cached: CachedTitleLayout): void {
+    this.breaks = cached.breaks.slice()
+    this.visible = cached.visible
+    this.mark = cached.mark ? { value: cached.mark.value, ellipsis: cached.mark.ellipsis,
+      x: cached.mark.x, y: cached.mark.y, alpha: cached.mark.alpha } : undefined
+  }
+
+  toCached(): CachedTitleLayout {
+    return {
+      breaks: this.breaks.slice(),
+      visible: this.visible,
+      mark: this.mark ? { value: this.mark.value, ellipsis: this.mark.ellipsis,
+        x: this.mark.x, y: this.mark.y, alpha: this.mark.alpha } : undefined,
+    }
   }
 
   measure(ui: UIContext, node: BuilderNode<[CaptionLayout]>): boolean {
@@ -226,9 +252,30 @@ function detachedTitle(input: CaptionLayout) {
     .width('100%')
 }
 
-export function measureTitleRuns(ui: UIContext, value: string, a?: FeedInk, b?: FeedInk): void {
+export interface TitleRunPairCache {
+  start: CaptionRun[]
+  end: CaptionRun[]
+}
+
+export function measureTitleRuns(ui: UIContext, value: string, a?: FeedInk, b?: FeedInk,
+  pairCache?: Map<string, TitleRunPairCache>, cacheKeyPrefix?: string): void {
   if (!a || !b || !a.alpha || !b.alpha || !value || value.includes('\n') ||
     (a.width === b.width && a.size === b.size && !a.runs)) return
+  const pairKey = pairCache && cacheKeyPrefix && !a.runs ?
+    cacheKeyPrefix + '|' + a.style + ':' + a.width.toFixed(1) + ':' + a.size + ':' + a.lines +
+    '>' + b.style + ':' + b.width.toFixed(1) + ':' + b.size + ':' + b.lines : ''
+  if (pairKey && pairCache) {
+    const hit = pairCache.get(pairKey)
+    if (hit) {
+      a.runs = hit.start.map((r: CaptionRun): CaptionRun => {
+        return { value: r.value, x: r.x, y: r.y, alpha: r.alpha, ellipsis: r.ellipsis }
+      })
+      b.runs = hit.end.map((r: CaptionRun): CaptionRun => {
+        return { value: r.value, x: r.x, y: r.y, alpha: r.alpha, ellipsis: r.ellipsis }
+      })
+      return
+    }
+  }
   // A single line at both ends needs no detached paragraph.
   const wraps = (ink: FeedInk): boolean => {
     const measure = ui.getMeasureUtils()
@@ -276,6 +323,16 @@ export function measureTitleRuns(ui: UIContext, value: string, a?: FeedInk, b?: 
     if (start.length === end.length) {
       a.runs = start
       b.runs = end
+      if (pairKey && pairCache) {
+        pairCache.set(pairKey, {
+          start: start.map((r: CaptionRun): CaptionRun => {
+            return { value: r.value, x: r.x, y: r.y, alpha: r.alpha, ellipsis: r.ellipsis }
+          }),
+          end: end.map((r: CaptionRun): CaptionRun => {
+            return { value: r.value, x: r.x, y: r.y, alpha: r.alpha, ellipsis: r.ellipsis }
+          }),
+        })
+      }
     }
   } catch (_) {
     // An unavailable layout keeps the regular Text path.
@@ -357,8 +414,38 @@ export struct GalleryFeedCard {
   }
 
   @Computed
+  get rigActive(): boolean {
+    return this.cell.rigEpoch >= 0 && this.cell.inMotion && this.cell.rig.active
+  }
+
+  @Computed
+  get flightInk(): FeedInk {
+    const box = this.cell.flightBox ?? this.cell.box
+    return box.ink ?? feedInk(box, 0, 0)
+  }
+
+  @Computed
   get ink(): FeedInk {
-    return this.cell.box.ink ?? feedInk(this.cell.box, 0, 0)
+    return this.rigActive ? this.flightInk : (this.cell.box.ink ?? feedInk(this.cell.box, 0, 0))
+  }
+
+  @Builder
+  private MovingTitleRig(value: string, index: number) {
+    Text(value)
+      .fontSize(this.cell.rig.baseTitleSize)
+      .lineHeight(this.cell.rig.baseTitleLine > 0 ? this.cell.rig.baseTitleLine : undefined)
+      .maxLines(index < 0 ? this.cell.rig.baseTitleLines : 1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .fontColor(this.cell.rig.baseTitleStyle === ListMode.WATERFALL_COMPACT ?
+        ThemeConstants.TEXT_ON_BRAND : $r('sys.color.font_primary'))
+      .fontWeight(this.cell.rig.baseTitleStyle === ListMode.WATERFALL_COMPACT ? FontWeight.Medium : FontWeight.Normal)
+      .position(index < 0 ?
+        { x: this.cell.rig.title.baseX, y: this.cell.rig.title.baseY } :
+        { x: this.cell.rig.titleRuns[index].baseX, y: this.cell.rig.titleRuns[index].baseY })
+      .width(index < 0 ? this.cell.rig.baseTitleW : undefined)
+      .attributeModifier(index < 0 ? this.cell.rig.title : this.cell.rig.titleRuns[index])
+      .hitTestBehavior(HitTestMode.None)
+      .accessibilityLevel('no')
   }
 
   @Builder
@@ -387,12 +474,12 @@ export struct GalleryFeedCard {
   // source IDs and heading ownership change only at their own boundaries.
   @Computed
   get cardMode(): string {
-    return this.cell.mode
+    return this.rigActive && this.cell.rig.rigMode ? this.cell.rig.rigMode : this.cell.mode
   }
 
   @Computed
   get headingMoving(): boolean {
-    return this.cell.box.travelling === true
+    return this.rigActive ? (this.cell.flightBox?.travelling === true) : (this.cell.box.travelling === true)
   }
 
   private row(): boolean {
@@ -498,8 +585,8 @@ export struct GalleryFeedCard {
     return this.cardColor()
   }
 
-  // The slot is measured by the real row/column. The image remains its first child in
-  // all six layouts. The thumbnail's clip resizes independently of the row measure.
+  // Single persistent cover subtree across rest and motion so EhThumbnail /
+  // EhImageKnifeImage never unmount or re-trigger loading spinners.
   @Builder
   private Cover() {
     Stack({ alignContent: Alignment.TopEnd }) {
@@ -507,16 +594,25 @@ export struct GalleryFeedCard {
         url: this.gallery.thumbUrl,
         retainCoverBitmap: true,
         feedSlot: true,
+        feedRigActive: this.rigActive,
         feedClipId: this.keyForWork() + ':clip',
-        coverRatio: this.ratio(),
+        feedClipUpdater: this.rigActive ? this.cell.rig.thumbClip : undefined,
+        feedImageUpdater: this.rigActive ? this.cell.rig.image : undefined,
+        feedCachedImageUpdater: this.rigActive ? this.cell.rig.cachedImage : undefined,
+        feedBaseImageWidth: this.rigActive ? this.cell.rig.baseImgW : 0,
+        feedBaseImageHeight: this.rigActive ? this.cell.rig.baseImgH : 0,
+        coverRatio: this.rigActive ? this.cell.rig.baseImgW / Math.max(1, this.cell.rig.baseImgH) : this.ratio(),
         sourceWidth: this.gallery.imgWidth,
         sourceHeight: this.gallery.imgHeight,
-        feedBox: this.cell.box,
-        containFit: this.cell.box.imageWidth < this.cell.box.coverWidth ||
-          this.cell.box.imageHeight < this.cell.box.coverHeight,
+        feedBox: this.rigActive ? this.cell.flightBox : this.cell.box,
+        containFit: this.rigActive ? (this.cell.flightBox ?
+          (this.cell.flightBox.imageWidth < this.cell.flightBox.coverWidth ||
+            this.cell.flightBox.imageHeight < this.cell.flightBox.coverHeight) : false) :
+          (this.cell.box.imageWidth < this.cell.box.coverWidth ||
+            this.cell.box.imageHeight < this.cell.box.coverHeight),
         letterboxBackground: true,
-        radius: this.wall() ? ThemeConstants.GALLERY_GRID_CARD_RADIUS :
-          this.cardMode === ListMode.LIST ? 0 : ThemeConstants.THUMB_RADIUS * (1 - this.ink.list),
+        radius: this.rigActive ? 0 : (this.wall() ? ThemeConstants.GALLERY_GRID_CARD_RADIUS :
+          this.cardMode === ListMode.LIST ? 0 : ThemeConstants.THUMB_RADIUS * (1 - this.ink.list)),
         surfaceId: GalleryDetailTransitionCoordinator.sourceCoverId(this.scope, this.cardMode, this.cell.id),
       })
         .brightness(isFeedOverlay(this.cardMode) && this.selected() ? 0.86 : 1)
@@ -527,35 +623,48 @@ export struct GalleryFeedCard {
         }
         .width('100%')
         .height('100%')
+        .attributeModifier(this.rigActive ? this.cell.rig.compactOverlay : undefined)
         .hitTestBehavior(HitTestMode.Transparent)
       }
       if (!this.row()) {
         if (this.grid() || this.wall()) {
-          GalleryCategoryCornerBadge({ category: this.gallery.category, translated: this.movingFooter() ? '' : this.gallery.translated,
+          GalleryCategoryCornerBadge({ category: this.gallery.category,
+            translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated,
             textCenterXRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
             textCenterYRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO })
-            .opacity(1 - this.ink.simple - this.ink.list)
-            .translate({ x: this.reorder.edgeOffset(this.keyForWork(), false) })
+            .opacity(this.rigActive ? 1 : (1 - this.ink.simple - this.ink.list))
+            .translate(this.rigActive ? undefined : { x: this.reorder.edgeOffset(this.keyForWork(), false) })
+            .attributeModifier(this.rigActive ? this.cell.rig.badge : undefined)
         } else {
-          GalleryCategoryCornerBadge({ category: this.gallery.category, translated: this.movingFooter() ? '' : this.gallery.translated,
+          GalleryCategoryCornerBadge({ category: this.gallery.category,
+            translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated,
             topRightRadius: ThemeConstants.RADIUS_CARD })
-            .opacity(1 - this.ink.simple - this.ink.list)
-            .translate({ x: this.reorder.edgeOffset(this.keyForWork(), false) })
+            .opacity(this.rigActive ? 1 : (1 - this.ink.simple - this.ink.list))
+            .translate(this.rigActive ? undefined : { x: this.reorder.edgeOffset(this.keyForWork(), false) })
+            .attributeModifier(this.rigActive ? this.cell.rig.badge : undefined)
         }
-        if (!this.movingFooter() && !isFeedOverlay(this.cardMode)) {
-          GalleryCoverCount({ gallery: this.gallery, reorderKey: this.keyForWork(), tileOpacity: this.ink.tile })
+        if (!(this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) && !isFeedOverlay(this.cardMode)) {
+          Stack({ alignContent: Alignment.TopEnd }) {
+            GalleryCoverCount({ gallery: this.gallery, reorderKey: this.keyForWork(),
+              tileOpacity: this.rigActive ? 1 : this.ink.tile })
+          }
+          .width('100%')
+          .height('100%')
+          .attributeModifier(this.rigActive ? this.cell.rig.coverCount : undefined)
+          .hitTestBehavior(HitTestMode.None)
         }
       }
     }
-    .position({ x: this.cell.box.insetX, y: this.cell.box.insetY })
-    .width(this.cell.box.coverWidth)
-    .height(this.cell.box.coverHeight)
-    .backgroundColor(this.coverFill())
-    .borderRadius(this.coverCorners())
-    .clip(this.movingCoverEdge())
+    .position(this.rigActive ? { x: this.cell.rig.cover.baseX, y: this.cell.rig.cover.baseY } :
+      { x: this.cell.box.insetX, y: this.cell.box.insetY })
+    .width(this.rigActive ? this.cell.rig.maxCoverW : this.cell.box.coverWidth)
+    .height(this.rigActive ? this.cell.rig.maxCoverH : this.cell.box.coverHeight)
+    .backgroundColor(this.rigActive ? Color.Transparent : this.coverFill())
+    .borderRadius(this.rigActive ? 0 : this.coverCorners())
+    .clip(this.rigActive ? false : this.movingCoverEdge())
     .id(this.grid() ? this.source() : this.keyForWork() + ':cover')
     .visibility(this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
-    .attributeModifier(this.reorder.coverModifierFor(this.keyForWork(), 0))
+    .attributeModifier(this.rigActive ? this.cell.rig.cover : this.reorder.coverModifierFor(this.keyForWork(), 0))
   }
 
   private movingFooter(): boolean {
@@ -580,6 +689,115 @@ export struct GalleryFeedCard {
 
   private pagePad(): number {
     return (7 + (this.ink.favorite ? ThemeConstants.FONT_SIZE_BODY + ThemeConstants.SPACE_XS : 0)) * this.ink.tile
+  }
+
+  @Builder
+  private MovingFooterRig() {
+    if (this.ink.category && (!this.row() || this.cell.rig.isListFlight)) {
+      Column()
+        .width(Math.max(0.1, this.cell.rig.catTextW + 2 * ThemeConstants.SPACE_SM))
+        .height(Math.max(0.1, this.cell.rig.catTextH + 6))
+        .backgroundColor(EhConstants.categoryColor(this.gallery.category))
+        .position({ x: this.cell.rig.categoryBg.baseX, y: this.cell.rig.categoryBg.baseY })
+        .attributeModifier(this.cell.rig.categoryBg)
+        .hitTestBehavior(HitTestMode.None)
+      Text(this.gallery.category)
+        .fontSize(this.cell.rig.baseCatSize)
+        .fontWeight(this.ink.style === ListMode.LIST ? FontWeight.Medium : FontWeight.Normal)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .position({ x: this.cell.rig.category.baseX, y: this.cell.rig.category.baseY })
+        .attributeModifier(this.cell.rig.category)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    if (this.cell.rig.hasMovingFooter && this.ink.pages) {
+      Column()
+        .width(Math.max(0.1, this.cell.rig.pagesTextW + 14 +
+          (this.cell.rig.hasFav ? ThemeConstants.FONT_SIZE_BODY + ThemeConstants.SPACE_XS : 0)))
+        .height(Math.max(0.1, this.cell.rig.pagesTextH + 6))
+        .position({ x: this.cell.rig.pagesBg.baseX, y: this.cell.rig.pagesBg.baseY })
+        .attributeModifier(this.cell.rig.pagesBg)
+        .hitTestBehavior(HitTestMode.None)
+      Text(`${this.gallery.fileCount}P`)
+        .fontSize(this.cell.rig.basePagesSize)
+        .fontWeight(isFeedRow(this.ink.style) ? FontWeight.Normal : FontWeight.Medium)
+        .position({ x: this.cell.rig.pages.baseX, y: this.cell.rig.pages.baseY })
+        .attributeModifier(this.cell.rig.pages)
+        .hitTestBehavior(HitTestMode.None)
+      if (this.ink.favorite) {
+        SymbolGlyph($r('sys.symbol.heart_fill'))
+          .fontSize(this.cell.rig.baseFavSize)
+          .fontColor([this.gallery.favcat.length > 0 ?
+            EhConstants.favCatColor(this.gallery.favcat) : ThemeConstants.FAV_HEART_DEFAULT])
+          .position({ x: this.cell.rig.favorite.baseX, y: this.cell.rig.favorite.baseY })
+          .attributeModifier(this.cell.rig.favorite)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      if (this.ink.language) {
+        Text(this.gallery.translated)
+          .fontSize(this.cell.rig.baseLangSize)
+          .fontWeight(isFeedRow(this.ink.style) ? FontWeight.Normal : FontWeight.Bold)
+          .maxLines(1)
+          .textAlign(TextAlign.Center)
+          .markAnchor({ x: '50%', y: '50%' })
+          .position({ x: this.cell.rig.language.baseX, y: this.cell.rig.language.baseY })
+          .attributeModifier(this.cell.rig.language)
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
+  }
+
+  @Builder
+  private MovingFieldsRig() {
+    if (this.ink.date) {
+      Text(this.gallery.postTime)
+        .fontSize(this.cell.rig.baseDateSize)
+        .fontColor(this.ink.style === ListMode.SIMPLE_LIST || this.ink.style === ListMode.LIST ?
+          $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
+        .decoration({ type: this.gallery.expunged ? TextDecorationType.LineThrough : TextDecorationType.None })
+        .maxLines(1)
+        .position({ x: this.cell.rig.date.baseX, y: this.cell.rig.date.baseY })
+        .attributeModifier(this.cell.rig.date)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    if (this.ink.rating) {
+      if (this.ink.regular > 0 || this.cardMode === ListMode.WATERFALL) {
+        SymbolGlyph($r('sys.symbol.star_fill'))
+          .fontSize(this.cell.rig.baseStarSize)
+          .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
+          .position({ x: this.cell.rig.ratingRegular.baseX, y: this.cell.rig.ratingRegular.baseY })
+          .attributeModifier(this.cell.rig.ratingRegular)
+          .hitTestBehavior(HitTestMode.None)
+      }
+      if (this.cell.rig.isListFlight || this.ink.simple > 0 || this.cardMode === ListMode.SIMPLE_LIST ||
+        this.cardMode === ListMode.LIST) {
+        RatingStars({ rating: this.gallery.ratingFallBack, colorRating: this.gallery.colorRating,
+          starSize: this.cell.rig.baseStarSize })
+          .position({ x: this.cell.rig.ratingRow.baseX, y: this.cell.rig.ratingRow.baseY })
+          .attributeModifier(this.cell.rig.ratingRow)
+          .hitTestBehavior(HitTestMode.None)
+      }
+    }
+    if (this.ink.value) {
+      Text((this.gallery.ratingFallBack || this.gallery.rating).toFixed(2))
+        .fontSize(this.cell.rig.baseValueSize)
+        .fontWeight(this.ink.style === ListMode.SIMPLE_LIST ? FontWeight.Normal : FontWeight.Medium)
+        .fontColor(this.ink.style === ListMode.SIMPLE_LIST ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
+        .position({ x: this.cell.rig.value.baseX, y: this.cell.rig.value.baseY })
+        .attributeModifier(this.cell.rig.value)
+        .hitTestBehavior(HitTestMode.None)
+    }
+    if (this.ink.author) {
+      Text(this.gallery.displayUploader())
+        .fontSize(this.cell.rig.baseAuthorSize)
+        .fontColor($r('sys.color.font_secondary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width(this.cell.rig.baseTitleW)
+        .position({ x: this.cell.rig.author.baseX, y: this.cell.rig.author.baseY })
+        .attributeModifier(this.cell.rig.author)
+        .hitTestBehavior(HitTestMode.None)
+    }
   }
 
   // R110 menu 5: the cover count and the simple footer were drawing
@@ -694,8 +912,37 @@ export struct GalleryFeedCard {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
+      if (this.rigActive && (!this.row() && !isFeedOverlay(this.cardMode) || this.cell.rig.isListFlight)) {
+        Column()
+          .width(this.cell.rig.baseMetaW)
+          .height(this.cell.rig.baseMetaH)
+          .backgroundColor(this.cardColor())
+          .position({ x: this.cell.rig.captionSurface.baseX, y: this.cell.rig.captionSurface.baseY })
+          .attributeModifier(this.cell.rig.captionSurface)
+          .hitTestBehavior(HitTestMode.None)
+      }
       this.Cover()
-      if (this.headingMoving && this.ink.list > 0) {
+      if (this.headingMoving && this.rigActive && this.cell.rig.isListFlight) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          if (this.ink.tags) {
+            GalleryCard({ gallery: this.gallery, flying: this.ink, rigTags: this.cell.rig.tags })
+          }
+          if (this.ink.note) {
+            Text($r('app.string.gallery_fav_note', this.gallery.favNote))
+              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+              .width(this.cell.rig.baseTitleW)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .position({ x: this.cell.rig.note.baseX, y: this.cell.rig.note.baseY })
+              .attributeModifier(this.cell.rig.note)
+          }
+        }
+        .width(this.cell.rig.baseMetaW)
+        .height(this.cell.rig.baseMetaH)
+        .position({ x: this.cell.rig.staticCaption.baseX, y: this.cell.rig.staticCaption.baseY })
+        .attributeModifier(this.cell.rig.staticCaption)
+        .hitTestBehavior(HitTestMode.None)
+      } else if (this.headingMoving && !this.rigActive && this.ink.list > 0) {
         // The list and waterfall share a card surface. Follow only its
         // occupied caption rectangle, never the outer reversal reserve.
         Stack({ alignContent: Alignment.TopStart }) {
@@ -722,16 +969,29 @@ export struct GalleryFeedCard {
         .hitTestBehavior(HitTestMode.None)
       } else if (this.simple()) {
         GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
-          .width(Math.max(0, this.ink.metaWidth))
+          .width(Math.max(0, this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth))
           .backgroundColor(this.cell.inMotion && !this.selected() ?
             $r('sys.color.ohos_id_color_sub_background') : Color.Transparent)
-          .position({ x: this.ink.metaX, y: this.ink.metaY })
+          .position(this.rigActive ? { x: this.cell.rig.staticCaption.baseX, y: this.cell.rig.staticCaption.baseY } :
+            { x: this.ink.metaX, y: this.ink.metaY })
+          .attributeModifier(this.rigActive ? this.cell.rig.staticCaption : undefined)
+        if (this.rigActive) {
+          Column()
+            .width(this.cell.rig.hostW)
+            .height(ThemeConstants.SIMPLE_DIVIDER)
+            .backgroundColor(ThemeConstants.DIVIDER)
+            .position({ x: 0, y: 0 })
+            .attributeModifier(this.cell.rig.divider)
+            .hitTestBehavior(HitTestMode.None)
+        }
       } else if (!isFeedOverlay(this.cardMode)) {
         Stack({ alignContent: Alignment.TopStart }) {
-          FeedCaption({ available: this.ink.metaWidth, target: this.cell.measureWidth, targetKnown: this.cell.targetKnown,
-            room: this.cell.inMotion && !this.row() && !this.grid() ? this.cell.box.height - this.cell.box.textY : 0,
-            clearance: this.cell.inMotion && !this.row() && !this.grid() ? ThemeConstants.SPACE_SM : 0,
-            measurement: this.cell.measureKey.startsWith(this.cardMode + ':') ?
+          FeedCaption({ available: this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth,
+            target: this.cell.measureWidth,
+            targetKnown: this.rigActive ? true : this.cell.targetKnown,
+            room: !this.rigActive && this.cell.inMotion && !this.row() && !this.grid() ? this.cell.box.height - this.cell.box.textY : 0,
+            clearance: !this.rigActive && this.cell.inMotion && !this.row() && !this.grid() ? ThemeConstants.SPACE_SM : 0,
+            measurement: !this.rigActive && this.cell.measureKey.startsWith(this.cardMode + ':') ?
               this.cell.measureKey : '',
             measured: this.measured }) {
             Row() {
@@ -750,36 +1010,51 @@ export struct GalleryFeedCard {
             .id(this.keyForWork() + ':caption')
           }
         }
-        .opacity(this.headingMoving ? this.ink.tile : 1)
-        .padding({ top: this.captionGap() })
-        .width(this.ink.metaWidth)
-        .constraintSize({ minHeight: this.sideCaption() ? this.cell.box.coverHeight : 0 })
-        .backgroundColor(this.splitSurface() ? this.cardColor() : Color.Transparent)
+        .opacity(!this.rigActive && this.headingMoving ? this.ink.tile : 1)
+        .padding({ top: this.rigActive ? 0 : this.captionGap() })
+        .width(this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth)
+        .constraintSize({ minHeight: !this.rigActive && this.sideCaption() ? this.cell.box.coverHeight : 0 })
+        .backgroundColor(!this.rigActive && this.splitSurface() ? this.cardColor() : Color.Transparent)
         // Only the outer card clips. A sized caption parent feeds its
         // transient remaining height back into the natural size (r28).
-        .position({ x: this.ink.metaX, y: this.ink.metaY - this.captionGap() })
+        .position(this.rigActive ? { x: this.cell.rig.staticCaption.baseX, y: this.cell.rig.staticCaption.baseY } :
+          { x: this.ink.metaX, y: this.ink.metaY - this.captionGap() })
+        .attributeModifier(this.rigActive ? this.cell.rig.staticCaption : undefined)
       }
       if (this.headingMoving) {
-        this.MovingFields()
-        this.MovingFooter()
+        if (this.rigActive) {
+          this.MovingFieldsRig()
+          this.MovingFooterRig()
+        } else {
+          this.MovingFields()
+          this.MovingFooter()
+        }
       }
       if (this.headingMoving && this.ink.alpha > 0) {
         if (this.ink.runs) {
           ForEach(this.ink.runs, (span: CaptionRun, i: number) => {
-            this.MovingTitle(span.value, i)
-          }, (span: CaptionRun, i: number) => i + ':' + span.value)
+            if (this.rigActive) {
+              this.MovingTitleRig(span.value, i)
+            } else {
+              this.MovingTitle(span.value, i)
+            }
+          }, (span: CaptionRun, i: number) => (this.rigActive ? this.cell.rigEpoch + ':' : '') + i + ':' + span.value)
         } else {
-          this.MovingTitle(this.gallery.title(), -1)
+          if (this.rigActive) {
+            this.MovingTitleRig(this.gallery.title(), -1)
+          } else {
+            this.MovingTitle(this.gallery.title(), -1)
+          }
         }
       }
     }
-    .width(this.cell.box.width)
-    .height(this.paintedHeight())
-    .backgroundColor(this.wall() || this.splitSurface() ? Color.Transparent : this.cardColor())
-    .border({ width: { bottom: this.simple() ? ThemeConstants.SIMPLE_DIVIDER : 0 }, color: ThemeConstants.DIVIDER })
+    .width(this.rigActive ? this.cell.rig.hostW : this.cell.box.width)
+    .height(this.rigActive ? this.cell.rig.hostH : this.paintedHeight())
+    .backgroundColor(this.rigActive || this.wall() || this.splitSurface() ? Color.Transparent : this.cardColor())
+    .border({ width: { bottom: !this.rigActive && this.simple() ? ThemeConstants.SIMPLE_DIVIDER : 0 }, color: ThemeConstants.DIVIDER })
     .id(this.grid() ? this.keyForWork() + ':body' : this.source())
-    .borderRadius(this.radius())
-    .clip(true)
+    .borderRadius(this.rigActive ? 0 : this.radius())
+    .clip(!this.rigActive)
     .visibility(!this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
   }
 }

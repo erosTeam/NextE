@@ -15,7 +15,7 @@ function module(name, deps = {}, end) {
   if (name.endsWith('Canvas')) src += '\n}'
   src = src.replace('export struct GalleryFeedCanvas','export class GalleryFeedCanvas')
     .replace(/@(ComponentV2|Local|Require|Param|Event|Trace|ObservedV2|Monitor\([^)]*\))/g,'')
-  const env = { Curve:{EaseOut:2},exports:{}, setTimeout:deps.setTimeout, DataOperationType:{RELOAD:0,ADD:1,DELETE:2,CHANGE:3}, wrapBuilder:f=>f, detachedListCaption:()=>'list', detachedWaterfallCaption:()=>'waterfall', require:id=>deps[id.split('/').pop()]??{}, $r:x=>x, EffectEdge:{START:1,END:2} }
+  const env = { Color:{Transparent:0}, Curve:{EaseOut:2},exports:{}, setTimeout:deps.setTimeout, DataOperationType:{RELOAD:0,ADD:1,DELETE:2,CHANGE:3}, wrapBuilder:f=>f, detachedListCaption:()=>'list', detachedWaterfallCaption:()=>'waterfall', require:id=>deps[id.split('/').pop()]??{}, $r:x=>x, EffectEdge:{START:1,END:2} }
   vm.runInNewContext(ts.transpile(src,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}),env)
   return env.exports
 }
@@ -24,6 +24,29 @@ const ListModeState = module('state/ListModeState')
 const base = {ThemeConstants,ListModeState}
 const GalleryColumns = module('utils/GalleryColumns',base)
 const GalleryFeedPlane = module('state/GalleryFeedPlane',{...base,GalleryColumns})
+class MockAttributeUpdater {
+  constructor(){this.attribute=undefined}
+  initializeModifier(){}
+  applyNormalAttribute(){}
+}
+class MockRectShape {
+  constructor(opts){this.opts=opts;this.r=0}
+  radius(r){this.r=r;return this}
+}
+const mockArkUi={
+  BuilderNode:null,
+  AttributeUpdater:MockAttributeUpdater,
+  RectShape:MockRectShape,
+  ColorMetrics:{resourceColor:c=>c==='#ffffff'?{red:255,green:255,blue:255,alpha:255}:{red:240,green:240,blue:240,alpha:255}},
+  FrameCallback:class {},
+  UIUtils:{applySync:f=>f(),flushUIUpdates(){}},
+}
+const GalleryFeedMotionRig = module('components/GalleryFeedMotionRig',{
+  ...base,
+  GalleryFeedPlane,
+  GalleryCategoryCornerBadge:{CATEGORY_BADGE_TEXT_ANGLE:45},
+  '@kit.ArkUI':mockArkUi,
+})
 // Detached native measurement is the boundary of this host test. Only
 // build, measure, read and dispose are supported, never mount or layout.
 class CaptionNode {
@@ -34,13 +57,16 @@ class CaptionNode {
   getMeasuredSize(){return this.size}
   dispose(){this.ui.release()}
 }
-const GalleryFeedCard = module('components/GalleryFeedCard',{...base,'@kit.ArkUI':{BuilderNode:CaptionNode}},'@ComponentV2')
+mockArkUi.BuilderNode = CaptionNode
+const GalleryFeedCard = module('components/GalleryFeedCard',{...base,GalleryFeedPlane,GalleryFeedMotionRig,'@kit.ArkUI':mockArkUi},'@ComponentV2')
 const close = (a,b) => assert.ok(Math.abs(a-b)<1e-6,a+' vs '+b)
 function fixture(mode='grid') {
   const list = new ListModeState.ListModeState()
   const feed = new GalleryFeedCard.GalleryFeedLayout()
   const q=[], runtime={animated:true, y:0, held:0}
-  const deps={...base,GalleryFeedPlane,GalleryColumns,GalleryFeedCard,
+  const deps={...base,GalleryFeedPlane,GalleryColumns,GalleryFeedCard,GalleryFeedMotionRig,
+    EhConstants:{categoryColor:()=>'#336699'},
+    NavStackHolder:{connectNavStack:()=>({isPrimaryPaneGallerySelected:()=>false})},
     "@kit.BasicServicesKit":{systemDateTime:{TimeType:{ACTIVE:1},getUptime:()=>clock*1e6}},
     ListModeState:{...ListModeState,connectListMode:()=>list},
     GalleryListReorderState:{connectGalleryListReorder:()=>({
@@ -49,7 +75,7 @@ function fixture(mode='grid') {
     LayoutSafeAreaState:{connectLayoutSafeArea:()=>({topAvoidHeight:35,bottomAvoidHeight:18})},
     MotionSettings:{MotionPolicy:{curve:()=>1,animated:()=>runtime.animated,delayFor:i=>Math.min(i,10)*22},
       appMotion:()=>({response:.5,damping:.84,duration:x=>x})},
-    '@kit.ArkUI':{FrameCallback:class {},UIUtils:{applySync:f=>f(),flushUIUpdates(){}}}}
+    '@kit.ArkUI':mockArkUi}
   const {GalleryFeedCanvas} = module('components/GalleryFeedCanvas',deps,'  build()')
   const c = new GalleryFeedCanvas()
   c.feed=feed
@@ -57,7 +83,7 @@ function fixture(mode='grid') {
   runtime.natural=()=>({width:0,height:0})
   runtime.disposed=0
   c.getUIContext=()=>({natural:runtime.natural,release:()=>runtime.disposed++,vp2px:n=>n*3.5,animateTo:(_,apply)=>apply(),postFrameCallback:f=>q.push(f),px2vp:n=>n/3.5,
-    getMeasureUtils:()=>({measureTextSize:o=>({height:o.maxLines?114:48})}),
+    getMeasureUtils:()=>({measureTextSize:o=>({width:o.textContent?o.textContent.length*18:24,height:o.maxLines?114:48})}),
     getPromptAction:()=>({showToast(){}})})
   c.scroller={scrollTo:o=>runtime.y=o.yOffset,currentOffset:()=>({yOffset:runtime.y})}
   c.viewportWidth=1276/3.5
@@ -79,7 +105,7 @@ function fixture(mode='grid') {
   const step=(age=0)=>{clock+=16;for(const cb of q.splice(0))cb.onFrame((clock-age)*1e6)}
   const settle=()=>{for(let i=0;q.length&&i<100;i++) step();assert.equal(q.length,0);assert.equal(runtime.held,0)}
   const cell=id=>c.cells.find(row=>row.id===id)
-  const snap=id=>{const b=cell(id).box;return [b.x,b.y-runtime.y,b.coverWidth,b.coverHeight]}
+  const snap=id=>{const b=c.livePose(id)??cell(id).box;return [b.x,b.y-runtime.y,b.coverWidth,b.coverHeight]}
   return {c,feed,list,cell,snap,step,settle,runtime}
 }
 
@@ -270,7 +296,7 @@ test('r28 waterfall natural height survives a short parent when the caption chan
 })
 
 test('crossing works follow their own unmodified spring directly, including an interrupted return',()=>{
-  const {c,step}=fixture()
+  const {c,feed,step}=fixture()
   // menu-measure.csv group 3, in source order. White 4419393 is above pink 4419204.
   const frames=(row,data)=>data.map(([x,y,h,ch])=>({
     x,y,width:(row?1192:606.5)/3.5,height:h/3.5,coverWidth:(row?1192/3:606.5)/3.5,coverHeight:ch/3.5,
@@ -281,13 +307,15 @@ test('crossing works follow their own unmodified spring directly, including an i
   const b=frames(false,[[185.286,-38.15,1162.39,873.36],[6,-24.73,1201.7,863.65],[185.286,299.96,1185.21,861.23],
     [6,324.62,927.71,611.35],[6,595.68,804.08,456.09]])
   c.scrollY=0
-  c.cells=a.map((box,i)=>({id:String(i),box,focused:i===2}))
+  c.cells=a.map((box,i)=>new GalleryFeedCard.FeedCell(String(i),box,'grid:'+i,feed.rows.get(String(i))))
+  c.cells.forEach((cell,i)=>cell.focused=i===2)
   const play=(from,to,interrupted)=>{
     const targets=new Map(to.map((box,i)=>[String(i),box]))
     c.play({boxes:targets},c.current(),interrupted)
     for(let ms=0;ms<=176;ms+=16){
       step()
-      c.cells.forEach(({box,focused},i)=>{
+      c.cells.forEach((cell,i)=>{
+        const box=c.livePose(cell.id)??cell.box
         // R69 frames 213–221: a moving neighbour must not pay the delay twice.
         // This reversal occurs after all five stagger slots have started.
         const age=Math.max(0,ms-(interrupted?0:i*22))
@@ -300,7 +328,7 @@ test('crossing works follow their own unmodified spring directly, including an i
     }
   }
   play(a,b,false)
-  const live=c.cells.map(cell=>cell.box)
+  const live=c.cells.map(cell=>c.livePose(cell.id)??cell.box)
   c.cancel()
   play(live,a,true)
 })
@@ -388,7 +416,7 @@ test('r32 rev9 batches separate caption callbacks before advancing the same spri
 })
 
 test('retained cards skip offscreen writes but crossing and reserved captions stay live',()=>{
-  const {c,step,runtime}=fixture()
+  const {c,feed,step,runtime}=fixture()
   const ref=c.cells[0].box
   const box=(y,coverHeight,extra,mode='grid')=>({...ref,y,coverHeight,height:coverHeight+extra,mode})
   // The lower edge of the third card is -10 at both ends but +15
@@ -397,7 +425,7 @@ test('retained cards skip offscreen writes but crossing and reserved captions st
   const end=[box(-400,100,70),box(900,100,70),box(-180,50,120,'waterfall')]
   c.scrollY=0
   c.viewportHeight=800
-  c.cells=start.map((box,i)=>({box,id:String(i)}))
+  c.cells=start.map((box,i)=>new GalleryFeedCard.FeedCell(String(i),box,'grid:'+i,feed.rows.get(String(i))))
   c.moving=true
   c.plane={boxes:new Map(end.map((b,i)=>[String(i),b])),window:()=>[]}
   c.play(c.plane,c.current(),false)
@@ -406,15 +434,16 @@ test('retained cards skip offscreen writes but crossing and reserved captions st
     step()
     assert.equal(c.cells[0].box,start[0])
     const [,middle,edge]=c.cells
-    crossed ||= middle.box.y>0 && middle.box.y<800
-    reserved ||= edge.box.y+edge.box.height>0
+    const mb=c.livePose(middle.id), eb=c.livePose(edge.id)
+    crossed ||= mb.y>0 && mb.y<800
+    reserved ||= eb.y+eb.height>0
   }
   assert.ok(crossed && reserved)
   const expected=c.current().get('0')
   assert.notEqual(expected.y,start[0].y)
   runtime.y=-450
   c.scroll(0)
-  close(c.cells[0].box.y,expected.y)
+  close((c.livePose('0')??c.cells[0].box).y,expected.y)
 })
 
 test('r35 f1377 only the current caption receives a visible placement',()=>{
@@ -711,4 +740,93 @@ test('a recycled layout item keeps its actual side even if its target is in the 
   assert.equal(from.get('a').y,-100)
   assert.equal(from.get('b').y,0)
   assert.equal(from.get('c').y,900)
+})
+
+test('R123 shared render rig never mutates @Trace cell.box during active ticks and preserves R120/R122 corners',()=>{
+  const {FeedCardRig,computeCoverCorners}=GalleryFeedMotionRig
+  const {FeedPlane,feedInterpolate}=GalleryFeedPlane
+  const {c,feed,cell,step,settle,runtime}=fixture('waterfall')
+  runtime.y=0
+  c.scroll(0)
+  const target=cell('0')
+  feed.mode='simpleList'
+  c.changed()
+  const frozenBox=target.box
+  const initialEpoch=target.rigEpoch
+  for(let i=0;i<15;i++){
+    step()
+    assert.equal(target.box,frozenBox,'cell.box must not mutate per frame during flight')
+    assert.equal(target.rig.active,true)
+    assert.equal(target.rigEpoch,initialEpoch)
+  }
+  const midLive=c.livePose('0')
+  assert.notEqual(midLive.coverWidth,frozenBox.coverWidth,'render rig pose must advance every frame')
+  // Pure reversal reuses mounted rig nodes without bumping rigEpoch
+  feed.mode='waterfall'
+  c.changed()
+  step()
+  assert.equal(target.rigEpoch,initialEpoch,'reversal must reuse existing rig shape without rebuild')
+  assert.equal(target.box,frozenBox,'reversal start must not churn @Trace cell.box')
+  settle()
+  assert.equal(target.rig.active,false)
+  assert.equal(target.inMotion,false)
+  assert.equal(target.box.mode,'waterfall')
+
+  // Verify exact R120 (list<->waterfall) & R122 (simple<->waterfall) corner continuity
+  const {feedInk}=GalleryFeedPlane
+  const wf=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:80}],'waterfall',364,2,0,0).boxes.get('1')
+  const ls=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:180}],'list',364,1,0,0).boxes.get('1')
+  const sm=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:0}],'simpleList',364,1,0,0).boxes.get('1')
+  wf.ink=feedInk(wf,14,40);ls.ink=feedInk(ls,14,40);sm.ink=feedInk(sm,14,40)
+  const TC=ThemeConstants.ThemeConstants
+  const wfToList=feedInterpolate(wf,ls,0.5)
+  const lc=computeCoverCorners(wfToList.ink,false,'waterfall')
+  close(lc.topLeft,(TC.RADIUS_MD+TC.RADIUS_CARD)*0.5)
+  close(lc.topRight,TC.RADIUS_CARD*0.5)
+  close(lc.bottomLeft,TC.RADIUS_MD*0.5)
+  close(lc.bottomRight,0)
+  const wfToSimple=feedInterpolate(wf,sm,0.5)
+  const sc=computeCoverCorners(wfToSimple.ink,false,'waterfall')
+  close(sc.topLeft,(TC.RADIUS_CARD+TC.THUMB_RADIUS)*0.5)
+  close(sc.topRight,(TC.RADIUS_CARD+TC.THUMB_RADIUS)*0.5)
+  close(sc.bottomLeft,TC.THUMB_RADIUS*0.5)
+  close(sc.bottomRight,TC.THUMB_RADIUS*0.5)
+  const rig=new FeedCardRig()
+  const attached={bg:null,clip:null,tx:0,ty:0,alpha:1}
+  rig.cover.attribute={
+    translate:p=>{attached.tx=p.x;attached.ty=p.y},
+    scale:()=>{},rotate:()=>{},opacity:a=>{attached.alpha=a},
+    backgroundColor:col=>{attached.bg=col},
+    clipShape:s=>{attached.clip=s},
+  }
+  rig.arm(wfToSimple,sm,false,'#ffffff',{card:{r:255,g:255,b:255,a:1}},{categoryWidth:30,categoryHeight:12,pagesWidth:24,pagesHeight:12})
+  rig.cover.initializeModifier(rig.cover.attribute)
+  assert.equal(attached.bg,'#80ffffff','simple<->waterfall cover backing must blend transparently')
+  assert.deepEqual(Array.from(attached.clip.r),[sc.topLeft,sc.topRight,sc.bottomLeft,sc.bottomRight])
+})
+
+test('R123 mid-flight reversal keeps cached measurements and avoids rebuilds',()=>{
+  const {c,feed,step,settle,runtime}=fixture('waterfall')
+  runtime.y=0
+  c.scroll(0)
+  feed.mode='simpleList';c.changed();step();step()
+  const cachedWidthEntries=c.textWidthCache.size
+  assert.ok(cachedWidthEntries>0)
+  feed.mode='waterfall';c.changed();step()
+  assert.equal(c.textWidthCache.size,cachedWidthEntries,'reversal must reuse cached text metrics')
+  settle()
+})
+
+test('R123 cross-mode early finisher keeps travelling rig state until all staggered cards settle',()=>{
+  const {c,feed,step,settle,runtime}=fixture('waterfall')
+  runtime.y=0
+  c.scroll(0)
+  feed.mode='simpleList';c.changed()
+  for(let i=0;i<42;i++){
+    step()
+    if(!c.moving) break
+    const early=c.cells.find(cell=>cell.rig.active&&cell.rig.rigMode==='waterfall'&&cell.rig.liveBox?.mode==='simpleList')
+    assert.equal(early,undefined,'early finished cross-mode card must not drop travelling state before settle')
+  }
+  settle()
 })
