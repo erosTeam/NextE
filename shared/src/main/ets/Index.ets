@@ -949,6 +949,7 @@ export {
 } from './state/GalleryDetailBackToTopState'
 export {
   GalleryDetailTransitionPhase,
+  GalleryHeadingFlight,
   GalleryDetailTransitionState,
   connectGalleryDetailTransition,
 } from './state/GalleryDetailTransitionState'

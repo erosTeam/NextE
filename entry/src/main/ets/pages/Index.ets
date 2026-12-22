@@ -97,6 +97,7 @@ import {
   LayoutSafeAreaState,
   connectLayoutSafeArea,
   screenCornerRadii,
+  GalleryHeadingFlight,
   GalleryDetailTransitionState,
   GalleryDetailTransitionPhase,
   connectGalleryDetailTransition,
@@ -2667,18 +2668,18 @@ struct Index {
   }
 
   @Builder
-  private GalleryHeading() {
-    Text(this.galleryDetailTransition.heading.text)
-      .fontSize(this.galleryDetailTransition.heading.size)
-      .fontWeight(this.galleryDetailTransition.heading.bold ? FontWeight.Medium : FontWeight.Normal)
-      .fontColor(this.galleryDetailTransition.heading.onCover ? ThemeConstants.TEXT_ON_BRAND :
-        this.galleryDetailTransition.heading.secondary ? $r('sys.color.font_secondary') : $r('sys.color.font_primary'))
-      .lineHeight(this.galleryDetailTransition.heading.line || undefined)
-      .maxLines(this.galleryDetailTransition.heading.lines)
+  private GalleryHeading(flight: GalleryHeadingFlight) {
+    Text(flight.text)
+      .fontSize(flight.size)
+      .fontWeight(flight.bold ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(flight.onCover ? ThemeConstants.TEXT_ON_BRAND :
+        flight.secondary ? $r('sys.color.font_secondary') : $r('sys.color.font_primary'))
+      .lineHeight(flight.line || undefined)
+      .maxLines(flight.lines)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .width(this.galleryDetailTransition.heading.width)
-      .position({ x: this.galleryDetailTransition.heading.x, y: this.galleryDetailTransition.heading.y })
-      .opacity(this.galleryDetailTransition.heading.active ||
+      .width(flight.width)
+      .position({ x: flight.x, y: flight.y })
+      .opacity((flight.active && this.galleryDetailTransition.heading.active) ||
         this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.PREPARING ?
         1 : this.galleryDetailTransition.cardOpacity)
       .zIndex(5)
@@ -3171,8 +3172,8 @@ struct Index {
       )
       // Carry live content with the window. Counter-translating the
       // route held the text still while a straight edge scanned its lines.
-      // Cover and matched heading have independent window coordinates.
-      .position({ x: 0, y: 0 })
+      .position({ x: 0, y: this.galleryDetailWindowClipActive() && this.galleryDetailTransition.isCoverExpand()
+        ? this.galleryDetailTransition.heading.contentOffsetY(this.galleryDetailTransition.clipY) : 0 })
       .backgroundColor(
         this.galleryDetailTransition.eligible
           ? Color.Transparent
@@ -3215,7 +3216,7 @@ struct Index {
             .height(this.galleryDetailTransition.rootHeight)
             .objectFit(ImageFit.Fill)
             .syncLoad(true)
-            .position({ x: 0, y: 0 })
+            .position({ x: 0, y: this.galleryDetailTransition.heading.contentOffsetY(this.galleryDetailTransition.clipY) })
             .opacity(this.galleryDetailTransition.contentOpacity)
             .hitTestBehavior(HitTestMode.None)
         }
@@ -3355,7 +3356,10 @@ struct Index {
         this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.OPENING ||
         this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.CLOSING ||
         this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.POST_POP_HANDOFF)) {
-        this.GalleryHeading()
+        this.GalleryHeading(this.galleryDetailTransition.heading)
+        if (this.galleryDetailTransition.heading.uploader) {
+          this.GalleryHeading(this.galleryDetailTransition.heading.uploader)
+        }
       }
       if (this.readerOverlay.visible) {
         if (this.readerThumbnailTransition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD ||

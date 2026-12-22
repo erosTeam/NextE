@@ -8,6 +8,8 @@ import { ThemeConstants } from '../theme/ThemeConstants'
 // still lays out its own Text, including the Japanese-primary detail case.
 @ObservedV2
 export class GalleryHeadingFlight {
+  // A matching uploader uses its own measured endpoints on the same route clock.
+  @Trace uploader?: GalleryHeadingFlight
   @Trace text: string = ''
   english: string = ''
   japanese: string = ''
@@ -54,7 +56,13 @@ export class GalleryHeadingFlight {
       } else {
         this.sx = ui.px2vp(x)
         this.sy = ui.px2vp(y)
-        this.sw = ui.px2vp(rect.size.width)
+        // The source uploader is intrinsic 10fp text, not a column. Animating
+        // that tight width while the glyphs are still 12fp adds a transient
+        // ellipsis on POP. Measure the actual shared column on both passes.
+        const column = id.endsWith('-uploader')
+          ? geometry.getRectangleById(id.slice(0, -9) + '-heading') : rect
+        this.sw = ui.px2vp(column.windowOffset.x + column.size.width - rect.windowOffset.x)
+        if (this.sw <= 0) return false
       }
       return true
     } catch (_) {
@@ -66,15 +74,33 @@ export class GalleryHeadingFlight {
     this.active = false
     if (!this.omit || !target || !this.text) return
     if (!this.measure(ui, target + '-primary', true) && !this.measure(ui, target + '-secondary', true, true)) return
+    if (this.uploader) {
+      this.uploader.active = this.uploader.measure(ui, target + '-uploader', true)
+    }
     this.place(returning)
     this.active = true
   }
 
+  // A secondary title flies in root coordinates. Its primary belongs to the
+  // same text group, so the page must carry their measured baseline separation.
+  contentOffsetY(windowY: number): number {
+    return this.active && this.sub ? this.y - this.ty - windowY : 0
+  }
+
   place(detail: boolean): void {
     const simple = this.mode === 'simpleList'
+    if (this.uploader && (!detail || this.uploader.active)) this.uploader.place(detail)
     this.x = detail ? this.tx : this.sx
     this.y = detail ? this.ty : this.sy
     this.width = detail ? this.tw : this.sw
+    if (this.source.endsWith('-uploader')) {
+      this.secondary = true
+      this.bold = detail
+      this.size = simple && !detail ? ThemeConstants.FONT_SIZE_TINY : ThemeConstants.FONT_SIZE_CAPTION
+      this.line = detail ? ThemeConstants.LINE_HEIGHT_BODY : 0
+      this.lines = 1
+      return
+    }
     this.secondary = detail && this.sub
     this.onCover = !detail && this.mode === 'waterfallCompact'
     this.bold = detail ? !this.sub : this.onCover

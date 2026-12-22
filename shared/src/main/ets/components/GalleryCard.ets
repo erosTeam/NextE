@@ -70,7 +70,7 @@ export struct GalleryCard {
   @Param selected: boolean = false;
   @Param transitionCoverId: string = '';
   @Param headingMoving: boolean = false
-  private titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  @Local titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
   private headingId(): string {
     if (!this.transitionCoverId) return ''
     const flight = this.titleRoute.heading
@@ -240,8 +240,8 @@ export struct GalleryCard {
     Column({ space: ThemeConstants.SPACE_XS }) {
       Text(this.gallery.title())
         .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
-        .opacity(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
-          this.titleRoute.heading.omit === this.headingId()) ? 0 : 1)
+        .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontColor($r('sys.color.font_primary'))
         .lineHeight(ThemeConstants.LINE_HEIGHT_TITLE)
@@ -252,6 +252,10 @@ export struct GalleryCard {
 
       if (this.visibleUploader.length > 0) {
         Text(this.visibleUploader)
+          .id(this.transitionCoverId ? this.transitionCoverId + '-uploader' : '')
+          .visibility(this.titleRoute.heading.omit && this.titleRoute.heading.uploader?.source ===
+            this.transitionCoverId + '-uploader' && this.titleRoute.heading.uploader?.text === this.visibleUploader
+            ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor($r('sys.color.font_secondary'))
           .maxLines(1)

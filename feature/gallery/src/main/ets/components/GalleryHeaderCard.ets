@@ -154,6 +154,13 @@ export struct GalleryHeaderCard {
               // uploader as muted secondaryLabel GREY (w500), NOT a colored link — it's metadata that
               // happens to be tappable, distinct from the blue Similar/Parent action links.
               Text(this.gallery.uploader)
+                .id(this.transitionCoverId && this.galleryDetailTransition.heading.uploader?.text === this.gallery.uploader
+                  ? this.transitionCoverId + '-uploader' : '')
+                .visibility(this.galleryDetailTransition.heading.active &&
+                  this.galleryDetailTransition.heading.uploader?.active &&
+                  this.galleryDetailTransition.heading.uploader?.target === this.transitionCoverId + '-uploader' &&
+                  this.galleryDetailTransition.heading.uploader?.text === this.gallery.uploader
+                  ? Visibility.Hidden : Visibility.Visible)
                 .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_secondary'))

@@ -3,6 +3,7 @@ import { image } from '@kit.ImageKit'
 import { FrameCallback, UIUtils } from '@kit.ArkUI'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import {
+  GalleryHeadingFlight,
   connectGalleryDetailTransition,
   GalleryDetailTransitionPhase,
 } from '../state/GalleryDetailTransitionState'
@@ -325,6 +326,10 @@ export class GalleryDetailTransitionCoordinator {
           transition.heading.omit = ''
           transition.heading.ready = false
         }
+        const author = transition.heading.uploader
+        if (author && !author.measure(uiContext, author.source, false)) {
+          transition.heading.uploader = undefined
+        }
         cardSnapshot = await uiContext.getComponentSnapshot()
           .get(componentId, { waitUntilRenderFinished: true })
         let hidden: boolean = false
@@ -593,6 +598,17 @@ export class GalleryDetailTransitionCoordinator {
         heading.text = gallery.title()
         heading.english = gallery.englishTitle
         heading.japanese = gallery.japaneseTitle
+        const name = gallery.displayUploader()
+        const id = sourceCoverComponentId + '-uploader'
+        if (name && (sourceMode === 'simpleList' || sourceMode === 'list')) {
+          const author = new GalleryHeadingFlight()
+          if (author.measure(uiContext, id, false)) {
+            author.source = id
+            author.mode = sourceMode
+            author.text = name
+            heading.uploader = author
+          }
+        }
       }
       const capturedCard: image.PixelMap = card
       UIUtils.applySync((): void => {
@@ -606,6 +622,13 @@ export class GalleryDetailTransitionCoordinator {
       if (preserveBackground || heading.omit.length > 0) {
         let replacement: image.PixelMap | undefined = undefined
         try {
+          // The first retained bitmap still owns the title. The replacement must be
+          // sampled after the live Text has relinquished it, not in the same transaction.
+          await frame()
+          if (!current()) {
+            fallback()
+            return
+          }
           replacement = await snapshot.get(componentId, { waitUntilRenderFinished: true })
         } catch {
           // The original card remains available to protect the handoff.

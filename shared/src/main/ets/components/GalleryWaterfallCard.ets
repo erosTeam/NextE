@@ -83,7 +83,7 @@ export struct GalleryWaterfallCard {
   @Param compact: boolean = false;
   @Param transitionCoverId: string = '';
   @Param headingMoving: boolean = false
-  private titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  @Local titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
   private headingId(): string {
     if (!this.transitionCoverId) return ''
     const flight = this.titleRoute.heading
@@ -388,8 +388,8 @@ export struct GalleryWaterfallCard {
       this.CompactTags()
       Text(this.gallery.title())
         .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
-        .opacity(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
-          this.titleRoute.heading.omit === this.headingId()) ? 0 : 1)
+        .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontColor(ThemeConstants.TEXT_ON_BRAND)
         .fontWeight(FontWeight.Medium)
@@ -550,8 +550,8 @@ export struct GalleryWaterfallCard {
       .alignItems(VerticalAlign.Center)
       Text(this.gallery.title())
         .id(this.headingId())
-        .opacity(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
-          this.titleRoute.heading.omit === this.headingId()) ? 0 : 1)
+        .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontColor($r('sys.color.font_primary'))
         .maxLines(3)

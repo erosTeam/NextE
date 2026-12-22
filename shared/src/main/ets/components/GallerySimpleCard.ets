@@ -37,7 +37,7 @@ export struct GallerySimpleCard {
   @Param viewedTime: string = '';
   @Param transitionCoverId: string = '';
   @Param headingMoving: boolean = false
-  private titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  @Local titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
   private headingId(): string {
     if (!this.transitionCoverId) return ''
     const flight = this.titleRoute.heading
@@ -64,8 +64,8 @@ export struct GallerySimpleCard {
     Column({ space: ThemeConstants.SPACE_XS }) {
       Text(this.gallery.title())
         .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
-        .opacity(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
-          this.titleRoute.heading.omit === this.headingId()) ? 0 : 1)
+        .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+          this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_META)
         .fontColor($r('sys.color.font_primary'))
         .lineHeight(ThemeConstants.LINE_HEIGHT_BODY)
@@ -76,6 +76,10 @@ export struct GallerySimpleCard {
       // eros_fe's simple item shows the uploader under the title (fills the fixed-height row).
       if (this.gallery.displayUploader().length > 0) {
         Text(this.gallery.displayUploader())
+          .id(this.transitionCoverId ? this.transitionCoverId + '-uploader' : '')
+          .visibility(this.titleRoute.heading.omit && this.titleRoute.heading.uploader?.source ===
+            this.transitionCoverId + '-uploader' && this.titleRoute.heading.uploader?.text === this.gallery.displayUploader()
+            ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor($r('sys.color.font_secondary'))
           .maxLines(1)
