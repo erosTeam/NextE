@@ -25,6 +25,7 @@ import {
 // These suites own a fresh process until force-stop. Keep both job queues
 // suspended through teardown. This does not reconfigure native cloud tables.
 function enableHomeIsolation(tag: string): void {
+  if (TestLayoutIsolation.isEnabled()) throw new Error('fresh test process required')
   TestLayoutIsolation.enable(tag)
   SyncScheduler.suspendAutomaticSync()
 }
@@ -111,14 +112,23 @@ function coverBoundsByGid(root: DumpNode): Map<string, number[]> {
   return map
 }
 
+// The driver only accepts a path. Never overwrite a pre-existing cache
+// entry and never retain the device tree as a trial artifact.
+async function readTrialLayout(driver: Driver, path: string): Promise<DumpNode | undefined> {
+  if (!TestLayoutIsolation.isEnabled() || fileIo.accessSync(path)) throw new Error('unsafe layout capture')
+  try {
+    if (!(await driver.dumpLayout(path)) || !fileIo.accessSync(path)) return undefined
+    return JSON.parse(fileIo.readTextSync(path)) as DumpNode
+  } finally {
+    if (fileIo.accessSync(path)) fileIo.unlinkSync(path)
+  }
+}
+
 async function dumpCards(driver: Driver, name: string): Promise<CardBox[]> {
   const cache = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir
   const path = `${cache}/gallery-pinch-${name}.json`
-  if (fileIo.accessSync(path)) fileIo.unlinkSync(path)
-  if (!(await driver.dumpLayout(path))) return []
-  if (!fileIo.accessSync(path)) return []
-  const text: string = fileIo.readTextSync(path)
-  const root: DumpNode = JSON.parse(text) as DumpNode
+  const root = await readTrialLayout(driver, path)
+  if (!root) return []
   const out: CardBox[] = []
   cardsIn(root, out)
   const covers: Map<string, number[]> = coverBoundsByGid(root)
@@ -495,11 +505,8 @@ function seqCardsIn(node: DumpNode, out: SeqCard[]): void {
 async function dumpSeqCards(driver: Driver, name: string): Promise<SeqCard[]> {
   const cache: string = abilityDelegatorRegistry.getAbilityDelegator().getAppContext().cacheDir
   const path: string = `${cache}/gallery-pinch-seq-${name}.json`
-  if (fileIo.accessSync(path)) fileIo.unlinkSync(path)
-  if (!(await driver.dumpLayout(path))) return []
-  if (!fileIo.accessSync(path)) return []
-  const text: string = fileIo.readTextSync(path)
-  const root: DumpNode = JSON.parse(text) as DumpNode
+  const root = await readTrialLayout(driver, path)
+  if (!root) return []
   const out: SeqCard[] = []
   seqCardsIn(root, out)
   const covers: Map<string, number[]> = coverBoundsByGid(root)

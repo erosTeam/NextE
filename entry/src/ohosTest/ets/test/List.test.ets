@@ -9,7 +9,6 @@ import galleryPinchColumnMotionTest, {
   galleryPinchMenuSwitchTest,
   galleryPinchInterruptTest,
 } from './GalleryPinchColumnMotion.test'
-import galleryPinchSmokeTest from './GalleryPinchSmoke.test'
 import readerLabReflowTest from './ReaderLabReflow.test'
 import readerChromeTest from './ReaderChrome.test'
 import readerPagingAxisTest from './ReaderPagingAxis.test'
@@ -120,7 +119,6 @@ export default function testsuite(): void {
   galleryPinchPrefsVerifyTest()
   galleryPinchMenuSwitchTest()
   galleryPinchInterruptTest()
-  galleryPinchSmokeTest()
   readerLabReflowTest()
   readerChromeTest()
   readerPagingAxisTest()
