@@ -265,7 +265,10 @@ export class ReaderThumbnailTransitionState {
     // An HDS button has no opaque page placeholder. Let the live canvas, decode
     // feedback and original participate in the route's existing opacity animation from frame one.
     // Waiting for OPEN_HANDOFF here leaves a black canvas behind the fading label.
-    if (this.materialButtonClip() && this.openingCanReverse()) return 1
+    // R99 f154–155: an early Back precedes OPEN_HANDOFF and has no page
+    // snapshot. Keep the same live pixels inside the reversing window.
+    if (this.materialButtonClip() && (this.openingCanReverse() ||
+      (this.openingReverse() && this.openingReverseSnapshot === undefined))) return 1
     if (this.rootCloseProxy && (this.phase === ReaderThumbnailTransitionPhase.WAITING_READER_CONTENT ||
       this.phase === ReaderThumbnailTransitionPhase.OPEN_HANDOFF)) {
       // ReaderEntryTransition still hides the selected part until its decode
@@ -659,7 +662,7 @@ export class ReaderThumbnailTransitionState {
       return false
     }
     // If Back lands during the endpoint image handoff, atomically return visual ownership to the
-    // click-time proxy before it moves. The live Reader image is hidden in REVERSING_OPEN, so there
+    // click-time proxy before it moves. With a captured page the live Reader image is hidden, so there
     // is still exactly one image surface throughout the reverse flight.
     this.openingReverseSnapshot = reverseSnapshot
     this.openingProxyOpacity = 1
