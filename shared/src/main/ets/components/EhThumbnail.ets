@@ -1,5 +1,5 @@
 import { AttributeUpdater } from '@kit.ArkUI'
-import { FeedBox } from '../state/GalleryFeedPlane'
+import { FeedBox, feedBoxIsContain } from '../state/GalleryFeedPlane'
 import { ContentTransitionType } from '@ohos/imageknifepro'
 import { image } from '@kit.ImageKit'
 import { ThemeConstants } from '../theme/ThemeConstants'
@@ -66,7 +66,9 @@ export struct EhThumbnail {
   @Param feedClipUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
   @Param feedImageUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
   @Param feedCachedImageUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
+  @Param feedBgUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
   @Param feedOverlayUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
+  @Param feedKeepLetterbox: boolean = false;
   @Param feedBaseImageWidth: number = 0;
   @Param feedBaseImageHeight: number = 0;
   // Force crop inside a coverRatio slot. Waterfall uses this with a clamped source ratio: the card height
@@ -278,8 +280,7 @@ export struct EhThumbnail {
 
   private coverObjectFit(): ImageFit {
     if (this.feedBox) {
-      return this.feedBox.imageWidth < this.feedBox.coverWidth || this.feedBox.imageHeight < this.feedBox.coverHeight ?
-        ImageFit.Contain : ImageFit.Cover
+      return feedBoxIsContain(this.feedBox) ? ImageFit.Contain : ImageFit.Cover
     }
     if (this.forceCoverFit) {
       return ImageFit.Cover
@@ -358,8 +359,11 @@ export struct EhThumbnail {
   // the gap-fill is enabled, blur is off, and the active branch is a Contain one. Gates color extraction so
   // we never fetch+decode for covers that fill (Cover) or use the blurred-image fill.
   private needsCoverColorBg(): boolean {
-    if (!this.letterboxBackground || this.coverBgState.blurringOfCoverBackground) {
+    if ((!this.letterboxBackground && !this.feedKeepLetterbox) || this.coverBgState.blurringOfCoverBackground) {
       return false
+    }
+    if (this.feedSlot && this.feedKeepLetterbox) {
+      return true
     }
     if (this.containFit && this.hasSourceSize() && !this.fillHeight && !this.stretchHeight) {
       return true
@@ -401,28 +405,33 @@ export struct EhThumbnail {
   @Builder
   coverBackgroundLayer() {
     if (this.coverBgState.blurringOfCoverBackground) {
-      EhImageKnifeImage({
-        src: EhConstants.cdnThumb(this.url),
-        widthValue: '100%',
-        heightValue: '100%',
-        objectFit: ImageFit.Cover,
-        radius: this.radius,
-        priority: EH_IMAGE_PRIORITY_LOW,
-        connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
-        readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
-        reloadToken: this.reloadToken,
-        retainBitmap: this.retainCoverBitmap,
-      })
-        .id(this.backgroundSurfaceId())
-        .blur(ThemeConstants.COVER_BG_BLUR_RADIUS)
-        .renderGroup(true)
+      Stack({ alignContent: Alignment.Center }) {
+        EhImageKnifeImage({
+          src: EhConstants.cdnThumb(this.url),
+          widthValue: '100%',
+          heightValue: '100%',
+          objectFit: ImageFit.Cover,
+          radius: this.feedSlot ? 0 : this.radius,
+          priority: EH_IMAGE_PRIORITY_LOW,
+          connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
+          readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
+          reloadToken: this.reloadToken,
+          retainBitmap: this.retainCoverBitmap,
+        })
+          .id(this.backgroundSurfaceId())
+          .blur(ThemeConstants.COVER_BG_BLUR_RADIUS)
+          .renderGroup(true)
+      }
+      .width('100%')
+      .height('100%')
+      .attributeModifier(this.feedSlot ? this.feedBgUpdater : undefined)
     } else if (this.coverBgColor !== 0) {
       Column()
         .id(this.backgroundSurfaceId())
         .width('100%')
         .height('100%')
-        .borderRadius(this.radius)
-        .clip(true)
+        .borderRadius(this.feedSlot ? 0 : this.radius)
+        .clip(!this.feedSlot)
         .linearGradient({
           direction: GradientDirection.Bottom,
           colors: [
@@ -430,6 +439,7 @@ export struct EhThumbnail {
             [this.fadeColor(), 1.0],
           ],
         })
+        .attributeModifier(this.feedSlot ? this.feedBgUpdater : undefined)
     }
   }
 
@@ -492,7 +502,8 @@ export struct EhThumbnail {
       .clip(true)
     } else if (this.coverRatio > 0) {
       Stack({ alignContent: Alignment.Center }) {
-        if (this.letterboxBackground && this.coverObjectFit() === ImageFit.Contain) {
+        if ((this.feedSlot && this.feedKeepLetterbox) ||
+          (this.letterboxBackground && this.coverObjectFit() === ImageFit.Contain)) {
           this.coverBackgroundLayer()
         }
         this.cachedCoverRatioLayer()
@@ -548,11 +559,11 @@ export struct EhThumbnail {
       .id(this.feedClipId)
       .aspectRatio(this.feedSlot ? undefined : this.coverRatio)
       .backgroundColor(ThemeConstants.COVER_PLACEHOLDER)
-      .borderRadius(this.feedSlot && this.feedRigActive ? 0 : this.radius)
-      .clip(this.feedSlot && this.feedRigActive ? false : true)
-      // Koma cardStep scales the clipped cover surface (placeholder + radius + clip move together),
-      // not just the inner bitmap; the `image` pose applies here.
-      .attributeModifier(this.feedSlot && this.feedRigActive ? this.feedClipUpdater : this.imageLayoutModifier)
+      .borderRadius(this.feedSlot ? 0 : this.radius)
+      .clip(this.feedSlot ? false : true)
+      // Feed slots keep their permanent clipShape updater attached across rest and flight so
+      // ArkUI never toggles between clipShape(undefined) and declarative borderRadius.
+      .attributeModifier(this.feedSlot ? this.feedClipUpdater : this.imageLayoutModifier)
     } else if (this.containFit && this.hasSourceSize() && !this.fillHeight && !this.stretchHeight) {
       // Transparent layout slot. Only the REAL image surface is visible; its size follows the EH cover
       // dimensions, and the radius clips that visible image instead of a permanent grey frame. When the

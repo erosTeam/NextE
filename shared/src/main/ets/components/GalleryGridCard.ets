@@ -119,6 +119,7 @@ export struct GalleryGridCard {
     }
     .width('100%')
     .borderRadius(ThemeConstants.THUMB_RADIUS)
+    .clip(true)
     // Grid: this Stack is both the detail-transition source and the motion cover box. The motion
     // resolves it by galleryDetailSourceId(g); do not overwrite the id (detail transition needs it).
     .id(this.transitionSourceId)
@@ -179,6 +180,7 @@ export struct GalleryGridCard {
     .width('100%')
     .alignItems(HorizontalAlign.Start)
     .borderRadius(ThemeConstants.GALLERY_GRID_CARD_RADIUS)
+    .clip(true)
     .backgroundColor(
       this.selected
         ? $r('app.color.navigation_item_selected')

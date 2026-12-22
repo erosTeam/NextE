@@ -175,15 +175,23 @@ export struct GalleryFeedCanvas {
     for (const cell of this.cells) {
       const end = settleBoxes?.get(cell.id) ?? cell.rig.liveBox
       if (end && cell.box !== end) cell.box = end
-      this.releaseCell(cell)
+      this.releaseCell(cell, end)
     }
   }
 
-  private releaseCell(cell: FeedCell): void {
+  private releaseCell(cell: FeedCell, restBox?: FeedBox): void {
     cell.flightBox = undefined
+    const target = restBox ?? cell.box
     if (cell.rig.active) {
-      cell.rig.reset()
+      cell.rig.reset(target)
       cell.rigEpoch++
+    } else if (target) {
+      const row = this.feed.rows.get(cell.id)
+      const selected = this.highlightPrimary && !!row &&
+        !!this.nav?.isPrimaryPaneGallerySelected?.(row.gid, row.token)
+      const cardBg: ResourceColor = selected ? $r('app.color.navigation_item_selected') :
+        (target.mode === ListMode.SIMPLE_LIST ? Color.Transparent : $r('app.color.card_background'))
+      cell.rig.applyRest(target, selected, cardBg)
     }
     if (cell.inMotion) cell.inMotion = false
   }
@@ -198,7 +206,7 @@ export struct GalleryFeedCanvas {
     for (const cell of held) {
       const end = this.plane?.boxes.get(cell.id)
       if (end && cell.box !== end) cell.box = end
-      this.releaseCell(cell)
+      this.releaseCell(cell, end)
     }
   }
 
@@ -213,7 +221,7 @@ export struct GalleryFeedCanvas {
       const cell = this.settling.shift()!
       const end = this.plane?.boxes.get(cell.id)
       if (end && cell.box !== end) cell.box = end
-      this.releaseCell(cell)
+      this.releaseCell(cell, end)
       this.settledThisFrame++
     }
     if (this.settling.length) {
@@ -251,13 +259,14 @@ export struct GalleryFeedCanvas {
     this.paletteCache = undefined
   }
 
-  private cachedLineHeight(size: number): number {
-    const hit = this.lineHeightCache.get(size)
+  private cachedLineHeight(size: number, fontWeight: number = 400): number {
+    const key = size * 1000 + fontWeight
+    const hit = this.lineHeightCache.get(key)
     if (hit !== undefined) return hit
     const ui = this.getUIContext()
     const val = ui.getMeasureUtils ?
-      ui.px2vp(Number(ui.getMeasureUtils().measureTextSize({ textContent: '0', fontSize: size }).height)) : 0
-    this.lineHeightCache.set(size, val)
+      ui.px2vp(Number(ui.getMeasureUtils().measureTextSize({ textContent: '国Ag0', fontSize: size, fontWeight }).height)) : 0
+    this.lineHeightCache.set(key, val)
     return val
   }
 
@@ -313,7 +322,7 @@ export struct GalleryFeedCanvas {
       palette.categoryBg = catColor
     }
     // Prepare a snapshot containing the resolved ink endpoints so GalleryFeedCard builds once.
-    const mixedStart = start.mode !== end.mode && si && ei ? feedInterpolate(start, end, 1e-6) : start
+    const mixedStart = si && ei ? feedInterpolate(start, end, 1e-6) : start
     if (start.ink && !mixedStart.ink) mixedStart.ink = start.ink
     const staleRigMode = reuseExtents && start.mode === end.mode && !start.travelling &&
       cell.rig.rigMode.length > 0 && cell.rig.rigMode !== end.mode
@@ -407,10 +416,11 @@ export struct GalleryFeedCanvas {
     box.ink = ink
     if (!ink.alpha || !ui.getMeasureUtils) return
     const measure = ui.getMeasureUtils()
-    const line = (size: number): number => this.cachedLineHeight(size)
-    if (!ink.line) ink.line = line(ink.size)
+    const line = (size: number, weight: number = 400): number => this.cachedLineHeight(size, weight)
+    if (!ink.line) ink.line = line(ink.size, box.mode === ListMode.WATERFALL_COMPACT ? 500 : 400)
+    const titleWeight = box.mode === ListMode.WATERFALL_COMPACT ? 500 : 400
     const h = ui.px2vp(Number(measure.measureTextSize({ textContent: row.title(), fontSize: ink.size,
-      constraintWidth: ink.width, maxLines: ink.lines }).height))
+      fontWeight: titleWeight, constraintWidth: ink.width, maxLines: ink.lines }).height))
     if (box.mode === ListMode.WATERFALL) ink.y += line(T.FONT_SIZE_CAPTION)
     if (box.mode === ListMode.WATERFALL_COMPACT) ink.y -= h
     if (box.mode === ListMode.GRID) ink.y += Math.max(0, (T.GALLERY_GRID_TITLE_HEIGHT - h) / 2)
@@ -575,7 +585,12 @@ export struct GalleryFeedCanvas {
       this.layout.bottomAvoidHeight + this.bottomPadding)
   }
 
-  @Monitor('feed.mode', 'list.gridColW', 'list.waterfallColW', 'list.waterfallCompactColW', 'list.coverWallColW', 'list.fixedHeight')
+  @Computed
+  private get activeColW(): number {
+    return this.list.overrideWidthFor(this.feed.mode)
+  }
+
+  @Monitor('feed.mode', 'activeColW', 'list.fixedHeight')
   changed(): void {
     if (this.columns !== this.count(this.minimum()) || this.mode !== this.feed.mode ||
       this.fixed !== this.list.fixedHeight) {
@@ -704,7 +719,7 @@ export struct GalleryFeedCanvas {
     const resume = measurement && play && this.mode === this.feed.mode &&
       this.columns === this.count(this.minimum()) && this.fixed === this.list.fixedHeight ? this.retarget : undefined
     const modeChanged = this.mode !== this.feed.mode
-    const interrupted = this.moving && (this.pinchChange || modeChanged)
+    const interrupted = this.moving
     const inPlaceReversal = play && interrupted && !resume
     if (!resume) this.cancel(inPlaceReversal)
     this.anchor = anchor
@@ -719,7 +734,9 @@ export struct GalleryFeedCanvas {
     if (play) origins.forEach((start: FeedBox, id: string): void => {
       const end = next.boxes.get(id)
       const row = this.feed.rows.get(id)
-      if (!end || !row || (start.mode === end.mode && !start.travelling)) return
+      if (!end || !row) return
+      if (start.mode === end.mode && !start.travelling &&
+        start.width === end.width && start.coverWidth === end.coverWidth && start.coverHeight === end.coverHeight) return
       if (!feedOutside(start, end, offset, offset + this.viewportHeight)) {
         this.measureFlight(start, end, row)
       }
@@ -832,7 +849,7 @@ export struct GalleryFeedCanvas {
       if (!from || !end) continue
       if (!cell.focused && feedOutside(from, end, offset, offset + this.viewportHeight)) {
         if (cell.rig.active) {
-          cell.rig.reset()
+          cell.rig.reset(from)
           cell.rigEpoch++
         }
         if (cell.box !== from) cell.box = from
@@ -885,6 +902,12 @@ export struct GalleryFeedCanvas {
       }
       if (!preserveLiveBoxes && cell.box !== box && (this.moving || !feedSameSlot(cell.box, box))) cell.box = box
       if (preserveLiveBoxes) cell.rig.liveBox = box
+      if (!this.moving && !cell.rig.active) {
+        const selected = this.highlightPrimary && !!this.nav?.isPrimaryPaneGallerySelected?.(row.gid, row.token)
+        const cardBg: ResourceColor = selected ? $r('app.color.navigation_item_selected') :
+          (box.mode === ListMode.SIMPLE_LIST ? Color.Transparent : $r('app.color.card_background'))
+        cell.rig.applyRest(box, selected, cardBg)
+      }
       if (cell.inMotion !== this.moving) cell.inMotion = this.moving
       const focused = this.moving && this.anchor?.id === id
       if (cell.focused !== focused) cell.focused = focused
@@ -991,7 +1014,7 @@ export struct GalleryFeedCanvas {
           deferred.add(id)
           // Never leave an offscreen deferred card stranded at a stale pre-scroll rig coordinate.
           if (cell.rig.active) {
-            cell.rig.reset()
+            cell.rig.reset(from)
             cell.rigEpoch++
           }
           if (cell.box !== from) cell.box = from
@@ -1074,7 +1097,7 @@ export struct GalleryFeedCanvas {
         if (t > 0) {
           const originBox = origins.get(cell.id)!
           const endBox = next.boxes.get(cell.id)!
-          const effectiveT = t >= 1 && !done && (originBox.mode !== endBox.mode || originBox.travelling) ?
+          const effectiveT = t >= 1 && (originBox.mode !== endBox.mode || originBox.travelling || originBox.ink || endBox.ink) ?
             1 - 1e-6 : t
           const current = feedInterpolate(originBox, endBox, effectiveT)
           // R103: an item may leave long before its staggered neighbours.
@@ -1134,15 +1157,15 @@ export struct GalleryFeedCanvas {
     this.startWidth = this.minimum()
     this.committed = false
     this.pinch = undefined
-    if (this.scrollY <= 0 || isFeedRow(this.mode)) return
+    if (isFeedRow(this.mode)) return
     const boxes = this.current()
     const previous = Math.abs(x - this.pinchX) < T.GALLERY_GRID_GAP ? this.lastPinch?.id : undefined
     this.pinchX = x
     const anchor = feedAnchor(boxes, this.scrollY, x, y, previous)
     if (!anchor) return
     const box = boxes.get(anchor.id)!
-    if (anchor.id !== previous && (x < box.x || x > box.x + box.coverWidth)) return
-    if (y + this.scrollY < box.y || y + this.scrollY > box.y + box.coverHeight) return
+    if (anchor.id !== previous && (x < box.x || x > box.x + box.width)) return
+    if (y + this.scrollY < box.y || y + this.scrollY > box.y + box.height) return
     this.pinch = anchor
   }
 

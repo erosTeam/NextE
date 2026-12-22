@@ -14,7 +14,7 @@ function module(name, deps = {}, end) {
   if (end) src = src.slice(0, src.indexOf(end))
   if (name.endsWith('Canvas')) src += '\n}'
   src = src.replace('export struct GalleryFeedCanvas','export class GalleryFeedCanvas')
-    .replace(/@(ComponentV2|Local|Require|Param|Event|Trace|ObservedV2|Monitor\([^)]*\))/g,'')
+    .replace(/@(ComponentV2|Computed|Local|Require|Param|Event|Trace|ObservedV2|Monitor\([^)]*\))/g,'')
   const env = { Color:{Transparent:0}, Curve:{EaseOut:2},exports:{}, setTimeout:deps.setTimeout, DataOperationType:{RELOAD:0,ADD:1,DELETE:2,CHANGE:3}, wrapBuilder:f=>f, detachedListCaption:()=>'list', detachedWaterfallCaption:()=>'waterfall', require:id=>deps[id.split('/').pop()]??{}, $r:x=>x, EffectEdge:{START:1,END:2} }
   vm.runInNewContext(ts.transpile(src,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}),env)
   return env.exports
@@ -991,7 +991,8 @@ test('R124 isListFlight moves staticCaption with ink.metaX/metaY and gates the s
   rig.apply(mid)
   assert.ok(Math.abs(rig.staticCaption.tx-mid.ink.metaX)<1e-3,'staticCaption.tx must track ink.metaX in listFlight')
   const gap=Math.max(0,mid.textY-mid.coverHeight-mid.insetY)
-  assert.ok(Math.abs(rig.staticCaption.ty-(mid.ink.metaY-gap))<1e-3,'staticCaption.ty must follow the caption surface in listFlight')
+  assert.ok(Math.abs(rig.staticCaption.ty-mid.ink.metaY)<1e-3,'R127: staticCaption.ty must anchor at real content origin ink.metaY (no -gap jump)')
+  assert.ok(Math.abs(rig.captionSurface.ty-(mid.ink.metaY-gap))<1e-3,'R127: captionSurface extends upward by gap independently')
   assert.equal(rig.staticCaption.alpha,1,'staticCaption opacity must stay 1 in listFlight')
   // The waterfall end shows no star for this work: the row cluster fades in, the single glyph never paints.
   assert.equal(rig.hasStar,false)
@@ -1035,4 +1036,177 @@ test('R124 pinch shrink centers coverOverlay inside the clipped cover and sizes 
   rig.reset()
   close(rig.coverOverlay.tx,0)
   close(rig.coverOverlay.ty,0)
+})
+
+test('R127 rest cover policies match origin/main 0ca09528 with 1e-3 epsilon and zero-size safety',()=>{
+  const {feedModeUsesLetterbox,feedModeIsContain,feedBoxIsContain,modeCoverCorners,modeThumbRadius,modeDetailSourceRadius,FeedPlane}=GalleryFeedPlane
+  // WATERFALL_COMPACT: unclamped ratio, always contain=true, NEVER letterboxBackground
+  assert.equal(feedModeUsesLetterbox('waterfallCompact'),false)
+  assert.equal(feedModeIsContain('waterfallCompact',0.3,100,333),true)
+  assert.equal(feedModeIsContain('waterfallCompact',0.7,100,143),true)
+  assert.equal(feedModeIsContain('waterfallCompact',2.0,100,50),true)
+  for(const m of ['list','simpleList','grid','coverWall','waterfall']){
+    assert.equal(feedModeUsesLetterbox(m),true,m+' uses letterboxBackground')
+  }
+  // r === 0 (missing dimensions) must ALWAYS be Cover, never Infinity >= 2.2
+  for(const m of ['list','simpleList','grid','coverWall','waterfall','waterfallCompact']){
+    assert.equal(feedModeIsContain(m,0,100,140),false,m+' missing size must be Cover')
+  }
+  // WATERFALL & COVER_WALL: extreme tall < 0.5 is Contain, extreme wide > 1.35 crops (Cover)
+  for(const m of ['waterfall','coverWall']){
+    assert.equal(feedModeIsContain(m,0.49,100,200),true)
+    assert.equal(feedModeIsContain(m,0.5,100,200),false)
+    assert.equal(feedModeIsContain(m,1.8,100,74),false)
+  }
+  // GRID & SIMPLE_LIST: 1/r <= 0.8 or >= 2.2
+  for(const m of ['grid','simpleList']){
+    assert.equal(feedModeIsContain(m,1.25,100,140),true)
+    assert.equal(feedModeIsContain(m,0.45,100,140),true)
+    assert.equal(feedModeIsContain(m,0.7,100,140),false)
+  }
+  // LIST: slot delta > 0.28 or < -0.2
+  assert.equal(feedModeIsContain('list',0.7,140,200),false)
+  assert.equal(feedModeIsContain('list',1.1,140,200),true)
+  assert.equal(feedModeIsContain('list',0.4,140,200),true)
+  // Floating-point tolerance: w/r*r === w - 1e-14 must NOT trigger Contain
+  const r=0.713, w=180, h=w/r
+  const fpBox={imageWidth:w-1e-12,imageHeight:h-1e-12,coverWidth:w,coverHeight:h}
+  assert.equal(feedBoxIsContain(fpBox),false,'1e-12 underflow must not falsely trigger Contain')
+  assert.equal(feedBoxIsContain({...fpBox,imageWidth:w-0.5}),true,'real gap must still be Contain')
+  // Exact rest radii & detail source radii (cross-realm vm Array -> Array.from)
+  assert.deepEqual(Array.from(modeCoverCorners('list')),[22,0,22,0])
+  assert.deepEqual(Array.from(modeCoverCorners('simpleList')),[8,8,8,8])
+  assert.deepEqual(Array.from(modeCoverCorners('grid')),[16,16,0,0])
+  assert.deepEqual(Array.from(modeCoverCorners('coverWall')),[16,16,16,16])
+  assert.deepEqual(Array.from(modeCoverCorners('waterfall')),[24,24,0,0])
+  assert.deepEqual(Array.from(modeCoverCorners('waterfallCompact')),[24,24,24,24])
+  assert.equal(modeThumbRadius('list'),0)
+  assert.equal(modeThumbRadius('simpleList'),8)
+  assert.equal(modeThumbRadius('grid'),8)
+  assert.equal(modeThumbRadius('coverWall'),16)
+  assert.equal(modeThumbRadius('waterfall'),8)
+  assert.equal(modeThumbRadius('waterfallCompact'),8)
+  assert.equal(modeDetailSourceRadius('list'),22)
+  assert.equal(modeDetailSourceRadius('simpleList'),8)
+  assert.equal(modeDetailSourceRadius('grid'),16)
+  assert.equal(modeDetailSourceRadius('coverWall'),16)
+  assert.equal(modeDetailSourceRadius('waterfall'),24)
+  assert.equal(modeDetailSourceRadius('waterfallCompact'),24)
+  // FeedPlane respects WATERFALL_COMPACT full ratio & missing dimensions
+  const compactPlane=new FeedPlane([{id:'a',source:0.35,ratio:0.35,caption:0},{id:'b',source:0,ratio:0.7,caption:0}],'waterfallCompact',364,2,0,0)
+  close(compactPlane.boxes.get('a').coverWidth/compactPlane.boxes.get('a').coverHeight,0.35)
+  assert.equal(feedBoxIsContain(compactPlane.boxes.get('b')),false)
+})
+
+test('R127 all 30 directed 6x6 cross-layout pairs interpolate all 4 cover corners and thumbRadius continuously',()=>{
+  const {FeedPlane,feedInk,feedInterpolate,modeCoverCorners,modeThumbRadius,modeCaptionCorners}=GalleryFeedPlane
+  const {computeCoverCorners,computeCaptionCorners}=GalleryFeedMotionRig
+  const modes=['list','simpleList','grid','coverWall','waterfall','waterfallCompact']
+  const makeBox=mode=>{
+    const p=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:mode==='list'?204:80}],mode,364,mode==='list'||mode==='simpleList'?1:2,0,0)
+    const b=p.boxes.get('1')
+    b.ink=feedInk(b,14,40)
+    return b
+  }
+  let pairs=0
+  for(const from of modes){
+    for(const to of modes){
+      if(from===to) continue
+      pairs++
+      const a=makeBox(from), b=makeBox(to)
+      const fc=modeCoverCorners(from), tc=modeCoverCorners(to)
+      const fcc=modeCaptionCorners(from), tcc=modeCaptionCorners(to)
+      const ftr=modeThumbRadius(from), ttr=modeThumbRadius(to)
+      const start=feedInterpolate(a,b,1e-6)
+      const mid=feedInterpolate(a,b,0.5)
+      const end=feedInterpolate(a,b,1-1e-6)
+      assert.ok(start.ink&&mid.ink&&end.ink,`${from}->${to} must produce ink`)
+      const sc=computeCoverCorners(start.ink,from==='grid',from)
+      const mc=computeCoverCorners(mid.ink,to==='grid',to)
+      const ec=computeCoverCorners(end.ink,to==='grid',to)
+      const scc=computeCaptionCorners(start.ink,from)
+      const ecc=computeCaptionCorners(end.ink,to)
+      for(const [i,k] of ['topLeft','topRight','bottomLeft','bottomRight'].entries()){
+        assert.ok(Math.abs(sc[k]-fc[i])<1e-3,`${from}->${to} frame0 ${k}: ${sc[k]} vs ${fc[i]}`)
+        assert.ok(Math.abs(mc[k]-(fc[i]+tc[i])/2)<1e-3,`${from}->${to} mid ${k}: ${mc[k]} vs ${(fc[i]+tc[i])/2}`)
+        assert.ok(Math.abs(ec[k]-tc[i])<1e-3,`${from}->${to} frame1 ${k}: ${ec[k]} vs ${tc[i]}`)
+        assert.ok(Math.abs(scc[k]-fcc[i])<1e-3,`${from}->${to} cap frame0 ${k}`)
+        assert.ok(Math.abs(ecc[k]-tcc[i])<1e-3,`${from}->${to} cap frame1 ${k}`)
+      }
+      assert.ok(Math.abs(start.ink.thumbRadius-ftr)<1e-3,`${from}->${to} frame0 thumbRadius`)
+      assert.ok(Math.abs(mid.ink.thumbRadius-(ftr+ttr)/2)<1e-3,`${from}->${to} mid thumbRadius`)
+      assert.ok(Math.abs(end.ink.thumbRadius-ttr)<1e-3,`${from}->${to} frame1 thumbRadius`)
+    }
+  }
+  assert.equal(pairs,30)
+})
+
+test('R127 same-mode pinch column changes keep mixInk active, fields continuous, zero caption settle drop, and coverBg synchronized',()=>{
+  const {FeedPlane,feedInk,feedInterpolate}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  for(const mode of ['waterfall','grid','waterfallCompact','coverWall']){
+    const two=new FeedPlane([{id:'1',source:0.4,ratio:mode==='waterfallCompact'?0.4:0.5,caption:mode==='grid'?66:mode==='waterfall'?110:0}],mode,364,2,0,0).boxes.get('1')
+    const three=new FeedPlane([{id:'1',source:0.4,ratio:mode==='waterfallCompact'?0.4:0.5,caption:mode==='grid'?66:mode==='waterfall'?120:0}],mode,364,3,0,0).boxes.get('1')
+    two.ink={...feedInk(two,14,36),date:{x:100,y:two.textY,size:12,alpha:1},rating:{x:8,y:two.textY,size:12,alpha:1}}
+    three.ink={...feedInk(three,14,48),date:{x:60,y:three.textY,size:12,alpha:1},rating:{x:8,y:three.textY,size:12,alpha:1}}
+    const mid=feedInterpolate(two,three,0.5)
+    assert.ok(mid.ink,`${mode} same-mode pinch must keep mixInk active`)
+    assert.equal(mid.travelling,true)
+    const rig=new FeedCardRig()
+    rig.arm(two,three,false,'#222',{}, {categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12})
+    rig.apply(mid)
+    if(mode==='waterfall'||mode==='grid'){
+      close(rig.staticCaption.ty,mid.ink.metaY,'R127: staticCaption must have 0vp vertical offset')
+    }
+    if(mode!=='coverWall'){
+      close(rig.date.tx,80)
+    }
+    close(rig.coverBg.tx,(mid.coverWidth-two.coverWidth)/2)
+    close(rig.coverBg.sx,mid.coverWidth/two.coverWidth)
+    if(mode==='waterfallCompact'){
+      assert.equal(rig.coverBg.alpha,0,'compact waterfall never paints letterbox background')
+      assert.equal(rig.compactOverlayW,three.coverWidth,'compact overlay tracks destination width')
+    } else {
+      assert.equal(rig.coverBg.alpha,1,'extreme tall non-compact cover keeps letterbox visible')
+    }
+    // Reset keeps permanent clipShape intact on cover, thumbClip, captionSurface
+    rig.reset(three)
+    assert.equal(rig.cover.hasClip,true)
+    assert.equal(rig.thumbClip.hasClip,true)
+    assert.equal(rig.captionSurface.hasClip,true)
+    close(rig.cover.clipSpec.width,three.coverWidth)
+    close(rig.cover.clipSpec.height,three.coverHeight)
+  }
+})
+
+test('R127 static contracts prevent clipShape/padding/letterbox/pinch regressions',()=>{
+  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
+  const rigSrc=read('shared/src/main/ets/components/GalleryFeedMotionRig.ets')
+  const cardSrc=read('shared/src/main/ets/components/GalleryFeedCard.ets')
+  const thumbSrc=read('shared/src/main/ets/components/EhThumbnail.ets')
+  const previewSrc=read('feature/gallery/src/main/ets/components/GalleryPreviewGrid.ets')
+  const allThumbSrc=read('feature/gallery/src/main/ets/pages/GalleryAllThumbnailsPage.ets')
+  const gridScaf=read('shared/src/main/ets/components/PullRefreshGridScaffold.ets')
+  const wfScaf=read('shared/src/main/ets/components/PullRefreshWaterFlowScaffold.ets')
+  const dlHeader=read('feature/download/src/main/ets/components/DownloadTaskGroupHeader.ets')
+  // Permanent clipShape: reset(true) keeps clip on cover/thumbClip/captionSurface
+  assert.ok(rigSrc.includes('this.cover.reset(true)'))
+  assert.ok(rigSrc.includes('this.thumbClip.reset(true)'))
+  assert.ok(rigSrc.includes('this.captionSurface.reset(true)'))
+  assert.ok(!cardSrc.includes('this.rigActive ? 0 : this.captionGap()'))
+  assert.ok(!cardSrc.includes('letterboxBackground: true'))
+  assert.ok(!cardSrc.includes("ohos_id_color_sub_background"))
+  assert.ok(!rigSrc.includes('movingEdge'))
+  // EhThumbnail feedBgUpdater & radius: 0 in coverBackgroundLayer
+  assert.ok(thumbSrc.includes('feedBgUpdater'))
+  assert.ok(thumbSrc.includes('radius: this.feedSlot ? 0 : this.radius'))
+  // Standalone cards preserve clip(true)
+  for(const c of ['GalleryCard.ets','GalleryGridCard.ets','GalleryCoverWallCard.ets']){
+    assert.ok(read('shared/src/main/ets/components/'+c).includes('.clip(true)'),c+' must preserve .clip(true)')
+  }
+  // Thumbnail grids wired with continuous motion + onActionCancel
+  assert.ok(previewSrc.includes('ThumbnailGridMotionController') && previewSrc.includes('.onActionCancel('))
+  assert.ok(allThumbSrc.includes('ThumbnailGridMotionController') && allThumbSrc.includes('onPinchCancel'))
+  assert.ok(gridScaf.includes('.onActionCancel(') && wfScaf.includes('.onActionCancel('))
+  assert.ok(dlHeader.includes('appMotion().duration(300)') && dlHeader.includes('MotionPolicy.animated()'))
 })

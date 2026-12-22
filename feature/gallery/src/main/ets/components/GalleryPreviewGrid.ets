@@ -27,6 +27,7 @@ import {
   EhThumbnailSnapshotSource,
   SiteModeState,
   connectSiteMode,
+  ThumbnailGridMotionController,
 } from 'shared'
 
 // Horizontal-mode row thumb height (eros_fe ThumbHorizontalList ~200 incl. labels): each thumb keeps
@@ -166,8 +167,10 @@ export struct GalleryPreviewGrid {
   @Event onOpen: (image: EhGalleryImage) => void = (_image: EhGalleryImage) => {};
   @Event onMore: (initialImagePage: number) => void = (_initialImagePage: number) => {};
   private pinchStartW: number = 0;
+  private pinchStartRawOverride: number = 0;
   private pinchStartCols: number = 0;
   private pinchCommitted: boolean = false;
+  private thumbMotion: ThumbnailGridMotionController = new ThumbnailGridMotionController();
   private preloadedSpriteUrls: string[] = [];
   private renderBatchScheduled: boolean = false;
   private renderBatchEpoch: number = 0;
@@ -180,6 +183,7 @@ export struct GalleryPreviewGrid {
   aboutToDisappear(): void {
     this.renderBatchEpoch += 1
     this.renderBatchScheduled = false
+    this.thumbMotion.reset()
   }
 
   @Monitor('images')
@@ -396,12 +400,19 @@ export struct GalleryPreviewGrid {
     )
   }
 
+  private previewTileMotionId(image: EhGalleryImage): string {
+    return `preview-motion-${this.transitionScope}-${image.page}`
+  }
+
+  private visiblePreviewTileIds(): string[] {
+    return this.renderedImages().map((img: EhGalleryImage): string => this.previewTileMotionId(img))
+  }
+
   private applyPinch(scale: number): void {
     if (this.pinchCommitted || this.measuredWidth <= 0) {
       return
     }
     const next: number = clampColumnWidth(this.pinchStartW * scale)
-    this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, next)
     const cols: number = galleryWaterfallColumnCount(
       this.measuredWidth,
       next,
@@ -410,6 +421,10 @@ export struct GalleryPreviewGrid {
     )
     if (cols !== this.pinchStartCols) {
       this.pinchCommitted = true
+      const ids = this.visiblePreviewTileIds()
+      this.thumbMotion.capture(this.getUIContext(), ids)
+      this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, next)
+      this.thumbMotion.play(this.getUIContext(), ids)
       this.getUIContext()
         .getPromptAction()
         .showToast({
@@ -419,6 +434,8 @@ export struct GalleryPreviewGrid {
               : $r('app.string.column_density_fewer'),
           duration: 800,
         })
+    } else {
+      this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, next)
     }
   }
 
@@ -439,6 +456,8 @@ export struct GalleryPreviewGrid {
               },
             })
           }
+          .id(this.previewTileMotionId(img))
+          .attributeModifier(this.thumbMotion.modifierFor(this.previewTileMotionId(img)))
         },
         (img: EhGalleryImage) => `${img.page}`,
       )
@@ -450,6 +469,7 @@ export struct GalleryPreviewGrid {
     .gesture(
       PinchGesture({ fingers: 2 })
         .onActionStart(() => {
+          this.pinchStartRawOverride = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
           this.pinchStartW = this.effectiveMinWidth()
           this.pinchStartCols = this.currentColumns()
           this.pinchCommitted = false
@@ -459,6 +479,11 @@ export struct GalleryPreviewGrid {
         })
         .onActionEnd(() => {
           ListModeSettings.setColumnWidth(this.ctx(), ListMode.THUMBNAIL_GRID, this.effectiveMinWidth())
+          this.pinchCommitted = false
+        })
+        .onActionCancel(() => {
+          this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, this.pinchStartRawOverride)
+          this.thumbMotion.reset()
           this.pinchCommitted = false
         }),
     )

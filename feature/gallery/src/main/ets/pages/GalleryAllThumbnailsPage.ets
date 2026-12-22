@@ -17,6 +17,7 @@ import {
   immersiveTitleBarOpts,
   ReaderThumbnailTransitionCoordinator,
   PageJumpDialogContent,
+  ThumbnailGridMotionController,
 } from 'shared'
 import { AllThumbnailsViewModel } from '../viewmodel/AllThumbnailsViewModel'
 
@@ -38,6 +39,19 @@ export struct GalleryAllThumbnailsContent {
   @Event onOpen: (image: EhGalleryImage) => void = (_image: EhGalleryImage) => {};
   @Event onUserScroll?: () => void;
   @Local thumbnailReloadToken: number = 0;
+  private thumbMotion: ThumbnailGridMotionController = new ThumbnailGridMotionController();
+
+  aboutToDisappear(): void {
+    this.thumbMotion.reset()
+  }
+
+  private tileMotionId(img: EhGalleryImage): string {
+    return `all-thumbs-motion-${this.transitionScope}-${img.page}`
+  }
+
+  private loadedMotionIds(): string[] {
+    return this.vm.loadedImages().map((img: EhGalleryImage): string => this.tileMotionId(img))
+  }
 
   private loadNextIfTailAppeared(index: number): void {
     if (index < this.vm.itemCount - 1) {
@@ -100,6 +114,15 @@ export struct GalleryAllThumbnailsContent {
           this.onUserScroll()
         }
       },
+      onBeforePinchColumnChange: () => {
+        this.thumbMotion.capture(this.getUIContext(), this.loadedMotionIds())
+      },
+      onAfterPinchColumnChange: () => {
+        this.thumbMotion.play(this.getUIContext(), this.loadedMotionIds())
+      },
+      onPinchCancel: () => {
+        this.thumbMotion.reset()
+      },
     }) {
       LazyForEach(
         this.vm.dataSource,
@@ -117,6 +140,8 @@ export struct GalleryAllThumbnailsContent {
               },
             })
           }
+          .id(this.tileMotionId(img))
+          .attributeModifier(this.thumbMotion.modifierFor(this.tileMotionId(img)))
           .onAppear(() => {
             this.loadNextIfTailAppeared(index)
           })

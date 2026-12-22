@@ -4,6 +4,63 @@ import { isFeedRow, isFeedOverlay, ListMode } from './ListModeState'
 
 // All y values are content coordinates. There is exactly one scroll offset.
 // Native layout never assigns a lane, even between two frames of a spring.
+export const FEED_CONTAIN_EPS: number = 1e-3
+
+export function feedModeUsesLetterbox(mode: string): boolean {
+  return mode !== ListMode.WATERFALL_COMPACT
+}
+
+// Single source of truth matching origin/main (0ca09528) cover fit policies across all 6 modes.
+export function feedModeIsContain(mode: string, sourceRatio: number, coverWidth: number, coverHeight: number): boolean {
+  if (!(sourceRatio > 0)) return false
+  if (mode === ListMode.WATERFALL_COMPACT) return true
+  if (mode === ListMode.LIST) {
+    const slotRatio = coverHeight > 0 ? coverWidth / coverHeight : T.LIST_CARD_COVER_ASPECT
+    return sourceRatio - slotRatio > 0.28 || slotRatio - sourceRatio > 0.2
+  }
+  if (mode === ListMode.GRID || mode === ListMode.SIMPLE_LIST) {
+    const inv = 1 / sourceRatio
+    return inv <= 0.8 || inv >= 2.2
+  }
+  return sourceRatio < GALLERY_COVER_RATIO_MIN
+}
+
+export function feedBoxIsContain(box: FeedBox): boolean {
+  return box.imageWidth < box.coverWidth - FEED_CONTAIN_EPS || box.imageHeight < box.coverHeight - FEED_CONTAIN_EPS
+}
+
+export function modeCoverCorners(mode: string): [number, number, number, number] {
+  if (mode === ListMode.LIST) return [T.RADIUS_MD, 0, T.RADIUS_MD, 0]
+  if (mode === ListMode.SIMPLE_LIST) return [T.THUMB_RADIUS, T.THUMB_RADIUS, T.THUMB_RADIUS, T.THUMB_RADIUS]
+  if (mode === ListMode.GRID) return [T.GALLERY_GRID_CARD_RADIUS, T.GALLERY_GRID_CARD_RADIUS, 0, 0]
+  if (mode === ListMode.COVER_WALL) {
+    return [T.GALLERY_GRID_CARD_RADIUS, T.GALLERY_GRID_CARD_RADIUS, T.GALLERY_GRID_CARD_RADIUS, T.GALLERY_GRID_CARD_RADIUS]
+  }
+  if (mode === ListMode.WATERFALL) return [T.RADIUS_CARD, T.RADIUS_CARD, 0, 0]
+  if (mode === ListMode.WATERFALL_COMPACT) return [T.RADIUS_CARD, T.RADIUS_CARD, T.RADIUS_CARD, T.RADIUS_CARD]
+  return [0, 0, 0, 0]
+}
+
+export function modeCaptionCorners(mode: string): [number, number, number, number] {
+  if (mode === ListMode.LIST) return [0, T.RADIUS_MD, 0, T.RADIUS_MD]
+  if (mode === ListMode.GRID) return [0, 0, T.GALLERY_GRID_CARD_RADIUS, T.GALLERY_GRID_CARD_RADIUS]
+  if (mode === ListMode.WATERFALL) return [0, 0, T.RADIUS_CARD, T.RADIUS_CARD]
+  return [0, 0, 0, 0]
+}
+
+export function modeThumbRadius(mode: string): number {
+  if (mode === ListMode.LIST) return 0
+  if (mode === ListMode.COVER_WALL) return T.GALLERY_GRID_CARD_RADIUS
+  return T.THUMB_RADIUS
+}
+
+export function modeDetailSourceRadius(mode: string): number {
+  if (mode === ListMode.LIST) return T.RADIUS_MD
+  if (mode === ListMode.SIMPLE_LIST) return T.THUMB_RADIUS
+  if (mode === ListMode.GRID || mode === ListMode.COVER_WALL) return T.GALLERY_GRID_CARD_RADIUS
+  return T.RADIUS_CARD
+}
+
 export interface FeedBox {
   x: number
   y: number
@@ -67,6 +124,13 @@ export interface FeedInk {
   simple: number
   regular: number
   list: number
+  grid?: number
+  compact?: number
+  wall?: number
+  coverCorners?: [number, number, number, number]
+  captionCorners?: [number, number, number, number]
+  thumbRadius?: number
+  letterboxAlpha?: number
   x: number
   y: number
   width: number
@@ -92,8 +156,14 @@ export function feedInk(box: FeedBox, meta: number, titleHeight: number): FeedIn
   const top = compact ? box.height - T.SPACE_SM - titleHeight : box.textY +
     (simple || grid ? 0 : list ? T.SPACE_SM : meta + T.SPACE_XS)
   const size = simple ? T.FONT_SIZE_META : T.FONT_SIZE_BODY
+  const letterboxAlpha = feedModeUsesLetterbox(mode) && feedBoxIsContain(box) ? 1 : 0
   return { simple: simple ? 1 : 0, tile: grid || mode === ListMode.WATERFALL ? 1 : 0,
     regular: mode === ListMode.WATERFALL ? 1 : 0, list: list ? 1 : 0,
+    grid: grid ? 1 : 0, compact: compact ? 1 : 0, wall: wall ? 1 : 0,
+    coverCorners: modeCoverCorners(mode),
+    captionCorners: modeCaptionCorners(mode),
+    thumbRadius: modeThumbRadius(mode),
+    letterboxAlpha,
     x: box.textX + left, y: top, width: box.width - box.textX - left - right,
     size, line: simple ? T.LINE_HEIGHT_BODY : list ? T.LINE_HEIGHT_TITLE : 0,
     lines: mode === ListMode.WATERFALL ? 3 : 2, alpha: wall ? 0 : 1,
@@ -101,8 +171,21 @@ export function feedInk(box: FeedBox, meta: number, titleHeight: number): FeedIn
     style: mode }
 }
 
+function mixQuad(
+  a: [number, number, number, number],
+  b: [number, number, number, number],
+  t: number,
+): [number, number, number, number] {
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+    a[3] + (b[3] - a[3]) * t,
+  ]
+}
+
 function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
-  if (!a.ink || !b.ink || (a.mode === b.mode && !a.travelling)) return undefined
+  if (!a.ink || !b.ink) return undefined
   const first = a.ink
   const last = b.ink
   const start = first.alpha === 0 ? last : first
@@ -132,6 +215,14 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
     return { value: r.value, x: mix(r.x, to.x), y: mix(r.y, to.y),
       alpha: mix(r.alpha, to.alpha), ellipsis: r.ellipsis }
   }) : undefined
+  const fc = first.coverCorners ?? modeCoverCorners(a.mode)
+  const lc = last.coverCorners ?? modeCoverCorners(b.mode)
+  const fcc = first.captionCorners ?? modeCaptionCorners(a.mode)
+  const lcc = last.captionCorners ?? modeCaptionCorners(b.mode)
+  const ftr = first.thumbRadius ?? modeThumbRadius(a.mode)
+  const ltr = last.thumbRadius ?? modeThumbRadius(b.mode)
+  const flb = first.letterboxAlpha ?? (feedModeUsesLetterbox(a.mode) && feedBoxIsContain(a) ? 1 : 0)
+  const llb = last.letterboxAlpha ?? (feedModeUsesLetterbox(b.mode) && feedBoxIsContain(b) ? 1 : 0)
   return {
     runs,
     surfaceHeight: mix(first.surfaceHeight ?? a.height - first.metaY, last.surfaceHeight ?? b.height - last.metaY),
@@ -145,6 +236,15 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
     tile: mix(first.tile, last.tile),
     simple: mix(first.simple, last.simple),
     regular: mix(first.regular, last.regular), list: mix(first.list, last.list),
+    grid: mix(first.grid ?? (a.mode === ListMode.GRID ? 1 : 0), last.grid ?? (b.mode === ListMode.GRID ? 1 : 0)),
+    compact: mix(first.compact ?? (a.mode === ListMode.WATERFALL_COMPACT ? 1 : 0),
+      last.compact ?? (b.mode === ListMode.WATERFALL_COMPACT ? 1 : 0)),
+    wall: mix(first.wall ?? (a.mode === ListMode.COVER_WALL ? 1 : 0),
+      last.wall ?? (b.mode === ListMode.COVER_WALL ? 1 : 0)),
+    coverCorners: mixQuad(fc, lc, t),
+    captionCorners: mixQuad(fcc, lcc, t),
+    thumbRadius: mix(ftr, ltr),
+    letterboxAlpha: mix(flb, llb),
     x: mix(start.x, end.x), y: mix(startY, endY), width: mix(start.width, end.width),
     size: mix(start.size, end.size), line: mix(start.line, end.line),
     lines: Math.max(start.lines, end.lines), alpha: mix(first.alpha, last.alpha),
@@ -205,8 +305,7 @@ export class FeedPlane {
       // Resolve static fit only at the endpoints. A transient slot ratio
       // cannot decide which part of the original bitmap should be visible.
       const r = work.source
-      const contain = row && !simple ? r - cw / ch > 0.28 || cw / ch - r > 0.2 :
-        (grid || simple) ? 1 / r <= 0.8 || 1 / r >= 2.2 : r < GALLERY_COVER_RATIO_MIN
+      const contain = feedModeIsContain(mode, r, cw, ch)
       const imageWidth = r > 0 ? (contain ? Math.min(cw, ch * r) : Math.max(cw, ch * r)) : cw
       this.boxes.set(work.id, { x: inset + lane * (w + gap), y: ends[lane], width: w, height: h,
         insetX: insetX, insetY: insetY, coverWidth: cw, coverHeight: ch, mode: mode, imageWidth: imageWidth,

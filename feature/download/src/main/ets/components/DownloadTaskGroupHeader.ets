@@ -4,6 +4,8 @@ import {
   DownloadViewState,
   DownloadViewType,
   ThemeConstants,
+  appMotion,
+  MotionPolicy,
   connectDownloadQueue,
   connectDownloadQueueSignal,
   connectDownloadView,
@@ -90,9 +92,15 @@ export struct DownloadTaskGroupHeader {
     .accessibilityDescription(this.downloadView.groupFolded(this.viewType, this.group) ?
       $r('app.string.download_group_expand') : $r('app.string.download_group_collapse'))
     .onClick((): void => {
+      if (!MotionPolicy.animated()) {
+        this.onFoldStart()
+        this.downloadView.toggleGroup(this.viewType, this.group)
+        this.onFoldSettled()
+        return
+      }
       this.onFoldStart()
       this.getUIContext().animateTo({
-        duration: 300,
+        duration: appMotion().duration(300),
         curve: Curve.EaseInOut,
         onFinish: (): void => {
           this.onFoldSettled()

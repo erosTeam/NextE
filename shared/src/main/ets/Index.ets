@@ -1377,3 +1377,18 @@ export { ReaderGallerySettings } from './settings/ReaderGallerySettings'
 export { READER_SUPER_RESOLUTION_INPUT_OPTIONS } from './state/ReadModeState'
 
 export { ReaderSettingOption } from "./components/ReaderSettingOption"
+export {
+  ThumbnailGridMotionController,
+  ThumbnailGridItemUpdater,
+  ThumbnailGridRect,
+} from './state/ThumbnailGridMotion'
+export {
+  FEED_CONTAIN_EPS,
+  feedModeUsesLetterbox,
+  feedModeIsContain,
+  feedBoxIsContain,
+  modeCoverCorners,
+  modeCaptionCorners,
+  modeThumbRadius,
+  modeDetailSourceRadius,
+} from './state/GalleryFeedPlane'

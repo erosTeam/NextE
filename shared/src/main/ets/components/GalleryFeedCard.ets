@@ -9,7 +9,15 @@ import { connectNavStack, NavStackHolder } from '../state/NavStackHolder'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { UserTagSignal } from '../state/UserTagSignal'
 import { ThemeConstants } from '../theme/ThemeConstants'
-import { CaptionField, CaptionRun, FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
+import {
+  CaptionField,
+  CaptionRun,
+  FeedBox,
+  FeedInk,
+  feedBoxIsContain,
+  feedInk,
+  feedModeUsesLetterbox,
+} from '../state/GalleryFeedPlane'
 import { FeedCardRig } from './GalleryFeedMotionRig'
 import { EhThumbnail } from './EhThumbnail'
 import { EhConstants } from '../constants/EhConstants'
@@ -49,14 +57,16 @@ export class FeedCell {
   @Trace targetKnown: boolean = false
   @Trace measureWidth: number
   @Trace measureKey: string
+  @Trace viewedTime: string = ''
 
-  constructor(id: string, box: FeedBox, key: string, row: EhGallery) {
+  constructor(id: string, box: FeedBox, key: string, row: EhGallery, viewedTime: string = '') {
     this.row = row
     this.id = id
     this.box = box
     this.targetWidth = box.width
     this.measureWidth = box.width - box.textX
     this.measureKey = key
+    this.viewedTime = viewedTime
   }
 }
 
@@ -408,6 +418,12 @@ export struct GalleryFeedCard {
   @Event measured: (key: string, height: number) => void = () => {}
   private reorder: GalleryListReorderState = connectGalleryListReorder()
 
+  aboutToAppear(): void {
+    if (!this.rigActive) {
+      this.cell.rig.applyRest(this.cell.box, this.selected(), this.cardColor())
+    }
+  }
+
   @Computed
   get gallery(): EhGallery {
     return this.feed.rows.get(this.cell.id) ?? this.cell.row
@@ -596,24 +612,22 @@ export struct GalleryFeedCard {
         feedSlot: true,
         feedRigActive: this.rigActive,
         feedClipId: this.keyForWork() + ':clip',
-        feedClipUpdater: this.rigActive ? this.cell.rig.thumbClip : undefined,
+        feedClipUpdater: this.cell.rig.thumbClip,
+        feedBgUpdater: this.cell.rig.coverBg,
+        feedKeepLetterbox: this.rigActive ? this.cell.rig.keepLetterbox :
+          (feedModeUsesLetterbox(this.cell.box.mode) && feedBoxIsContain(this.cell.box)),
         feedImageUpdater: this.rigActive ? this.cell.rig.image : undefined,
         feedCachedImageUpdater: this.rigActive ? this.cell.rig.cachedImage : undefined,
         feedOverlayUpdater: this.rigActive ? this.cell.rig.coverOverlay : undefined,
         feedBaseImageWidth: this.rigActive ? this.cell.rig.baseImgW : 0,
         feedBaseImageHeight: this.rigActive ? this.cell.rig.baseImgH : 0,
-        coverRatio: this.rigActive ? this.cell.rig.baseImgW / Math.max(1, this.cell.rig.baseImgH) : this.ratio(),
+        coverRatio: this.ratio(),
         sourceWidth: this.gallery.imgWidth,
         sourceHeight: this.gallery.imgHeight,
-        feedBox: this.rigActive ? this.cell.flightBox : this.cell.box,
-        containFit: this.rigActive ? (this.cell.flightBox ?
-          (this.cell.flightBox.imageWidth < this.cell.flightBox.coverWidth ||
-            this.cell.flightBox.imageHeight < this.cell.flightBox.coverHeight) : false) :
-          (this.cell.box.imageWidth < this.cell.box.coverWidth ||
-            this.cell.box.imageHeight < this.cell.box.coverHeight),
-        letterboxBackground: true,
-        radius: this.rigActive ? 0 : (this.wall() ? ThemeConstants.GALLERY_GRID_CARD_RADIUS :
-          this.cardMode === ListMode.LIST ? 0 : ThemeConstants.THUMB_RADIUS * (1 - this.ink.list)),
+        feedBox: this.cell.box,
+        containFit: feedModeUsesLetterbox(this.cell.box.mode) ? feedBoxIsContain(this.cell.box) : true,
+        letterboxBackground: feedModeUsesLetterbox(this.cell.box.mode),
+        radius: 0,
         surfaceId: GalleryDetailTransitionCoordinator.sourceCoverId(this.scope, this.cardMode, this.cell.id),
       })
         .brightness(isFeedOverlay(this.cardMode) && this.selected() ? 0.86 : 1)
@@ -622,7 +636,7 @@ export struct GalleryFeedCard {
           GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', compact: true,
             reorderKey: this.keyForWork(), tagSig: this.tagSig, tagTranslation: this.tagTranslation })
         }
-        .width('100%')
+        .width(this.rigActive ? this.cell.rig.compactOverlayW : '100%')
         .height('100%')
         .attributeModifier(this.rigActive ? this.cell.rig.compactOverlay : undefined)
         .hitTestBehavior(HitTestMode.Transparent)
@@ -642,8 +656,7 @@ export struct GalleryFeedCard {
         } else {
           Stack({ alignContent: Alignment.TopStart }) {
             GalleryCategoryCornerBadge({ category: this.gallery.category,
-              translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated,
-              topRightRadius: ThemeConstants.RADIUS_CARD })
+              translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated })
           }
           .opacity(this.rigActive ? 1 : (1 - this.ink.simple - this.ink.list))
           .translate(this.rigActive ? undefined : { x: this.reorder.edgeOffset(this.keyForWork(), false) })
@@ -666,12 +679,11 @@ export struct GalleryFeedCard {
       { x: this.cell.box.insetX, y: this.cell.box.insetY })
     .width(this.rigActive ? this.cell.rig.maxCoverW : this.cell.box.coverWidth)
     .height(this.rigActive ? this.cell.rig.maxCoverH : this.cell.box.coverHeight)
-    .backgroundColor(this.rigActive ? Color.Transparent : this.coverFill())
-    .borderRadius(this.rigActive ? 0 : this.coverCorners())
-    .clip(this.rigActive ? false : this.movingCoverEdge())
+    .borderRadius(0)
+    .clip(false)
     .id(this.grid() ? this.source() : this.keyForWork() + ':cover')
     .visibility(this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
-    .attributeModifier(this.rigActive ? this.cell.rig.cover : this.reorder.coverModifierFor(this.keyForWork(), 0))
+    .attributeModifier(this.cell.rig.cover)
   }
 
   private movingFooter(): boolean {
@@ -924,17 +936,22 @@ export struct GalleryFeedCard {
 
   build() {
     Stack({ alignContent: Alignment.TopStart }) {
-      if (this.rigActive && (!this.row() && !isFeedOverlay(this.cardMode) || this.cell.rig.isListFlight)) {
+      if ((this.rigActive && (!this.row() && !isFeedOverlay(this.cardMode) || this.cell.rig.isListFlight)) ||
+        (!this.rigActive && !this.simple() && !isFeedOverlay(this.cardMode))) {
         Column()
-          .width(this.cell.rig.baseMetaW)
-          .height(this.cell.rig.baseMetaH)
+          .width(this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth)
+          .height(this.rigActive ? this.cell.rig.baseMetaH :
+            Math.max(0.1, this.cell.box.height - (this.ink.metaY - (!this.row() ? Math.max(0, this.cell.box.textY - this.cell.box.coverHeight - this.cell.box.insetY) : 0)), this.row() ? this.cell.box.coverHeight : 0))
           .backgroundColor(this.cardColor())
-          .position({ x: this.cell.rig.captionSurface.baseX, y: this.cell.rig.captionSurface.baseY })
+          .position(this.rigActive ? { x: this.cell.rig.captionSurface.baseX, y: this.cell.rig.captionSurface.baseY } :
+            { x: this.ink.metaX, y: this.ink.metaY - (!this.row() ? Math.max(0, this.cell.box.textY - this.cell.box.coverHeight - this.cell.box.insetY) : 0) })
+          .borderRadius(0)
+          .clip(false)
           .attributeModifier(this.cell.rig.captionSurface)
           .hitTestBehavior(HitTestMode.None)
       }
       this.Cover()
-      if (this.headingMoving && this.rigActive && this.cell.rig.isListFlight) {
+      if (this.headingMoving && this.rigActive && (this.cell.rig.hasTagNoteFlight || (this.cell.rig.isListFlight && this.cell.rig.hasMovingFooter))) {
         Stack({ alignContent: Alignment.TopStart }) {
           if (this.ink.tags) {
             GalleryCard({ gallery: this.gallery, flying: this.ink, rigTags: this.cell.rig.tags })
@@ -973,31 +990,20 @@ export struct GalleryFeedCard {
           }
         }
         .width(this.ink.metaWidth)
-        .height((this.ink.surfaceHeight ?? 0) + this.captionGap())
-        .padding({ top: this.captionGap() })
+        .height(this.ink.surfaceHeight ?? 0)
         .backgroundColor(this.cardColor())
         .opacity(this.ink.tile + this.ink.list)
-        .position({ x: this.ink.metaX, y: this.ink.metaY - this.captionGap() })
+        .position({ x: this.ink.metaX, y: this.ink.metaY })
         .hitTestBehavior(HitTestMode.None)
       } else if (this.simple()) {
         Stack({ alignContent: Alignment.TopStart }) {
-          GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
+          GallerySimpleCard({ gallery: this.gallery, captionOnly: true, viewedTime: this.cell.viewedTime, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
         }
           .width(Math.max(0, this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth))
-          .backgroundColor(this.cell.inMotion && !this.selected() ?
-            $r('sys.color.ohos_id_color_sub_background') : Color.Transparent)
+          .backgroundColor(Color.Transparent)
           .position(this.rigActive ? { x: this.cell.rig.staticCaption.baseX, y: this.cell.rig.staticCaption.baseY } :
             { x: this.ink.metaX, y: this.ink.metaY })
           .attributeModifier(this.rigActive ? this.cell.rig.staticCaption : undefined)
-        if (this.rigActive) {
-          Column()
-            .width(this.cell.rig.hostW)
-            .height(ThemeConstants.SIMPLE_DIVIDER)
-            .backgroundColor(ThemeConstants.DIVIDER)
-            .position({ x: 0, y: 0 })
-            .attributeModifier(this.cell.rig.divider)
-            .hitTestBehavior(HitTestMode.None)
-        }
       } else if (!isFeedOverlay(this.cardMode)) {
         Stack({ alignContent: Alignment.TopStart }) {
           FeedCaption({ available: this.rigActive ? this.cell.rig.staticCaptionW : this.ink.metaWidth,
@@ -1025,15 +1031,24 @@ export struct GalleryFeedCard {
           }
         }
         .opacity(!this.rigActive && this.headingMoving ? this.ink.tile : 1)
-        .padding({ top: this.rigActive ? 0 : this.captionGap() })
+        .padding({ top: 0 })
         .width(this.rigActive ? this.cell.rig.staticCaptionW : this.ink.metaWidth)
         .constraintSize({ minHeight: !this.rigActive && this.sideCaption() ? this.cell.box.coverHeight : 0 })
-        .backgroundColor(!this.rigActive && this.splitSurface() ? this.cardColor() : Color.Transparent)
-        // Only the outer card clips. A sized caption parent feeds its
-        // transient remaining height back into the natural size (r28).
+        .backgroundColor(Color.Transparent)
+        // Only the backing captionSurface paints the card bottom and top gap;
+        // staticCaption always anchors at the real content origin (metaX, metaY).
         .position(this.rigActive ? { x: this.cell.rig.staticCaption.baseX, y: this.cell.rig.staticCaption.baseY } :
-          { x: this.ink.metaX, y: this.ink.metaY - this.captionGap() })
+          { x: this.ink.metaX, y: this.ink.metaY })
         .attributeModifier(this.rigActive ? this.cell.rig.staticCaption : undefined)
+      }
+      if (this.rigActive || this.simple()) {
+        Column()
+          .width(this.rigActive ? this.cell.rig.hostW : this.cell.box.width)
+          .height(ThemeConstants.SIMPLE_DIVIDER)
+          .backgroundColor(ThemeConstants.DIVIDER)
+          .position({ x: 0, y: 0 })
+          .attributeModifier(this.cell.rig.divider)
+          .hitTestBehavior(HitTestMode.None)
       }
       if (this.headingMoving) {
         if (this.rigActive) {
@@ -1064,11 +1079,11 @@ export struct GalleryFeedCard {
     }
     .width(this.rigActive ? this.cell.rig.hostW : this.cell.box.width)
     .height(this.rigActive ? this.cell.rig.hostH : this.paintedHeight())
-    .backgroundColor(this.rigActive || this.wall() || this.splitSurface() ? Color.Transparent : this.cardColor())
-    .border({ width: { bottom: !this.rigActive && this.simple() ? ThemeConstants.SIMPLE_DIVIDER : 0 }, color: ThemeConstants.DIVIDER })
+    .backgroundColor(Color.Transparent)
+    .border({ width: 0 })
     .id(this.grid() ? this.keyForWork() + ':body' : this.source())
-    .borderRadius(this.rigActive ? 0 : this.radius())
-    .clip(!this.rigActive)
+    .borderRadius(0)
+    .clip(false)
     .visibility(!this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
   }
 }

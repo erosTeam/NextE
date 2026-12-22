@@ -93,6 +93,7 @@ export struct PullRefreshGridScaffold {
   // Pinch = ONE proportional notch per gesture (commit once). Stores the raw scaled width — never snapped
   // to a column boundary, so it adapts across screen sizes. pinchStartCols only gates the toast.
   private pinchStartW: number = 0;
+  private pinchStartRawOverride: number = 0;
   private pinchStartCols: number = 0;
   private pinchCommitted: boolean = false;
   private pinchAnchor: PinchAnchorState = new PinchAnchorState();
@@ -139,6 +140,9 @@ export struct PullRefreshGridScaffold {
   // Cover-part w/h ratio at a gallery index (the part the fingers press on). Grid cards always crop
   // the cover into GALLERY_GRID_COVER_RATIO; the callback lets the list body declare that explicitly.
   @Event coverRatioAt?: (index: number) => number;
+  @Event onBeforePinchColumnChange?: () => void;
+  @Event onAfterPinchColumnChange?: () => void;
+  @Event onPinchCancel?: () => void;
 
   @Local private nativeSpringEdges: number = EffectEdge.START | EffectEdge.END
 
@@ -200,6 +204,9 @@ export struct PullRefreshGridScaffold {
       .gesture(
         PinchGesture({ fingers: 2 })
           .onActionStart((event: GestureEvent) => {
+            this.pinchStartRawOverride = this.pinchModeKey.length > 0
+              ? this.listMode.overrideWidthFor(this.pinchModeKey)
+              : 0
             this.pinchStartW = this.effectiveMinWidth()
             this.pinchStartCols = this.currentColumns()
             this.pinchCommitted = false
@@ -211,6 +218,15 @@ export struct PullRefreshGridScaffold {
           .onActionEnd(() => {
             if (this.pinchModeKey.length > 0) {
               ListModeSettings.setColumnWidth(this.ctx(), this.pinchModeKey, this.effectiveMinWidth())
+            }
+            this.pinchCommitted = false
+          })
+          .onActionCancel(() => {
+            if (this.pinchModeKey.length > 0) {
+              this.listMode.setWidthFor(this.pinchModeKey, this.pinchStartRawOverride)
+            }
+            if (this.onPinchCancel) {
+              this.onPinchCancel()
             }
             this.pinchCommitted = false
           }),
@@ -306,6 +322,9 @@ export struct PullRefreshGridScaffold {
     }
     if (cols !== this.pinchStartCols) {
       this.pinchCommitted = true
+      if (this.onBeforePinchColumnChange) {
+        this.onBeforePinchColumnChange()
+      }
       // Actual cross-column pinch shares the menu's Koma motion controller (capture -> apply ->
       // single anchor correction -> plan/play). The pre-threshold width updates above stay direct
       // so the grid follows the fingers before the threshold; pages without a bound controller
@@ -313,6 +332,9 @@ export struct PullRefreshGridScaffold {
       if (!this.runSharedPinchColumnChange(next, cols > this.pinchStartCols)) {
         this.listMode.setWidthFor(this.pinchModeKey, next)
         this.beginPinchAnchorCorrection(cols > this.pinchStartCols)
+      }
+      if (this.onAfterPinchColumnChange) {
+        this.onAfterPinchColumnChange()
       }
       this.getUIContext()
         .getPromptAction()

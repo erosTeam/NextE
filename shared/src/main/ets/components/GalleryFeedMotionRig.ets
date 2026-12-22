@@ -1,7 +1,18 @@
 import { AttributeUpdater, ColorMetrics, RectShape } from '@kit.ArkUI'
 import { ThemeConstants as T } from '../theme/ThemeConstants'
 import { isFeedOverlay, isFeedRow, ListMode } from '../state/ListModeState'
-import { CaptionField, CaptionRun, FeedBox, FeedInk, feedInk } from '../state/GalleryFeedPlane'
+import {
+  CaptionField,
+  CaptionRun,
+  FeedBox,
+  FeedInk,
+  feedBoxIsContain,
+  feedInk,
+  feedModeUsesLetterbox,
+  modeCaptionCorners,
+  modeCoverCorners,
+  modeThumbRadius,
+} from '../state/GalleryFeedPlane'
 import { CATEGORY_BADGE_TEXT_ANGLE } from './GalleryCategoryCornerBadge'
 
 export interface RgbaColor {
@@ -100,46 +111,28 @@ function buildRectShape(spec: ClipRectSpec): RectShape {
   return shape
 }
 
-export function computeCoverCorners(ink: FeedInk, grid: boolean, mode: string = ''): ClipRectSpec {
-  const movingEdge = ink.regular > 0 && (ink.list > 0 || ink.simple > 0)
-  if (movingEdge) {
-    const simple = T.THUMB_RADIUS * ink.simple
-    const left = T.RADIUS_MD * ink.list
-    const top = T.RADIUS_CARD * ink.regular
-    return {
-      width: 0,
-      height: 0,
-      topLeft: left + top + simple,
-      topRight: top + simple,
-      bottomLeft: left + simple,
-      bottomRight: simple,
-    }
+export function computeCoverCorners(ink: FeedInk, _grid: boolean, mode: string = ''): ClipRectSpec {
+  const c = ink.coverCorners ?? modeCoverCorners(mode)
+  return {
+    width: 0,
+    height: 0,
+    topLeft: c[0],
+    topRight: c[1],
+    bottomLeft: c[2],
+    bottomRight: c[3],
   }
-  if (mode === ListMode.COVER_WALL) {
-    const r = T.GALLERY_GRID_CARD_RADIUS
-    return { width: 0, height: 0, topLeft: r, topRight: r, bottomLeft: r, bottomRight: r }
-  }
-  if (mode === ListMode.WATERFALL_COMPACT) {
-    const r = T.RADIUS_CARD
-    return { width: 0, height: 0, topLeft: r, topRight: r, bottomLeft: r, bottomRight: r }
-  }
-  if (mode === ListMode.SIMPLE_LIST) {
-    return { width: 0, height: 0, topLeft: 0, topRight: 0, bottomLeft: 0, bottomRight: 0 }
-  }
-  if (mode === ListMode.LIST) {
-    const r = T.RADIUS_MD
-    return { width: 0, height: 0, topLeft: r, topRight: 0, bottomLeft: r, bottomRight: 0 }
-  }
-  const top = grid ? T.GALLERY_GRID_CARD_RADIUS : T.RADIUS_CARD
-  return { width: 0, height: 0, topLeft: top, topRight: top, bottomLeft: 0, bottomRight: 0 }
 }
 
-export function computeCaptionCorners(ink: FeedInk): ClipRectSpec {
-  const topRight = T.RADIUS_MD * ink.list
-  const gridPortion = Math.max(0, ink.tile - ink.regular)
-  const bottomLeft = T.RADIUS_CARD * ink.regular + gridPortion * T.GALLERY_GRID_CARD_RADIUS
-  const bottomRight = T.RADIUS_MD * ink.list + T.RADIUS_CARD * ink.regular + gridPortion * T.GALLERY_GRID_CARD_RADIUS
-  return { width: 0, height: 0, topLeft: 0, topRight, bottomLeft, bottomRight }
+export function computeCaptionCorners(ink: FeedInk, mode: string = ''): ClipRectSpec {
+  const c = ink.captionCorners ?? modeCaptionCorners(mode)
+  return {
+    width: 0,
+    height: 0,
+    topLeft: c[0],
+    topRight: c[1],
+    bottomLeft: c[2],
+    bottomRight: c[3],
+  }
 }
 
 /**
@@ -263,6 +256,13 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
 
   setClipRect(spec: ClipRectSpec): void {
     this.clearClip = false
+    if (this.pushed && this.hasClip && this.clipSpec &&
+      Math.abs(this.clipSpec.width - spec.width) < 1e-3 &&
+      Math.abs(this.clipSpec.height - spec.height) < 1e-3 &&
+      Math.abs(this.clipSpec.topLeft - spec.topLeft) < 1e-3 &&
+      Math.abs(this.clipSpec.topRight - spec.topRight) < 1e-3 &&
+      Math.abs(this.clipSpec.bottomLeft - spec.bottomLeft) < 1e-3 &&
+      Math.abs(this.clipSpec.bottomRight - spec.bottomRight) < 1e-3) return
     this.hasClip = true
     this.clipSpec = spec
     const attr = this.attribute
@@ -272,14 +272,14 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     }
   }
 
-  reset(): void {
+  reset(keepClip: boolean = false): void {
     const attr = this.attribute
     if (attr && this.attached) {
       if (this.hasTx) attr.translate({ x: 0, y: 0 })
       if (this.hasScale) attr.scale({ x: 1, y: 1, centerX: this.centerX, centerY: this.centerY })
       if (this.hasRotate) attr.rotate({ angle: 0 })
       if (this.hasOpacity) attr.opacity(1)
-      if (this.hasClip) attr.clipShape(undefined)
+      if (!keepClip && this.hasClip) attr.clipShape(undefined)
     }
     this.baseX = 0
     this.baseY = 0
@@ -297,9 +297,11 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     this.alpha = 1
     this.hasBg = false
     this.bg = undefined
-    this.hasClip = false
-    this.clipSpec = undefined
-    this.clearClip = false
+    if (!keepClip) {
+      this.hasClip = false
+      this.clipSpec = undefined
+      this.clearClip = false
+    }
     this.pushed = false
   }
 }
@@ -476,6 +478,7 @@ export class FeedCardRig {
   baseMetaW: number = 0
   baseMetaH: number = 0
   staticCaptionW: number = 0
+  compactOverlayW: number = 0
   baseTitleW: number = 0
   baseTitleSize: number = T.FONT_SIZE_BODY
   baseTitleLine: number = 0
@@ -495,12 +498,14 @@ export class FeedCardRig {
   pagesTextH: number = 0
   hasFav: boolean = false
   hasStar: boolean = false
+  keepLetterbox: boolean = false
   hasSelected: boolean = false
   isWall: boolean = false
   isGrid: boolean = false
   isSimple: boolean = false
   isRow: boolean = false
   isListFlight: boolean = false
+  hasTagNoteFlight: boolean = false
   hasMovingFooter: boolean = false
   cardBgResource: ResourceColor = $r('app.color.card_background')
   palette: FeedRigPalette = {}
@@ -510,6 +515,7 @@ export class FeedCardRig {
   readonly thumbClip: FeedCommonUpdater = new FeedCommonUpdater()
   readonly image: FeedCommonUpdater = new FeedCommonUpdater()
   readonly cachedImage: FeedCommonUpdater = new FeedCommonUpdater()
+  readonly coverBg: FeedCommonUpdater = new FeedCommonUpdater()
   readonly coverOverlay: FeedCommonUpdater = new FeedCommonUpdater()
   readonly badge: FeedCommonUpdater = new FeedCommonUpdater()
   readonly coverCount: FeedCommonUpdater = new FeedCommonUpdater()
@@ -614,6 +620,9 @@ export class FeedCardRig {
     this.isSimple = mode === ListMode.SIMPLE_LIST
     this.isRow = isFeedRow(mode)
     this.isListFlight = (si.list > 0 || ei.list > 0)
+    this.hasTagNoteFlight = (start.mode === ListMode.LIST && end.mode === ListMode.WATERFALL) ||
+      (start.mode === ListMode.WATERFALL && end.mode === ListMode.LIST) ||
+      (this.isListFlight && !!(si.tags?.length || ei.tags?.length || si.note || ei.note))
     const sameModeWidthChange = !this.isListFlight && !this.isSimple && !isFeedOverlay(mode) &&
       start.mode === end.mode && si.simple === 0 && ei.simple === 0 &&
       si.list === 0 && ei.list === 0 && Math.abs(si.metaWidth - ei.metaWidth) > 0.5
@@ -622,6 +631,10 @@ export class FeedCardRig {
     // caption at the destination width so right-aligned category/date neither
     // bleeds onto the neighbor nor snaps back when progressive settle releases.
     const nextStaticCaptionW = sameModeWidthChange ? ei.metaWidth : peakMetaW
+    const peakCoverW = Math.max(start.coverWidth, end.coverWidth)
+    const peakCoverH = Math.max(start.coverHeight, end.coverHeight)
+    const nextCompactOverlayW = mode === ListMode.WATERFALL_COMPACT ?
+      (end.mode === ListMode.WATERFALL_COMPACT ? end.coverWidth : start.coverWidth) : peakCoverW
     const shapeChanged = !reuseExtents || prevShapeKey !== nextShapeKey || prevRigMode !== mode
     this.hasMovingFooter = !!(si.pages || ei.pages) &&
       ((!this.isRow && (si.simple > 0 || ei.simple > 0)) || this.isListFlight)
@@ -633,6 +646,8 @@ export class FeedCardRig {
     this.pagesTextW = metrics.pagesWidth
     this.pagesTextH = metrics.pagesHeight
     this.hasFav = !!(si.favorite || ei.favorite)
+    this.keepLetterbox = (feedModeUsesLetterbox(start.mode) && feedBoxIsContain(start)) ||
+      (feedModeUsesLetterbox(end.mode) && feedBoxIsContain(end))
     // Only a waterfall end that really shows a star owns the single glyph. A list
     // or simple row always carries the five-star cluster, whatever the rating is.
     this.hasStar = starEnds ?? !!((si.rating && si.regular > 0) || (ei.rating && ei.regular > 0))
@@ -641,8 +656,6 @@ export class FeedCardRig {
     const peakHostH = Math.max(start.height, end.height,
       this.isListFlight ? Math.max(start.coverHeight, end.coverHeight,
         (si.metaY + (si.surfaceHeight ?? 0)), (ei.metaY + (ei.surfaceHeight ?? 0))) : 0)
-    const peakCoverW = Math.max(start.coverWidth, end.coverWidth)
-    const peakCoverH = Math.max(start.coverHeight, end.coverHeight)
     const peakMetaH = Math.max(
       this.isListFlight ? Math.max(si.surfaceHeight ?? 0, ei.surfaceHeight ?? 0) : 0,
       start.height - start.textY, end.height - end.textY) + T.SPACE_SM
@@ -658,6 +671,7 @@ export class FeedCardRig {
       this.baseMetaW = peakMetaW
       this.baseMetaH = peakMetaH
       this.staticCaptionW = nextStaticCaptionW
+      this.compactOverlayW = nextCompactOverlayW
       this.baseTitleW = Math.max(si.width, ei.width, 1)
       this.baseTitleSize = Math.max(si.size, ei.size, 1)
       this.baseTitleLine = Math.max(si.line, ei.line, 0)
@@ -679,6 +693,7 @@ export class FeedCardRig {
       this.baseMetaW = Math.max(this.baseMetaW, peakMetaW)
       this.baseMetaH = Math.max(this.baseMetaH, peakMetaH)
       this.staticCaptionW = Math.max(this.staticCaptionW, nextStaticCaptionW)
+      this.compactOverlayW = nextCompactOverlayW
     }
 
     const runCount = Math.max(si.runs?.length ?? 0, ei.runs?.length ?? 0)
@@ -700,14 +715,13 @@ export class FeedCardRig {
       this.cover.setBase(start.insetX, start.insetY)
       const startGap = !this.isRow ? Math.max(0, start.textY - start.coverHeight - start.insetY) : 0
       this.captionSurface.setBase(si.metaX, si.metaY - startGap)
-      this.staticCaption.setBase(si.metaX, si.metaY - startGap)
+      this.staticCaption.setBase(si.metaX, si.metaY)
     }
     if (shapeChanged) {
-      const startGap = !this.isRow ? Math.max(0, start.textY - start.coverHeight - start.insetY) : 0
-      if (si.note) this.note.setBase(si.note.x - si.metaX, si.note.y - si.metaY + startGap)
+      if (si.note) this.note.setBase(si.note.x - si.metaX, si.note.y - si.metaY)
       if (si.tags) {
         for (let i = 0; i < si.tags.length && i < this.tags.length; i++) {
-          this.tags[i].setBase(si.tags[i].x - si.metaX, si.tags[i].y - si.metaY + startGap)
+          this.tags[i].setBase(si.tags[i].x - si.metaX, si.tags[i].y - si.metaY)
         }
       }
       if (si.date) this.date.setBase(si.date.x, si.date.y)
@@ -756,26 +770,25 @@ export class FeedCardRig {
     if (!this.active) return
 
     // 2. Cover box: translate + exact 4-corner clipShape + backing color.
-    const movingEdge = travelling && ink.regular > 0 && (ink.list > 0 || ink.simple > 0)
     const coverCorners = computeCoverCorners(ink, this.isGrid, this.rigMode)
     coverCorners.width = box.coverWidth
     coverCorners.height = box.coverHeight
     this.cover.setTranslate(box.insetX, box.insetY)
     this.cover.setClipRect(coverCorners)
-    if (movingEdge && ink.simple > 0 && !this.hasSelected) {
-      const hex = mixRgbaHex({ r: 0, g: 0, b: 0, a: 0 }, this.palette.card, 1 - ink.simple)
-      this.cover.setBackgroundColor(hex ?? Color.Transparent)
-    } else if (this.isWall) {
-      this.cover.setBackgroundColor(Color.Transparent)
-    } else if (this.isSimple) {
-      this.cover.setBackgroundColor(this.hasSelected ? this.cardBgResource : Color.Transparent)
-    } else {
+    const solidBackingAlpha = clampUnit(1 - ink.simple - (ink.wall ?? 0))
+    if (this.hasSelected) {
       this.cover.setBackgroundColor(this.cardBgResource)
+    } else if (solidBackingAlpha <= 0) {
+      this.cover.setBackgroundColor(Color.Transparent)
+    } else if (solidBackingAlpha >= 1) {
+      this.cover.setBackgroundColor(this.palette.card ? (mixRgbaHex(this.palette.card, this.palette.card, 1) ?? this.cardBgResource) : this.cardBgResource)
+    } else {
+      const hex = mixRgbaHex({ r: 0, g: 0, b: 0, a: 0 }, this.palette.card, solidBackingAlpha)
+      this.cover.setBackgroundColor(hex ?? this.cardBgResource)
     }
 
     // 3. Inner thumbnail clip + uniform bitmap scaling (center-aligned inside maxCoverW x maxCoverH).
-    const thumbRadius = this.isWall ? T.GALLERY_GRID_CARD_RADIUS :
-      this.rigMode === ListMode.LIST ? 0 : T.THUMB_RADIUS * (1 - ink.list)
+    const thumbRadius = ink.thumbRadius ?? modeThumbRadius(this.rigMode)
     this.thumbClip.setClipRect({
       width: box.coverWidth,
       height: box.coverHeight,
@@ -793,6 +806,12 @@ export class FeedCardRig {
     this.cachedImage.setTranslate(imgTx, imgTy)
     this.cachedImage.setScale(imgSx, imgSy, '50%', '50%')
     this.coverOverlay.setTranslate(imgTx, imgTy)
+    const bgSx = this.maxCoverW > 0 ? box.coverWidth / this.maxCoverW : 1
+    const bgSy = this.maxCoverH > 0 ? box.coverHeight / this.maxCoverH : 1
+    const bgAlpha = ink.letterboxAlpha ?? (feedModeUsesLetterbox(box.mode) && feedBoxIsContain(box) ? 1 : 0)
+    this.coverBg.setTranslate(imgTx, imgTy)
+    this.coverBg.setScale(bgSx, bgSy, '50%', '50%')
+    this.coverBg.setOpacity(bgAlpha)
 
     // 4. Cover-attached badges & compact overlay track cover right/bottom edges.
     if (!this.isRow) {
@@ -804,23 +823,31 @@ export class FeedCardRig {
     }
     if (this.rigMode === ListMode.WATERFALL_COMPACT) {
       this.compactOverlay.setTranslate(0, box.coverHeight - this.maxCoverH)
+      this.compactOverlay.setOpacity(clampUnit(ink.compact ?? (box.mode === ListMode.WATERFALL_COMPACT ? 1 : 0)))
     }
 
     // 5. Caption backing surface & static caption subtree (never remeasured per frame).
+    // staticCaption ALWAYS anchors at real content origin (metaX, metaY) with padding.top === 0.
+    // Only the backing captionSurface extends upward by `gap`, eliminating the 4vp/8vp settle drop.
     const gap = !this.isRow ? Math.max(0, box.textY - box.coverHeight - box.insetY) : 0
+    const capAlpha = clampUnit(ink.tile + ink.list)
+    const divScale = this.hostW > 0 ? box.width / this.hostW : 1
+    this.divider.setTranslate(0, box.height - T.SIMPLE_DIVIDER)
+    this.divider.setScale(divScale, 1, '0%', '0%')
+    this.divider.setOpacity(clampUnit(ink.simple))
     if (this.isListFlight) {
-      const capH = (ink.surfaceHeight ?? 0) + gap
+      const capH = Math.max(0.1, (ink.surfaceHeight ?? (box.height - ink.metaY)) + gap)
       const capW = Math.max(0.1, ink.metaWidth)
-      const capCorners = computeCaptionCorners(ink)
+      const capCorners = computeCaptionCorners(ink, this.rigMode)
       capCorners.width = capW
       capCorners.height = capH
       this.captionSurface.setTranslate(ink.metaX, ink.metaY - gap)
       this.captionSurface.setClipRect(capCorners)
-      this.captionSurface.setOpacity(ink.tile + ink.list)
-      this.staticCaption.setTranslate(ink.metaX, ink.metaY - gap)
+      this.captionSurface.setOpacity(capAlpha)
+      this.staticCaption.setTranslate(ink.metaX, ink.metaY)
       this.staticCaption.setOpacity(1)
       if (ink.note) {
-        this.note.setTranslate(ink.note.x - ink.metaX, ink.note.y - ink.metaY + gap)
+        this.note.setTranslate(ink.note.x - ink.metaX, ink.note.y - ink.metaY)
         this.note.setOpacity(ink.note.alpha)
         const noteHex = mixRgbaHex(this.palette.fontSecondary, this.palette.fontEmphasize, ink.list)
         if (noteHex) this.note.setFontColor(noteHex)
@@ -828,22 +855,26 @@ export class FeedCardRig {
       if (ink.tags) {
         for (let i = 0; i < ink.tags.length && i < this.tags.length; i++) {
           const chip = ink.tags[i]
-          this.tags[i].setTranslate(chip.x - ink.metaX, chip.y - ink.metaY + gap)
+          this.tags[i].setTranslate(chip.x - ink.metaX, chip.y - ink.metaY)
           this.tags[i].setOpacity(chip.alpha)
         }
       }
     } else if (this.isSimple) {
       this.staticCaption.setTranslate(ink.metaX, ink.metaY)
-      const divScale = this.hostW > 0 ? box.width / this.hostW : 1
-      this.divider.setTranslate(0, box.height - T.SIMPLE_DIVIDER)
-      this.divider.setScale(divScale, 1, '0%', '0%')
+      this.staticCaption.setOpacity(clampUnit(ink.simple))
+      const capCorners = computeCaptionCorners(ink, this.rigMode)
+      capCorners.width = Math.max(0.1, ink.metaWidth)
+      capCorners.height = Math.max(0.1, box.height - ink.metaY + gap)
+      this.captionSurface.setTranslate(ink.metaX, ink.metaY - gap)
+      this.captionSurface.setClipRect(capCorners)
+      this.captionSurface.setOpacity(capAlpha)
     } else if (!isFeedOverlay(this.rigMode)) {
-      this.staticCaption.setTranslate(ink.metaX, ink.metaY - gap)
+      this.staticCaption.setTranslate(ink.metaX, ink.metaY)
       const crossRest = !travelling && this.rigMode !== box.mode
       this.staticCaption.setOpacity(travelling ? ink.tile : (crossRest ? 0 : 1))
-      const capH = Math.max(box.height - (ink.metaY - gap), this.isRow ? box.coverHeight : 0)
+      const capH = Math.max(0.1, box.height - (ink.metaY - gap), this.isRow ? box.coverHeight : 0)
       const capW = Math.max(0.1, ink.metaWidth)
-      const capCorners = computeCaptionCorners(ink)
+      const capCorners = computeCaptionCorners(ink, this.rigMode)
       capCorners.width = capW
       capCorners.height = capH
       this.captionSurface.setTranslate(ink.metaX, ink.metaY - gap)
@@ -955,21 +986,83 @@ export class FeedCardRig {
     }
   }
 
-  reset(): void {
+  applyRest(box: FeedBox, selected: boolean, cardBg: ResourceColor): void {
     this.active = false
-    this.liveBox = undefined
-    this.rigMode = ''
+    this.liveBox = box
+    this.rigMode = box.mode
+    this.isWall = box.mode === ListMode.COVER_WALL
+    this.isGrid = box.mode === ListMode.GRID
+    this.isSimple = box.mode === ListMode.SIMPLE_LIST
+    this.isRow = isFeedRow(box.mode)
+    this.isListFlight = false
+    this.hasTagNoteFlight = false
+    this.hasSelected = selected
+    this.cardBgResource = cardBg
+    const cc = modeCoverCorners(box.mode)
+    this.cover.setBase(box.insetX, box.insetY)
+    this.cover.setTranslate(box.insetX, box.insetY)
+    this.cover.setClipRect({
+      width: box.coverWidth,
+      height: box.coverHeight,
+      topLeft: cc[0], topRight: cc[1], bottomLeft: cc[2], bottomRight: cc[3],
+    })
+    this.cover.setBackgroundColor(selected ? cardBg : (this.isWall || this.isSimple ? Color.Transparent : cardBg))
+    const tr = modeThumbRadius(box.mode)
+    this.thumbClip.setClipRect({
+      width: box.coverWidth,
+      height: box.coverHeight,
+      topLeft: tr, topRight: tr, bottomLeft: tr, bottomRight: tr,
+    })
+    this.image.setTranslate(0, 0)
+    this.image.setScale(1, 1, '50%', '50%')
+    this.cachedImage.setTranslate(0, 0)
+    this.cachedImage.setScale(1, 1, '50%', '50%')
+    this.coverOverlay.setTranslate(0, 0)
+    this.coverBg.setTranslate(0, 0)
+    this.coverBg.setScale(1, 1, '50%', '50%')
+    this.coverBg.setOpacity(feedModeUsesLetterbox(box.mode) && feedBoxIsContain(box) ? 1 : 0)
+    this.badge.setTranslate(0, 0)
+    this.badge.setOpacity(1)
+    this.coverCount.setTranslate(0, 0)
+    this.coverCount.setOpacity(1)
+    this.compactOverlay.setTranslate(0, 0)
+    this.compactOverlay.setOpacity(1)
+    const gap = !this.isRow ? Math.max(0, box.textY - box.coverHeight - box.insetY) : 0
+    const metaW = box.width - box.textX - (this.isSimple ? box.insetX : 0)
+    const capH = Math.max(0.1, box.height - (box.textY - gap), this.isRow ? box.coverHeight : 0)
+    const capC = modeCaptionCorners(box.mode)
+    this.captionSurface.setBase(box.textX, box.textY - gap)
+    this.captionSurface.setTranslate(box.textX, box.textY - gap)
+    this.captionSurface.setClipRect({
+      width: Math.max(0.1, metaW), height: capH,
+      topLeft: capC[0], topRight: capC[1], bottomLeft: capC[2], bottomRight: capC[3],
+    })
+    this.captionSurface.setOpacity(this.isSimple || isFeedOverlay(box.mode) ? 0 : 1)
+    this.staticCaption.setBase(box.textX, box.textY)
+    this.staticCaption.setTranslate(box.textX, box.textY)
+    this.staticCaption.setOpacity(1)
+    this.divider.setTranslate(0, box.height - T.SIMPLE_DIVIDER)
+    this.divider.setScale(1, 1, '0%', '0%')
+    this.divider.setOpacity(this.isSimple ? 1 : 0)
+  }
+
+  reset(restBox?: FeedBox): void {
+    this.active = false
+    this.liveBox = restBox
+    this.rigMode = restBox ? restBox.mode : ''
     this.shapeKey = ''
     this.host.reset()
-    this.cover.reset()
-    this.thumbClip.reset()
+    // Keep permanent clipShape on cover / thumbClip / captionSurface (never write clipShape(undefined)).
+    this.cover.reset(true)
+    this.thumbClip.reset(true)
     this.image.reset()
     this.cachedImage.reset()
+    this.coverBg.reset()
     this.coverOverlay.reset()
     this.badge.reset()
     this.coverCount.reset()
     this.compactOverlay.reset()
-    this.captionSurface.reset()
+    this.captionSurface.reset(true)
     this.staticCaption.reset()
     this.divider.reset()
     this.note.reset()
@@ -987,5 +1080,8 @@ export class FeedCardRig {
     this.title.reset()
     for (const u of this.titleRuns) u.reset()
     for (const u of this.tags) u.reset()
+    if (restBox) {
+      this.applyRest(restBox, this.hasSelected, this.cardBgResource)
+    }
   }
 }

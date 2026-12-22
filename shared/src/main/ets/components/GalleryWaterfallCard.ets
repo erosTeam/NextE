@@ -433,7 +433,6 @@ export struct GalleryWaterfallCard {
       GalleryCategoryCornerBadge({
         category: this.gallery.category,
         translated: this.gallery.translated,
-        topRightRadius: ThemeConstants.RADIUS_CARD,
       })
         .translate({ x: this.reorder.edgeOffset(this.reorderKey, false) })
         .position({ right: 0, top: 0 })
@@ -475,7 +474,6 @@ export struct GalleryWaterfallCard {
         GalleryCategoryCornerBadge({
           category: this.gallery.category,
           translated: this.gallery.translated,
-          topRightRadius: ThemeConstants.RADIUS_CARD,
         })
           .translate({ x: this.reorder.edgeOffset(this.reorderKey, false) })
         Row({ space: ThemeConstants.SPACE_XS }) {

@@ -275,7 +275,7 @@ export struct GalleryCard {
           .onClick(() => {
             connectSearchAction().publishUploader(this.gallery.displayUploader())
           })
-      } else if (!this.gallery.hasFavoriteUploaderLookup() && this.gallery.favNote.length === 0) {
+      } else if (this.gallery.favNote.length === 0) {
         Text('')
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .width('100%')
@@ -440,6 +440,7 @@ export struct GalleryCard {
     }
     .width('100%')
     .borderRadius(ThemeConstants.RADIUS_MD)
+    .clip(true)
     .backgroundColor(
       this.selected
         ? $r('app.color.navigation_item_selected')

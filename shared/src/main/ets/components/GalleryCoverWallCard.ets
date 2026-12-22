@@ -82,6 +82,7 @@ export struct GalleryCoverWallCard {
     }
     .width('100%')
     .borderRadius(ThemeConstants.GALLERY_GRID_CARD_RADIUS)
+    .clip(true)
     .id(this.reorderKey.length > 0 ? `${this.reorderKey}:cover` : '')
     .attributeModifier(this.coverReorderModifier())
   }

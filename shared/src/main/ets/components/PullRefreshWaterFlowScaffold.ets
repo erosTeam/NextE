@@ -94,6 +94,7 @@ export struct PullRefreshWaterFlowScaffold {
   // Pinch = ONE proportional notch per gesture (commit once). Stores the raw scaled width — never snapped
   // to a column boundary, so it adapts across screen sizes. pinchStartCols only gates the toast.
   private pinchStartW: number = 0;
+  private pinchStartRawOverride: number = 0;
   private pinchStartCols: number = 0;
   private pinchCommitted: boolean = false;
   private pinchAnchor: PinchAnchorState = new PinchAnchorState();
@@ -217,6 +218,7 @@ export struct PullRefreshWaterFlowScaffold {
         PinchGesture({ fingers: 2 })
           .onActionStart((event: GestureEvent) => {
             if (this.pinchModeKey.length === 0) return
+            this.pinchStartRawOverride = this.listMode.overrideWidthFor(this.pinchModeKey)
             this.pinchStartW = this.effectiveMinWidth()
             this.pinchStartCols = this.currentColumns()
             this.pinchCommitted = false
@@ -232,6 +234,12 @@ export struct PullRefreshWaterFlowScaffold {
                 this.pinchModeKey,
                 this.effectiveMinWidth(),
               )
+            }
+            this.pinchCommitted = false
+          })
+          .onActionCancel(() => {
+            if (this.pinchModeKey.length > 0) {
+              this.listMode.setWidthFor(this.pinchModeKey, this.pinchStartRawOverride)
             }
             this.pinchCommitted = false
           }),
