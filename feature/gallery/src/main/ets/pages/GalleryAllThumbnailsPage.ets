@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit'
 import { HdsNavDestination } from '@kit.UIDesignKit'
 import { CustomContentDialog } from '@kit.ArkUI'
 import {
@@ -10,29 +11,49 @@ import {
   AllThumbnailsParams,
   connectNavStack,
   connectReaderOverlayNavigation,
-  PullRefreshGridScaffold,
+  PullRefresh,
   PullRefreshController,
+  LoadingFooter,
   AppStrings,
   ListMode,
+  ListModeSettings,
   immersiveTitleBarOpts,
   ReaderThumbnailTransitionCoordinator,
   PageJumpDialogContent,
   ThumbnailGridMotionController,
   ThumbnailGridRect,
   computeThumbGridRect,
+  computeThumbGridTotalHeight,
   connectListMode,
+  connectLayoutSafeArea,
+  LayoutSafeAreaState,
   ListModeState,
   galleryWaterfallColumnCount,
+  clampColumnWidth,
   THUMBNAIL_DEFAULT_LABEL_H,
-  THUMBNAIL_TILE_ASPECT,
 } from 'shared'
 import { AllThumbnailsViewModel } from '../viewmodel/AllThumbnailsViewModel'
 
+const THUMB_WINDOW_BUFFER_ROWS: number = 2
+const THUMB_FOOTER_RESERVE_H: number = 72
+
+interface WindowThumbEntry {
+  image: EhGalleryImage
+  index: number
+}
+
+function isDirectUserScroll(source: ScrollSource): boolean {
+  return source === ScrollSource.DRAG ||
+    source === ScrollSource.FLING ||
+    source === ScrollSource.OTHER_USER_INPUT ||
+    source === ScrollSource.SCROLL_BAR ||
+    source === ScrollSource.SCROLL_BAR_FLING
+}
+
 /**
- * Reusable full-thumbnail browsing surface. Its host owns the ViewModel, Scroller, refresh controller,
- * route shell, title actions, and sheets; this component only renders the existing paged grid and
- * forwards thumbnail activation. Keeping those owners outside lets another page mount the same surface
- * without duplicating navigation chrome or losing paging state when the surface is recomposed.
+ * Reusable full-thumbnail browsing surface. Uses the same windowed absolute Stack canvas and
+ * pinned `layoutCols` flight base as GalleryPreviewGrid so column-density pinches never suffer
+ * ArkUI Grid/LazyForEach single-frame phase skew, reverse-scale overshoot, or loading placeholders.
  */
 @ComponentV2
 export struct GalleryAllThumbnailsContent {
@@ -45,107 +66,268 @@ export struct GalleryAllThumbnailsContent {
   @Param transitionScope: string = '';
   @Event onOpen: (image: EhGalleryImage) => void = (_image: EhGalleryImage) => {};
   @Event onUserScroll?: () => void;
-  @Local thumbnailReloadToken: number = 0;
-  @Local gridMeasuredWidth: number = 0;
-  @Local motionEpoch: number = 0;
-  @Local listMode: ListModeState = connectListMode();
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local private listMode: ListModeState = connectListMode();
+  @Local private thumbnailReloadToken: number = 0;
+  @Local private measuredWidth: number = 0;
+  @Local private viewportHeight: number = 0;
+  @Local private scrollY: number = 0;
+  @Local private scrollEnabled: boolean = true;
+  @Local private nativeSpringEdges: number = EffectEdge.START | EffectEdge.END;
+  @Local private layoutCols: number = 0;
+  @Local private flightTargetCols: number = 0;
+  @Local private flightContainerH: number = 0;
+  @Local private motionEpoch: number = 0;
+  @Local private tileLabelH: number = THUMBNAIL_DEFAULT_LABEL_H;
+  private pinchStartW: number = 0;
+  private pinchStartRawOverride: number = 0;
+  private pinchStartCols: number = 0;
+  private pinchStartCenterY: number = 0;
+  private pinchCommitted: boolean = false;
+  private pendingTargetScrollY: number = -1;
   private thumbMotion: ThumbnailGridMotionController = new ThumbnailGridMotionController();
-
-  private currentCellWidth(): number {
-    if (this.gridMeasuredWidth <= 0) return 0
-    const overrideW: number = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
-    const minW: number = overrideW > 0 ? overrideW : ThemeConstants.PREVIEW_THUMB_MIN_W
-    const cols: number = galleryWaterfallColumnCount(
-      this.gridMeasuredWidth,
-      minW,
-      ThemeConstants.SPACE_SM,
-      ThemeConstants.SPACE_MD,
-    )
-    return computeThumbGridRect(
-      0,
-      this.gridMeasuredWidth,
-      ThemeConstants.SPACE_MD,
-      0,
-      ThemeConstants.SPACE_SM,
-      cols,
-      THUMBNAIL_DEFAULT_LABEL_H,
-    ).width
-  }
-
-  private armPredictedPinch(nextCols: number, gridWidth: number): void {
-    const ui = this.getUIContext()
-    const loaded: EhGalleryImage[] = this.vm.loadedImages()
-    const ids: string[] = loaded.map((img: EhGalleryImage): string => this.tileMotionId(img))
-    this.thumbMotion.capture(ui, ids)
-    const w: number = gridWidth > 0 ? gridWidth : this.gridMeasuredWidth
-    if (w <= 0 || nextCols <= 0) {
-      return
-    }
-    const oldRects: Map<string, ThumbnailGridRect> = new Map()
-    const predRects: Map<string, ThumbnailGridRect> = new Map()
-    const padX: number = ThemeConstants.SPACE_MD
-    const gap: number = ThemeConstants.SPACE_SM
-    const oldOverride: number = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
-    const oldMinW: number = oldOverride > 0 ? oldOverride : ThemeConstants.PREVIEW_THUMB_MIN_W
-    const oldCols: number = galleryWaterfallColumnCount(w, oldMinW, gap, padX)
-    let originY: number = NaN
-    let labelH: number = THUMBNAIL_DEFAULT_LABEL_H
-    // Measure visible oldRects and calibrate row-0 top origin & actual label height.
-    for (let i: number = 0; i < loaded.length; i++) {
-      const id: string = ids[i]
-      try {
-        const rect = ui.getComponentUtils().getRectangleById(id)
-        const rw: number = ui.px2vp(rect.size.width)
-        const rh: number = ui.px2vp(rect.size.height)
-        if (rw > 0 && rh > 0) {
-          const rx: number = ui.px2vp(rect.windowOffset.x)
-          const ry: number = ui.px2vp(rect.windowOffset.y)
-          oldRects.set(id, { x: rx, y: ry, width: rw, height: rh })
-          if (Number.isNaN(originY)) {
-            labelH = Math.max(0, rh - rw * THUMBNAIL_TILE_ASPECT)
-            const oldRow: number = Math.floor(i / Math.max(1, oldCols))
-            originY = ry - oldRow * (rh + gap)
-          }
-        }
-      } catch (_ignored) {
-        // Offscreen LazyForEach item; skip.
-      }
-    }
-    if (oldRects.size === 0 || Number.isNaN(originY)) {
-      return
-    }
-    for (let i: number = 0; i < loaded.length; i++) {
-      const id: string = ids[i]
-      if (!oldRects.has(id)) continue
-      const pred: ThumbnailGridRect = computeThumbGridRect(i, w, padX, 0, gap, nextCols, labelH)
-      predRects.set(id, { x: pred.x, y: originY + pred.y, width: pred.width, height: pred.height })
-    }
-    // Prepare fresh updaters in JS memory WITHOUT touching live attached attributes, then
-    // bump motionEpoch in the same synchronous JS turn as setWidthFor so ArkUI commits
-    // columnsTemplate, explicitWidth, and initial inverse transform atomically on T1#1.
-    const nextEpoch: number = this.motionEpoch + 1
-    this.thumbMotion.armForNextBuild(nextEpoch, oldRects, predRects)
-    this.motionEpoch = nextEpoch
-  }
 
   aboutToDisappear(): void {
     this.thumbMotion.reset()
+  }
+
+  private ctx(): common.UIAbilityContext {
+    return this.getUIContext().getHostContext() as common.UIAbilityContext
+  }
+
+  private topPadding(): number {
+    return this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT
+  }
+
+  private bottomPadding(): number {
+    return this.layout.bottomAvoidHeight + ThemeConstants.SPACE_XL
+  }
+
+  private gridWidth(): number {
+    return this.measuredWidth > 0 ? this.measuredWidth : 364
+  }
+
+  private effectiveMinWidth(): number {
+    const overrideW: number = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
+    return overrideW > 0 ? overrideW : ThemeConstants.PREVIEW_THUMB_MIN_W
+  }
+
+  private currentColumns(): number {
+    return galleryWaterfallColumnCount(
+      this.gridWidth(),
+      this.effectiveMinWidth(),
+      ThemeConstants.SPACE_SM,
+      ThemeConstants.SPACE_MD,
+    )
+  }
+
+  private activeLayoutCols(): number {
+    return this.layoutCols > 0 ? this.layoutCols : this.currentColumns()
   }
 
   private tileMotionId(img: EhGalleryImage): string {
     return `all-thumbs-motion-${this.transitionScope}-${img.page}`
   }
 
-  private loadedMotionIds(): string[] {
-    return this.vm.loadedImages().map((img: EhGalleryImage): string => this.tileMotionId(img))
+  private cellRect(index: number, cols: number): ThumbnailGridRect {
+    return computeThumbGridRect(
+      index,
+      this.gridWidth(),
+      ThemeConstants.SPACE_MD,
+      0,
+      ThemeConstants.SPACE_SM,
+      cols,
+      this.tileLabelH,
+    )
   }
 
-  private loadNextIfTailAppeared(index: number): void {
-    if (index < this.vm.itemCount - 1) {
+  private gridHeight(count: number, cols: number): number {
+    return computeThumbGridTotalHeight(
+      count,
+      this.gridWidth(),
+      ThemeConstants.SPACE_MD,
+      0,
+      ThemeConstants.SPACE_SM,
+      cols,
+      this.tileLabelH,
+    )
+  }
+
+  private totalContentHeight(): number {
+    const count: number = this.vm.itemCount
+    const activeH: number = this.flightContainerH > 0
+      ? this.flightContainerH
+      : this.gridHeight(count, this.activeLayoutCols())
+    return this.topPadding() + activeH + THUMB_FOOTER_RESERVE_H + this.bottomPadding()
+  }
+
+  private footerTopY(): number {
+    const count: number = this.vm.itemCount
+    const activeH: number = this.flightContainerH > 0
+      ? this.flightContainerH
+      : this.gridHeight(count, this.activeLayoutCols())
+    return this.topPadding() + activeH
+  }
+
+  private visibleRange(count: number, cols: number, viewY: number, viewH: number): number[] {
+    if (count <= 0) {
+      return [0, -1]
+    }
+    const safeCols: number = Math.max(1, cols)
+    const gap: number = ThemeConstants.SPACE_SM
+    const cell: ThumbnailGridRect = this.cellRect(0, safeCols)
+    const rowStride: number = Math.max(1, cell.height + gap)
+    const topPad: number = this.topPadding()
+    const relTop: number = Math.max(0, viewY - topPad)
+    const relBottom: number = Math.max(relTop, viewY + Math.max(viewH, 600) - topPad)
+    const firstRow: number = Math.max(0, Math.floor(relTop / rowStride) - THUMB_WINDOW_BUFFER_ROWS)
+    const lastRow: number = Math.ceil(relBottom / rowStride) + THUMB_WINDOW_BUFFER_ROWS
+    const start: number = Math.max(0, firstRow * safeCols)
+    const end: number = Math.min(count - 1, (lastRow + 1) * safeCols - 1)
+    return [start, end]
+  }
+
+  private windowedEntries(): WindowThumbEntry[] {
+    // Reading vm.itemCount subscribes @ComponentV2 to page loads/appends cleanly.
+    const count: number = this.vm.itemCount
+    if (count <= 0) {
+      return []
+    }
+    const baseRange: number[] = this.visibleRange(count, this.activeLayoutCols(), this.scrollY, this.viewportHeight)
+    let start: number = baseRange[0]
+    let end: number = baseRange[1]
+    if (this.flightTargetCols > 0) {
+      const targetY: number = this.pendingTargetScrollY >= 0 ? this.pendingTargetScrollY : this.scrollY
+      const targetRange: number[] = this.visibleRange(count, this.flightTargetCols, targetY, this.viewportHeight)
+      start = Math.min(start, targetRange[0])
+      end = Math.max(end, targetRange[1])
+    }
+    const items: EhGalleryImage[] = this.vm.dataSource.getAll()
+    const safeEnd: number = Math.min(end, items.length - 1)
+    const out: WindowThumbEntry[] = []
+    for (let i: number = start; i <= safeEnd; i++) {
+      out.push({ image: items[i], index: i })
+    }
+    return out
+  }
+
+  private maybeLoadNearTail(): void {
+    const count: number = this.vm.itemCount
+    if (count <= 0 || this.vm.loading || this.vm.error.length > 0 || !this.vm.hasMore()) {
       return
     }
-    if (!this.vm.loading && this.vm.error.length === 0 && this.vm.hasMore()) {
+    const range: number[] = this.visibleRange(count, this.activeLayoutCols(), this.scrollY, this.viewportHeight)
+    if (range[1] >= count - 1) {
       this.vm.loadNext()
+    }
+  }
+
+  private computeAnchoredTargetScrollY(baseCols: number, targetCols: number, count: number): number {
+    if (this.scrollY <= 0.5 || count <= 0) {
+      return 0
+    }
+    const topPad: number = this.topPadding()
+    const gap: number = ThemeConstants.SPACE_SM
+    const fingerY: number = this.pinchStartCenterY > 0 ? this.pinchStartCenterY : this.viewportHeight * 0.45
+    const baseCell: ThumbnailGridRect = this.cellRect(0, baseCols)
+    const rowStride: number = Math.max(1, baseCell.height + gap)
+    const relY: number = Math.max(0, this.scrollY + fingerY - topPad)
+    const anchorRow: number = Math.max(0, Math.floor(relY / rowStride))
+    const anchorIndex: number = Math.min(count - 1, anchorRow * Math.max(1, baseCols))
+    const baseAnchor: ThumbnailGridRect = this.cellRect(anchorIndex, baseCols)
+    const targetAnchor: ThumbnailGridRect = this.cellRect(anchorIndex, targetCols)
+    const frac: number = Math.max(0, Math.min(1, (this.scrollY + fingerY - topPad - baseAnchor.y) / Math.max(1, baseAnchor.height)))
+    const newTotalContentH: number = topPad + this.gridHeight(count, targetCols) + THUMB_FOOTER_RESERVE_H + this.bottomPadding()
+    const maxScroll: number = Math.max(0, newTotalContentH - Math.max(1, this.viewportHeight))
+    const rawTarget: number = topPad + targetAnchor.y + frac * targetAnchor.height - fingerY
+    return Math.max(0, Math.min(maxScroll, rawTarget))
+  }
+
+  private applyPinch(scale: number): void {
+    if (this.pinchCommitted || this.measuredWidth <= 0) {
+      return
+    }
+    const next: number = clampColumnWidth(this.pinchStartW * scale)
+    const cols: number = galleryWaterfallColumnCount(
+      this.gridWidth(),
+      next,
+      ThemeConstants.SPACE_SM,
+      ThemeConstants.SPACE_MD,
+    )
+    if (cols !== this.pinchStartCols) {
+      this.pinchCommitted = true
+      const baseCols: number = this.activeLayoutCols()
+      if (this.layoutCols <= 0) {
+        this.layoutCols = baseCols
+      }
+      const count: number = this.vm.itemCount
+      const targetScrollY: number = this.computeAnchoredTargetScrollY(baseCols, cols, count)
+      const scrollDelta: number = targetScrollY - this.scrollY
+      this.pendingTargetScrollY = targetScrollY
+      this.flightTargetCols = cols
+
+      // Collect the union of base and target windows so every incoming tile is already mounted
+      // during flight (zero dark loading spinners on 2->3).
+      const baseRange: number[] = this.visibleRange(count, baseCols, this.scrollY, this.viewportHeight)
+      const targetRange: number[] = this.visibleRange(count, cols, targetScrollY, this.viewportHeight)
+      const startIdx: number = Math.min(baseRange[0], targetRange[0])
+      const items: EhGalleryImage[] = this.vm.dataSource.getAll()
+      const endIdx: number = Math.min(Math.max(baseRange[1], targetRange[1]), items.length - 1)
+      const ids: string[] = []
+      const baseRects: Map<string, ThumbnailGridRect> = new Map()
+      const targetRects: Map<string, ThumbnailGridRect> = new Map()
+      for (let i: number = startIdx; i <= endIdx; i++) {
+        const img: EhGalleryImage = items[i]
+        const id: string = this.tileMotionId(img)
+        ids.push(id)
+        const baseR: ThumbnailGridRect = this.cellRect(i, baseCols)
+        const nextR: ThumbnailGridRect = this.cellRect(i, cols)
+        baseRects.set(id, baseR)
+        targetRects.set(id, {
+          x: nextR.x,
+          y: nextR.y - scrollDelta,
+          width: nextR.width,
+          height: nextR.height,
+        })
+      }
+
+      const oldTotalH: number = this.gridHeight(count, baseCols)
+      const newTotalH: number = this.gridHeight(count, cols)
+      this.flightContainerH = Math.max(oldTotalH, newTotalH)
+      this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, next)
+      const runEpoch: number = this.motionEpoch
+      this.thumbMotion.playFromRestToTarget(
+        this.getUIContext(),
+        ids,
+        baseRects,
+        targetRects,
+        runEpoch,
+        (): void => {
+          const finalScrollY: number = this.pendingTargetScrollY
+          const nextEpoch: number = this.motionEpoch + 1
+          this.layoutCols = 0
+          this.flightTargetCols = 0
+          this.flightContainerH = 0
+          this.pendingTargetScrollY = -1
+          this.motionEpoch = nextEpoch
+          this.thumbMotion.releaseOldEpochs(nextEpoch)
+          if (finalScrollY >= 0 && Math.abs(finalScrollY - this.scrollY) > 0.5) {
+            this.scrollY = finalScrollY
+            this.scroller.scrollTo({ xOffset: 0, yOffset: finalScrollY })
+          }
+        },
+      )
+      this.getUIContext()
+        .getPromptAction()
+        .showToast({
+          message:
+            cols > this.pinchStartCols
+              ? $r('app.string.column_density_more')
+              : $r('app.string.column_density_fewer'),
+          duration: 800,
+        })
+    } else if (this.layoutCols <= 0) {
+      this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, next)
     }
   }
 
@@ -159,7 +341,8 @@ export struct GalleryAllThumbnailsContent {
       return
     }
     setTimeout(() => {
-      this.scroller.scrollToIndex(targetIndex)
+      const targetY: number = this.topPadding() + this.cellRect(targetIndex, this.activeLayoutCols()).y
+      this.scroller.scrollTo({ xOffset: 0, yOffset: Math.max(0, targetY - ThemeConstants.SPACE_SM) })
     }, 50)
   }
 
@@ -169,16 +352,11 @@ export struct GalleryAllThumbnailsContent {
   }
 
   build() {
-    PullRefreshGridScaffold({
+    PullRefresh({
       scroller: this.scroller,
-      backToTop: this.backToTop,
-      // Responsive: ArkUI derives columns from the pane width + min comfortable thumb width. Tiles
-      // consume their actual cell width locally; this surface does not hand-calculate columns or cells.
-      minColumnWidth: ThemeConstants.PREVIEW_THUMB_MIN_W,
-      pinchModeKey: ListMode.THUMBNAIL_GRID,
-      itemCount: this.vm.itemCount,
-      bottomPadding: ThemeConstants.SPACE_XL,
       controller: this.controller,
+      indicatorTop: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT / 2,
+      bottomIndicatorBottom: this.layout.bottomAvoidHeight + ThemeConstants.SPACE_XL,
       onRefresh: async () => {
         await this.refreshThumbnailLoads()
       },
@@ -186,67 +364,124 @@ export struct GalleryAllThumbnailsContent {
         await this.vm.loadNext()
       },
       canStartBottomRefresh: () => this.vm.hasMore(),
-      onReachEnd: () => {
-        this.vm.loadNext()
+      onScrollEnableChange: (enabled: boolean) => {
+        this.scrollEnabled = enabled
       },
-      showFooter: true,
-      footerIsLoading: this.vm.loading,
-      footerHasMore: this.vm.hasMore(),
-      footerIsError: this.vm.error.length > 0 && this.vm.hasMore(),
-      onFooterRetry: () => {
-        this.vm.loadNext()
-      },
-      onUserScroll: () => {
-        if (this.onUserScroll) {
-          this.onUserScroll()
-        }
-      },
-      onGridWidthMeasured: (width: number) => {
-        if (width > 0 && Math.abs(this.gridMeasuredWidth - width) > 0.5) {
-          this.gridMeasuredWidth = width
-        }
-      },
-      onBeforePinchColumnChange: (nextCols?: number, _nextMinWidth?: number, gridWidth?: number) => {
-        if (nextCols !== undefined && nextCols > 0) {
-          this.armPredictedPinch(nextCols, gridWidth ?? this.gridMeasuredWidth)
-        } else {
-          this.thumbMotion.capture(this.getUIContext(), this.loadedMotionIds())
-        }
-      },
-      onAfterPinchColumnChange: () => {
-        this.thumbMotion.play(this.getUIContext(), this.loadedMotionIds())
-      },
-      onPinchCancel: () => {
-        const nextEpoch: number = this.motionEpoch + 1
-        this.thumbMotion.reset()
-        this.motionEpoch = nextEpoch
-        this.thumbMotion.releaseOldEpochs(nextEpoch)
+      onNativeSpringEdgesChange: (edges: number) => {
+        this.nativeSpringEdges = edges
       },
     }) {
-      LazyForEach(
-        this.vm.dataSource,
-        (img: EhGalleryImage, index: number) => {
-          GridItem() {
-            PreviewThumbTile({
-              image: img,
-              reloadToken: this.thumbnailReloadToken,
-              explicitWidth: this.currentCellWidth(),
-              transitionSourceId: ReaderThumbnailTransitionCoordinator.sourceId(
-                this.transitionScope,
-                img.page - 1,
-              ),
-              onTap: () => {
-                this.onOpen(img)
+      Scroll(this.scroller) {
+        Stack({ alignContent: Alignment.TopStart }) {
+          ForEach(
+            this.windowedEntries(),
+            (entry: WindowThumbEntry) => {
+              Stack({ alignContent: Alignment.TopStart }) {
+                PreviewThumbTile({
+                  image: entry.image,
+                  reloadToken: this.thumbnailReloadToken,
+                  explicitWidth: this.cellRect(entry.index, this.activeLayoutCols()).width,
+                  transitionSourceId: ReaderThumbnailTransitionCoordinator.sourceId(
+                    this.transitionScope,
+                    entry.image.page - 1,
+                  ),
+                  onTap: () => {
+                    this.onOpen(entry.image)
+                  },
+                })
+              }
+              .width(this.cellRect(entry.index, this.activeLayoutCols()).width)
+              .height(this.cellRect(entry.index, this.activeLayoutCols()).height)
+              .position({
+                x: this.cellRect(entry.index, this.activeLayoutCols()).x,
+                y: this.topPadding() + this.cellRect(entry.index, this.activeLayoutCols()).y,
+              })
+              .id(this.tileMotionId(entry.image))
+              .attributeModifier(this.thumbMotion.modifierFor(this.tileMotionId(entry.image), this.motionEpoch))
+            },
+            (entry: WindowThumbEntry) => `${entry.image.page}`,
+          )
+          Column() {
+            LoadingFooter({
+              isLoading: this.vm.loading,
+              hasMore: this.vm.hasMore(),
+              isError: this.vm.error.length > 0 && this.vm.hasMore(),
+              onRetry: () => {
+                this.vm.loadNext()
               },
             })
           }
-          .id(this.tileMotionId(img))
-          .attributeModifier(this.thumbMotion.modifierFor(this.tileMotionId(img), this.motionEpoch))
-          .onAppear(() => {
-            this.loadNextIfTailAppeared(index)
+          .width('100%')
+          .position({ x: 0, y: this.footerTopY() })
+        }
+        .width('100%')
+        .height(this.totalContentHeight())
+        .clip(false)
+      }
+      .scrollable(ScrollDirection.Vertical)
+      .enableScrollInteraction(this.scrollEnabled)
+      .backToTop(this.backToTop)
+      .scrollBar(BarState.Off)
+      .width('100%')
+      .height('100%')
+      .edgeEffect(this.nativeSpringEdges === 0 ? EdgeEffect.None : EdgeEffect.Spring, {
+        alwaysEnabled: true,
+        effectEdge: this.nativeSpringEdges || EffectEdge.END,
+      })
+      .clip(false)
+      .onAreaChange((_oldValue: Area, newValue: Area) => {
+        const w: number = Number.parseFloat(`${newValue.width}`)
+        const h: number = Number.parseFloat(`${newValue.height}`)
+        if (w > 0 && Math.abs(this.measuredWidth - w) > 0.5) {
+          this.measuredWidth = w
+        }
+        if (h > 0 && Math.abs(this.viewportHeight - h) > 0.5) {
+          this.viewportHeight = h
+        }
+      })
+      .onDidScroll((_xOffset: number, _yOffset: number) => {
+        const nextY: number = Math.max(0, this.scroller.currentOffset().yOffset)
+        if (Math.abs(nextY - this.scrollY) > 0.5) {
+          this.scrollY = nextY
+          this.maybeLoadNearTail()
+        }
+      })
+      .onWillScroll((_xOffset: number, _yOffset: number, _state: ScrollState, source: ScrollSource) => {
+        if (this.onUserScroll && isDirectUserScroll(source)) {
+          this.onUserScroll()
+        }
+      })
+      .onReachEnd(() => {
+        this.vm.loadNext()
+      })
+      .gesture(
+        PinchGesture({ fingers: 2 })
+          .onActionStart((event: GestureEvent) => {
+            this.pinchStartRawOverride = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
+            this.pinchStartW = this.effectiveMinWidth()
+            this.pinchStartCols = this.currentColumns()
+            this.pinchStartCenterY = event.pinchCenterY
+            this.pinchCommitted = false
           })
-        },
-        (img: EhGalleryImage) => `${img.page}`,
+          .onActionUpdate((event: GestureEvent) => {
+            this.applyPinch(event.scale)
+          })
+          .onActionEnd(() => {
+            ListModeSettings.setColumnWidth(this.ctx(), ListMode.THUMBNAIL_GRID, this.effectiveMinWidth())
+            this.pinchCommitted = false
+          })
+          .onActionCancel(() => {
+            const nextEpoch: number = this.motionEpoch + 1
+            this.layoutCols = 0
+            this.flightTargetCols = 0
+            this.flightContainerH = 0
+            this.pendingTargetScrollY = -1
+            this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, this.pinchStartRawOverride)
+            this.thumbMotion.reset()
+            this.motionEpoch = nextEpoch
+            this.thumbMotion.releaseOldEpochs(nextEpoch)
+            this.pinchCommitted = false
+          }),
       )
     }
   }
@@ -255,16 +490,18 @@ export struct GalleryAllThumbnailsContent {
 /**
  * The separate all-thumbnails page (eros_fe galleryAllThumbnails). The detail page shows only the
  * first preview page as a peek and links here; this page owns the full paged thumbnail grid so a
- * thousand-page gallery never inflates the detail. Native PullRefreshGridScaffold; tapping a thumb
- * opens the reader at that page. Page jump and first-page return live in the title bar; bidirectional
- * previous-page pull is a follow-up.
+ * thousand-page gallery never inflates the detail. Uses GalleryAllThumbnailsContent's unified
+ * windowed Stack canvas; tapping a thumb opens the reader at that page.
  */
 @ComponentV2
 export struct GalleryAllThumbnailsPage {
   @Local vm: AllThumbnailsViewModel = new AllThumbnailsViewModel();
   @Local params: AllThumbnailsParams = new AllThumbnailsParams();
+  @Local layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local listMode: ListModeState = connectListMode();
   @Local jumpPageText: string = '';
   @Local jumpError: string = '';
+  @Local pageWidth: number = 0;
   private jumpSubmitting: boolean = false;
   private stack: NavPathStack = connectNavStack().stack;
   private readerTransitionScope: string =
@@ -357,14 +594,31 @@ export struct GalleryAllThumbnailsPage {
     return { 'value': items, 'maxCount': 2 }
   }
 
-  private async backToFirstPage(): Promise<void> {
-    await this.vm.loadImagePage(1)
-    const targetIndex: number = this.vm.visibleIndexForImagePage(1)
+  private scrollToItemIndex(targetIndex: number): void {
     if (targetIndex < 0) {
       return
     }
+    const w: number = this.pageWidth > 0 ? this.pageWidth : 364
+    const overrideW: number = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
+    const minW: number = overrideW > 0 ? overrideW : ThemeConstants.PREVIEW_THUMB_MIN_W
+    const cols: number = galleryWaterfallColumnCount(w, minW, ThemeConstants.SPACE_SM, ThemeConstants.SPACE_MD)
+    const rect: ThumbnailGridRect = computeThumbGridRect(
+      targetIndex,
+      w,
+      ThemeConstants.SPACE_MD,
+      0,
+      ThemeConstants.SPACE_SM,
+      cols,
+      THUMBNAIL_DEFAULT_LABEL_H,
+    )
+    const topPad: number = this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT
+    this.scroller.scrollTo({ xOffset: 0, yOffset: Math.max(0, topPad + rect.y - ThemeConstants.SPACE_SM) })
+  }
+
+  private async backToFirstPage(): Promise<void> {
+    await this.vm.loadImagePage(1)
     setTimeout(() => {
-      this.scroller.scrollToIndex(targetIndex)
+      this.scroller.scrollTo({ xOffset: 0, yOffset: 0 })
     }, 50)
   }
 
@@ -374,7 +628,7 @@ export struct GalleryAllThumbnailsPage {
       return
     }
     setTimeout(() => {
-      this.scroller.scrollToIndex(targetIndex)
+      this.scrollToItemIndex(targetIndex)
     }, 50)
   }
 
@@ -449,9 +703,7 @@ export struct GalleryAllThumbnailsPage {
         this.closeJumpDialog()
         const targetIndex: number = this.vm.visibleIndexForImagePage(page)
         setTimeout(() => {
-          if (targetIndex >= 0) {
-            this.scroller.scrollToIndex(targetIndex)
-          }
+          this.scrollToItemIndex(targetIndex)
         }, 50)
       })
       .catch((_error: Error) => {
@@ -489,6 +741,12 @@ export struct GalleryAllThumbnailsPage {
       }
       .width('100%')
       .height('100%')
+      .onAreaChange((_oldValue: Area, newValue: Area) => {
+        const w: number = Number.parseFloat(`${newValue.width}`)
+        if (w > 0 && Math.abs(this.pageWidth - w) > 0.5) {
+          this.pageWidth = w
+        }
+      })
     }
     .titleBar(this.previewTitleBar())
     .onBackPressed((): boolean => ReaderTrialEntryRelay.cancelPending(connectSiteMode().isEx ? 'ex' : 'eh', this.params.gid))

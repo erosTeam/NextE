@@ -1209,7 +1209,7 @@ test('R127 static contracts prevent clipShape/padding/letterbox/pinch regression
   }
   // Thumbnail grids wired with continuous motion + onActionCancel
   assert.ok(previewSrc.includes('ThumbnailGridMotionController') && previewSrc.includes('.onActionCancel('))
-  assert.ok(allThumbSrc.includes('ThumbnailGridMotionController') && allThumbSrc.includes('onPinchCancel'))
+  assert.ok(allThumbSrc.includes('ThumbnailGridMotionController') && allThumbSrc.includes('.onActionCancel('))
   assert.ok(gridScaf.includes('.onActionCancel(') && wfScaf.includes('.onActionCancel('))
   assert.ok(dlHeader.includes('appMotion().duration(300)') && dlHeader.includes('MotionPolicy.animated()'))
 })
@@ -1225,11 +1225,11 @@ test('R129 fixes: zero-flash thumbnails, permanent image updaters, attached corn
   const simpleSrc=read('shared/src/main/ets/components/GallerySimpleCard.ets')
   const rigSrc=read('shared/src/main/ets/components/GalleryFeedMotionRig.ets')
 
-  // P0: PreviewThumbTile explicitWidth + GalleryPreviewGrid fixed-base absolute Stack + AllThumbnails armForNextBuild
+  // P0: PreviewThumbTile explicitWidth + GalleryPreviewGrid & GalleryAllThumbnails fixed-base absolute Stack
   assert.ok(thumbTile.includes('@Param explicitWidth: number = 0'))
-  assert.ok(thumbMotion.includes('armForNextBuild(') && thumbMotion.includes('playFromRestToTarget(') && thumbMotion.includes('seedIdentity('))
+  assert.ok(thumbMotion.includes('playFromRestToTarget(') && thumbMotion.includes('seedIdentity('))
   assert.ok(previewSrc.includes('playFromRestToTarget(') && previewSrc.includes('layoutCols') && previewSrc.includes('motionEpoch') && previewSrc.includes('explicitWidth:') && !previewSrc.includes('GridItem()'))
-  assert.ok(allThumbSrc.includes('armForNextBuild(') && allThumbSrc.includes('motionEpoch') && allThumbSrc.includes('explicitWidth: this.currentCellWidth()'))
+  assert.ok(allThumbSrc.includes('playFromRestToTarget(') && allThumbSrc.includes('layoutCols') && allThumbSrc.includes('motionEpoch') && allThumbSrc.includes('explicitWidth:') && !allThumbSrc.includes('GridItem()') && !allThumbSrc.includes('LazyForEach('))
 
   // P1: Permanent updaters in EhThumbnail & GalleryFeedCard (no conditional undefined mount, no competing scale)
   assert.ok(!ehThumb.includes('this.feedSlot && this.feedRigActive ? this.feedImageUpdater : undefined'))
@@ -1326,8 +1326,12 @@ test('R130 atomic frame sync: setSize on cover/image, live alpha bindings, and G
   assert.ok(!cardSrc.includes('.opacity(0)'), 'GalleryFeedCard must bind updater.alpha instead of hardcoded .opacity(0)')
   assert.ok(cardSrc.includes('.opacity(index < 0 ? this.cell.rig.title.alpha : this.cell.rig.titleRuns[index].alpha)'))
 
-  // 3. Thumbnail grid atomic motionEpoch + Grid cachedCount(12, true)
+  // 3. Thumbnail grid atomic motionEpoch + fixed layoutCols base + Grid cachedCount(12, true)
   assert.ok(previewSrc.includes('this.layoutCols = baseCols') && previewSrc.includes('this.motionEpoch = nextEpoch'))
-  assert.ok(allThumbSrc.includes('this.thumbMotion.armForNextBuild(nextEpoch, oldRects, predRects)'))
+  assert.ok(allThumbSrc.includes('this.layoutCols = baseCols') && allThumbSrc.includes('this.motionEpoch = nextEpoch'))
+  assert.ok(allThumbSrc.includes('THUMB_WINDOW_BUFFER_ROWS: number = 2'))
+  assert.ok(allThumbSrc.includes('this.flightTargetCols = cols'))
+  assert.ok(!allThumbSrc.includes('armForNextBuild('), 'GalleryAllThumbnailsPage must not use LazyForEach/Grid armForNextBuild')
+  assert.ok(!allThumbSrc.includes('scrollToIndex('), 'Scroll-based GalleryAllThumbnailsPage must use scrollTo, not scrollToIndex')
   assert.ok(gridScaf.includes('this.pinchModeKey === ListMode.THUMBNAIL_GRID ? 12 : 0'))
 })
