@@ -313,8 +313,8 @@ function IndexReaderOverlayBackdropRoute(style: window.SystemBarStyle | undefine
 struct IndexReaderThumbnailTransitionProxy {
   @Require @Param state: ReaderThumbnailTransitionState;
 
-  private verticalMaterialSource(): boolean {
-    return ReaderThumbnailTransitionCoordinator.usesVerticalMaterialSource(
+  private buttonMaterialSource(): boolean {
+    return ReaderThumbnailTransitionCoordinator.usesButtonMaterialSource(
       this.state.directSurfaceKind, this.state.directGeometryInset,
       this.state.directLabelWidth, this.state.directLabelHeight)
   }
@@ -329,16 +329,16 @@ struct IndexReaderThumbnailTransitionProxy {
               .height(this.state.closeOnLiveButton() ? '100%' : this.state.proxyContentHeight())
               .objectFit(this.state.closeOnLiveButton() ? ImageFit.Cover : ImageFit.Fill)
               .syncLoad(true)
-              .opacity(this.verticalMaterialSource() && this.state.closeTargetSnapshot !== undefined
+              .opacity(this.buttonMaterialSource() && this.state.closeTargetSnapshot !== undefined
                 ? 1 - this.state.closeTargetSnapshotOpacity : 1)
-          } else if (this.state.closeTargetSnapshot !== undefined && !this.verticalMaterialSource()) {
+          } else if (this.state.closeTargetSnapshot !== undefined && !this.buttonMaterialSource()) {
             Image(this.state.closeTargetSnapshot)
               .width(this.state.proxyContentWidth())
               .height(this.state.proxyContentHeight())
               .objectFit(ImageFit.Fill)
               .syncLoad(true)
           }
-          if (this.verticalMaterialSource() && this.state.closeTargetSnapshot !== undefined &&
+          if (this.buttonMaterialSource() && this.state.closeTargetSnapshot !== undefined &&
             !this.state.closeOnLiveButton()) {
             // The measured target may have a different resume label or height after reading.
             Image(this.state.closeTargetSnapshot)
@@ -347,7 +347,7 @@ struct IndexReaderThumbnailTransitionProxy {
               .objectFit(ImageFit.Contain)
               .syncLoad(true)
               .opacity(this.state.readerSnapshot === undefined ? 1 : this.state.closeTargetSnapshotOpacity)
-          } else if (!this.verticalMaterialSource() && this.state.readerSnapshot !== undefined &&
+          } else if (!this.buttonMaterialSource() && this.state.readerSnapshot !== undefined &&
             this.state.closeTargetSnapshot !== undefined) {
             Image(this.state.closeTargetSnapshot)
               .width('100%')
@@ -356,7 +356,7 @@ struct IndexReaderThumbnailTransitionProxy {
               .syncLoad(true)
               .opacity(this.state.closeTargetSnapshotOpacity)
           }
-        } else if (this.verticalMaterialSource() && this.state.sourceSnapshot !== undefined) {
+        } else if (this.buttonMaterialSource() && this.state.sourceSnapshot !== undefined) {
           // Only the material follows the changing aspect ratio. Keep the actual source
           // label at native size throughout the flight, including an interrupted reverse.
           if (this.state.openingReverse() && this.state.openingReverseSnapshot !== undefined) {
@@ -3381,7 +3381,7 @@ struct Index {
       }
       if (this.readerOverlay.visible) {
         if (this.readerThumbnailTransition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD ||
-          ReaderThumbnailTransitionCoordinator.usesVerticalMaterialSource(
+          ReaderThumbnailTransitionCoordinator.usesButtonMaterialSource(
           this.readerThumbnailTransition.directSurfaceKind, this.readerThumbnailTransition.directGeometryInset,
           this.readerThumbnailTransition.directLabelWidth, this.readerThumbnailTransition.directLabelHeight)) {
           // Clip the live route too. Its viewport stays in window coordinates, so the bitmap
@@ -3400,7 +3400,7 @@ struct Index {
           // A component snapshot cannot carry HDS's live backdrop filter. Blur only the
           // detail behind this moving clip while the real glass button is hidden. Keep
           // the live page and both label snapshots above the filter, sharp and unscaled.
-          .backdropBlur(this.readerThumbnailTransition.verticalReaderClip() && (this.readerThumbnailTransition.targetVisible() ||
+          .backdropBlur(this.readerThumbnailTransition.materialButtonClip() && (this.readerThumbnailTransition.targetVisible() ||
             (this.readerThumbnailTransition.closingProxyVisible() && !this.readerThumbnailTransition.closeHandoff() &&
               !this.readerThumbnailTransition.closeOnLiveButton())) ?
             ThemeConstants.FROSTED_SURFACE_BLUR_RADIUS : 0)

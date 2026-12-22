@@ -58,7 +58,7 @@ export class ReaderThumbnailTransitionState {
   @Trace cardOffsetX: number = 0
   @Trace cardOffsetY: number = 0
   @Trace liveCardPage: boolean = false
-  private pendingVerticalFlight: (() => void) | undefined = undefined
+  private pendingDirectFlight: (() => void) | undefined = undefined
   directMaterial: image.PixelMap | undefined = undefined
   sourceSnapshot: image.PixelMap | undefined = undefined
   openingReverseSnapshot: image.PixelMap | undefined = undefined
@@ -195,7 +195,7 @@ export class ReaderThumbnailTransitionState {
     // proxy above the loading canvas until the first real Reader frame is observed, then fade it.
     // HDS glass is translucent. Once sourceHidden() releases the real
     // button, a second snapshot over it doubles the glyphs and tint.
-    if (this.verticalReaderClip() && this.closeHandoff()) return false
+    if (this.materialButtonClip() && this.closeHandoff()) return false
     return this.targetVisible() || (this.rootCloseProxy && this.closingProxyVisible()) ||
       (this.directSurfaceKind.length > 0 &&
         (this.phase === ReaderThumbnailTransitionPhase.WAITING_READER_CONTENT ||
@@ -219,7 +219,7 @@ export class ReaderThumbnailTransitionState {
   // A snapshot omits the native glass rim. With a page to fade out above
   // the measured button, leave that button mounted and visible throughout.
   closeOnLiveButton(): boolean {
-    return this.closingProxyVisible() && this.rootCloseProxy && this.verticalReaderClip() &&
+    return this.closingProxyVisible() && this.rootCloseProxy && this.materialButtonClip() &&
       this.readerSnapshot !== undefined && this.closeTargetSnapshot !== undefined
   }
 
@@ -261,11 +261,10 @@ export class ReaderThumbnailTransitionState {
       return 1
     }
     if (this.liveCardPage && this.openingCanReverse()) return 1
-    // A vertical HDS button has no opaque page placeholder. Let the live canvas, decode
+    // An HDS button has no opaque page placeholder. Let the live canvas, decode
     // feedback and original participate in the route's existing opacity animation from frame one.
     // Waiting for OPEN_HANDOFF here leaves a black canvas behind the fading label.
-    if (this.directLabelHeight > this.directLabelWidth && this.directGeometryInset > 0 &&
-      this.openingCanReverse()) return 1
+    if (this.materialButtonClip() && this.openingCanReverse()) return 1
     if (this.rootCloseProxy && (this.phase === ReaderThumbnailTransitionPhase.WAITING_READER_CONTENT ||
       this.phase === ReaderThumbnailTransitionPhase.OPEN_HANDOFF)) {
       // ReaderEntryTransition still hides the selected part until its decode
@@ -476,13 +475,13 @@ export class ReaderThumbnailTransitionState {
   // Direct downloads also have a real, measured cover. Only the button
   // needs HDS material. Both routes must keep the live page inside the flight.
   directReaderClip(): boolean {
-    return this.verticalReaderClip() || (this.directSurfaceKind === 'card' &&
+    return this.materialButtonClip() || (this.directSurfaceKind === 'card' &&
       (this.waitingReader() || this.targetVisible() || this.closingProxyVisible()))
   }
 
-  verticalReaderClip(): boolean {
+  materialButtonClip(): boolean {
     return this.directSurfaceKind === 'button' && this.directGeometryInset > 0 &&
-      this.directLabelHeight > this.directLabelWidth &&
+      this.directLabelWidth > 0 && this.directLabelHeight > 0 &&
       (this.waitingReader() || this.targetVisible() || this.closingProxyVisible())
   }
 
@@ -494,11 +493,11 @@ export class ReaderThumbnailTransitionState {
       return
     }
     const release = (): void => {
-      if (this.pendingVerticalFlight !== release) return
-      this.pendingVerticalFlight = undefined
+      if (this.pendingDirectFlight !== release) return
+      this.pendingDirectFlight = undefined
       if (this.opening()) begin()
     }
-    this.pendingVerticalFlight = release
+    this.pendingDirectFlight = release
     setTimeout(release, budget)
   }
 
@@ -606,7 +605,7 @@ export class ReaderThumbnailTransitionState {
       return false
     }
     this.readerImageReady = true
-    this.pendingVerticalFlight?.()
+    this.pendingDirectFlight?.()
     return this.completeOpeningIfReady()
   }
 
@@ -820,7 +819,7 @@ export class ReaderThumbnailTransitionState {
     this.cardScale = 1
     this.cardOffsetX = 0
     this.cardOffsetY = 0
-    this.pendingVerticalFlight = undefined
+    this.pendingDirectFlight = undefined
     this.directMaterial?.release().catch((_error: Error) => {})
     this.directMaterial = undefined
     const sourceSnapshot: image.PixelMap | undefined = this.sourceSnapshot

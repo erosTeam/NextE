@@ -526,8 +526,10 @@ export class ReaderThumbnailTransitionCoordinator {
     }
   }
 
-  static usesVerticalMaterialSource(kind: string, inset: number, width: number, height: number): boolean {
-    return kind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON && inset > 0 && height > width
+  // Both rails wrap HDS glass in activity padding. Aspect ratio only
+  // determines capsule geometry, never whether the label may stretch.
+  static usesButtonMaterialSource(kind: string, inset: number, width: number, height: number): boolean {
+    return kind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON && inset > 0 && width > 0 && height > 0
   }
 
   /**
@@ -586,7 +588,7 @@ export class ReaderThumbnailTransitionCoordinator {
       }
       // HDS uses brand-coloured glyphs. Keep their actual material behind them, excluding
       // activity padding, instead of drawing them over a second plate of the same colour.
-      const materialSource = ReaderThumbnailTransitionCoordinator.usesVerticalMaterialSource(
+      const materialSource = ReaderThumbnailTransitionCoordinator.usesButtonMaterialSource(
         kind, inset, sourceWidth, sourceHeight)
       if (materialSource) {
         transition.directMaterial = ReaderThumbnailTransitionCoordinator.captureSourceImageRegion(
