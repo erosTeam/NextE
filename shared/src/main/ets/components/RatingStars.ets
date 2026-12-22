@@ -85,11 +85,15 @@ export struct RatingStars {
       // Empty/base layer (muted grey), full width.
       this.starRow($r('sys.color.font_tertiary'))
       // Filled layer, clipped to the rating fraction.
-      Row() {
-        this.filledStarRow()
+      // An unrated card already has its full five-cell base. Do not
+      // construct five more glyphs inside a zero-width clip on each entry.
+      if (this.fillWidth() > 0) {
+        Row() {
+          this.filledStarRow()
+        }
+        .width(this.fillWidth())
+        .clip(true)
       }
-      .width(this.fillWidth())
-      .clip(true)
     }
     .height(this.starSize)
     // Observational only (non-consuming): display calls leave interactive=false so the parent card's own

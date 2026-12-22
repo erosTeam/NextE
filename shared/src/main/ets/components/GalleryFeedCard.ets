@@ -327,16 +327,28 @@ export struct GalleryFeedCard {
     return `${this.scope}:${this.cell.id}`
   }
 
+  // The plane publishes a new box on every tick. Static layout branches,
+  // source IDs and heading ownership change only at their own boundaries.
+  @Computed
+  get cardMode(): string {
+    return this.cell.mode
+  }
+
+  @Computed
+  get headingMoving(): boolean {
+    return this.cell.box.travelling === true
+  }
+
   private row(): boolean {
-    return isFeedRow(this.cell.mode)
+    return isFeedRow(this.cardMode)
   }
 
   private simple(): boolean {
-    return this.cell.mode === ListMode.SIMPLE_LIST
+    return this.cardMode === ListMode.SIMPLE_LIST
   }
 
   private wall(): boolean {
-    return this.cell.mode === ListMode.COVER_WALL
+    return this.cardMode === ListMode.COVER_WALL
   }
 
   private selected(): boolean {
@@ -344,11 +356,11 @@ export struct GalleryFeedCard {
   }
 
   private grid(): boolean {
-    return this.cell.mode === ListMode.GRID
+    return this.cardMode === ListMode.GRID
   }
 
   private source(): string {
-    return GalleryDetailTransitionCoordinator.sourceId(this.scope, this.cell.mode, this.cell.id)
+    return GalleryDetailTransitionCoordinator.sourceId(this.scope, this.cardMode, this.cell.id)
   }
 
   private hidden(): boolean {
@@ -363,13 +375,13 @@ export struct GalleryFeedCard {
   // former lower slot is still reserved for layout and reversal. Paint
   // the two real children, never the unoccupied corner below the cover.
   private sideCaption(): boolean {
-    return this.cell.mode === ListMode.LIST && this.cell.box.height > this.cell.box.coverHeight
+    return this.cardMode === ListMode.LIST && this.cell.box.height > this.cell.box.coverHeight
   }
 
   // R76 menu 6: switching back to a lower caption leaves the old side
   // column in the interpolated bounds. It is not part of the cover.
   private splitSurface(): boolean {
-    return this.cell.box.travelling === true || this.sideCaption() || (!this.row() && !isFeedOverlay(this.cell.mode) &&
+    return this.headingMoving || this.sideCaption() || (!this.row() && !isFeedOverlay(this.cardMode) &&
       this.cell.box.width > this.cell.box.coverWidth)
   }
 
@@ -407,13 +419,13 @@ export struct GalleryFeedCard {
           this.cell.box.imageHeight < this.cell.box.coverHeight,
         letterboxBackground: true,
         radius: this.wall() ? ThemeConstants.GALLERY_GRID_CARD_RADIUS :
-          this.cell.mode === ListMode.LIST ? 0 : ThemeConstants.THUMB_RADIUS,
-        surfaceId: GalleryDetailTransitionCoordinator.sourceCoverId(this.scope, this.cell.mode, this.cell.id),
+          this.cardMode === ListMode.LIST ? 0 : ThemeConstants.THUMB_RADIUS,
+        surfaceId: GalleryDetailTransitionCoordinator.sourceCoverId(this.scope, this.cardMode, this.cell.id),
       })
-        .brightness(isFeedOverlay(this.cell.mode) && this.selected() ? 0.86 : 1)
-      if (this.cell.mode === ListMode.WATERFALL_COMPACT) {
+        .brightness(isFeedOverlay(this.cardMode) && this.selected() ? 0.86 : 1)
+      if (this.cardMode === ListMode.WATERFALL_COMPACT) {
         Stack({ alignContent: Alignment.BottomStart }) {
-          GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover', compact: true,
+          GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', compact: true,
             reorderKey: this.keyForWork(), tagSig: this.tagSig, tagTranslation: this.tagTranslation })
         }
         .width('100%')
@@ -431,7 +443,7 @@ export struct GalleryFeedCard {
             topRightRadius: ThemeConstants.RADIUS_CARD })
             .translate({ x: this.reorder.edgeOffset(this.keyForWork(), false) })
         }
-        if (!isFeedOverlay(this.cell.mode)) {
+        if (!isFeedOverlay(this.cardMode)) {
           GalleryCoverCount({ gallery: this.gallery, reorderKey: this.keyForWork() })
         }
       }
@@ -502,29 +514,29 @@ export struct GalleryFeedCard {
     Stack({ alignContent: Alignment.TopStart }) {
       this.Cover()
       if (this.simple()) {
-        GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
+        GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
           .width(Math.max(0, this.ink.metaWidth))
           .backgroundColor(this.cell.inMotion && !this.selected() ?
             $r('sys.color.ohos_id_color_sub_background') : Color.Transparent)
           .position({ x: this.ink.metaX, y: this.ink.metaY })
-      } else if (!isFeedOverlay(this.cell.mode)) {
+      } else if (!isFeedOverlay(this.cardMode)) {
         Stack({ alignContent: Alignment.TopStart }) {
           FeedCaption({ available: this.ink.metaWidth, target: this.cell.measureWidth, targetKnown: this.cell.targetKnown,
             room: this.cell.inMotion && !this.row() && !this.grid() ? this.cell.box.height - this.cell.box.textY : 0,
             clearance: this.cell.inMotion && !this.row() && !this.grid() ? ThemeConstants.SPACE_SM : 0,
-            measurement: this.cell.measureKey.startsWith(this.cell.mode + ':') ?
+            measurement: this.cell.measureKey.startsWith(this.cardMode + ':') ?
               this.cell.measureKey : '',
             measured: this.measured }) {
             Row() {
               if (this.row()) {
-                GalleryCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover',
+                GalleryCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover',
                   listContentWidth: this.cell.targetWidth, reorderKey: this.keyForWork() })
               } else if (this.grid()) {
-                GalleryGridCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
+                GalleryGridCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork() })
               } else {
-                GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.cell.box.travelling === true, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
+                GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
                   tagSig: this.tagSig, tagTranslation: this.tagTranslation })
-                  .opacity(this.cell.box.travelling ? this.ink.regular : 1)
+                  .opacity(this.headingMoving ? this.ink.regular : 1)
               }
             }
             .width('100%')
@@ -540,7 +552,7 @@ export struct GalleryFeedCard {
         // transient remaining height back into the natural size (r28).
         .position({ x: this.ink.metaX, y: this.ink.metaY - this.captionGap() })
       }
-      if (this.cell.box.travelling) {
+      if (this.headingMoving) {
         this.MovingFields()
         if (!this.simple() && this.ink.simple > 0) {
           GallerySimpleCard({ gallery: this.gallery, captionOnly: true, headingMoving: true })
@@ -550,7 +562,7 @@ export struct GalleryFeedCard {
             .hitTestBehavior(HitTestMode.None)
         }
       }
-      if (this.cell.box.travelling && this.ink.alpha > 0) {
+      if (this.headingMoving && this.ink.alpha > 0) {
         if (this.ink.runs) {
           ForEach(this.ink.runs, (span: CaptionRun, i: number) => {
             this.MovingTitle(span.value, i)
