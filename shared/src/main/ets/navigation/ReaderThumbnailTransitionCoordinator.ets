@@ -727,7 +727,14 @@ export class ReaderThumbnailTransitionCoordinator {
     transition.scheduleOpeningFlight((): void => {
       uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
         if (!transition.opening() || transition.sourceScope !== scope) return
-        transition.takeCardPage()
+        if (transition.liveCardPage && transition.readerImageReady) {
+          // R87: the following animateTo may otherwise absorb the ownership
+          // change and blend a cover-sized crop with the fitted page. Commit
+          // the live page at the source rectangle before expanding it.
+          uiContext.animateTo({ duration: 0 }, (): void => {
+            transition.takeCardPage()
+          })
+        }
         uiContext.animateTo({
           duration: flightDuration,
           curve: Curve.Friction,

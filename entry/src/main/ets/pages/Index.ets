@@ -391,11 +391,13 @@ struct IndexReaderThumbnailTransitionProxy {
             this.state.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD &&
             this.state.sourceSnapshot !== undefined
           ) {
-            Image(this.state.sourceSnapshot)
-              .width('100%')
-              .height('100%')
-              .objectFit(ImageFit.Cover)
-              .syncLoad(true)
+            if (!this.state.liveCardPage || this.state.openingProxyOpacity > 0) {
+              Image(this.state.sourceSnapshot)
+                .width('100%')
+                .height('100%')
+                .objectFit(ImageFit.Cover)
+                .syncLoad(true)
+            }
           } else if (this.state.sourceSnapshot !== undefined) {
             // Mirror Koma's read-button surface: the measured capsule becomes a tinted plate whose
             // captured label scales with the expanding window, then hands off to the real page.
