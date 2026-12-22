@@ -33,6 +33,8 @@ export interface CaptionField {
 }
 
 export interface CaptionRun {
+  alpha: number
+  ellipsis?: boolean
   value: string
   x: number
   y: number
@@ -105,7 +107,8 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
   }
   const runs = first.runs && last.runs ? first.runs.map((r: CaptionRun, i: number): CaptionRun => {
     const to = last.runs![i]
-    return { value: r.value, x: mix(r.x, to.x), y: mix(r.y, to.y) }
+    return { value: r.value, x: mix(r.x, to.x), y: mix(r.y, to.y),
+      alpha: mix(r.alpha, to.alpha), ellipsis: r.ellipsis }
   }) : undefined
   return {
     runs,

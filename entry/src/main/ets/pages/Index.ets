@@ -2704,7 +2704,8 @@ struct Index {
       .width(run || flight.wrapped ? undefined : flight.width)
       .position({ x: flight.x + (run ? (flight.atDetail ? run.tx : run.sx) : 0),
         y: flight.y + (run ? (flight.atDetail ? run.ty : run.sy) : 0) })
-      .opacity((flight.active && this.galleryDetailTransition.heading.active) ||
+      .opacity(run && (flight.atDetail ? run.sourceOnly : run.targetOnly) ? 0 :
+        (flight.active && this.galleryDetailTransition.heading.active) ||
         this.galleryDetailTransition.phase === GalleryDetailTransitionPhase.PREPARING ?
         1 : this.galleryDetailTransition.cardOpacity)
       .zIndex(5)

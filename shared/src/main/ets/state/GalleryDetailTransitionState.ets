@@ -6,7 +6,30 @@ import { GalleryDetailTransitionMode } from './GalleryDetailTransitionSettingsSt
 import { EhGallery } from '../model/EhGallery'
 import { ThemeConstants } from '../theme/ThemeConstants'
 
+interface HeadingTail {
+  end: number
+  x: number
+}
+
 export class GalleryHeadingRun {
+  sourceOnly: boolean = false
+  targetOnly: boolean = false
+
+  // Use the actual final line, including native word breaking before
+  // ellipsis. Fitting glyph advances to column width admits extra punctuation.
+  static tail(ui: UIContext, controller: TextController): HeadingTail {
+    const layout = controller.getLayoutManager()
+    const n = layout.getLineCount()
+    const last = layout.getLineMetrics(n - 1)
+    // The ellipsis is a replacement glyph. Subtracting its advance
+    // again loses the last visible punctuation on both transitions.
+    const x = last.left + last.width
+    let y = last.height / 2
+    for (let i = 0; i < n - 1; i++) y += layout.getLineMetrics(i).height
+    const end = layout.getGlyphPositionAtCoordinate(x, y).position
+    return { end, x: ui.px2vp(x) }
+  }
+
   value: string
   sx: number
   sy: number
@@ -102,29 +125,51 @@ export class GalleryHeadingFlight {
     return left
   }
 
-  // Each span belongs to a single line at BOTH ends. A continuously resizing
-  // paragraph otherwise teleports words from one line edge to the opposite edge.
+  private measuredTail(ui: UIContext, detail: boolean): HeadingTail {
+    if (this.fits(ui, detail)) return { end: this.text.length, x: 0 }
+    const id = detail ? this.target : this.source
+    for (const entry of GalleryHeadingFlight.layouts) {
+      if (entry[1]() === id) return GalleryHeadingRun.tail(ui, entry[0])
+    }
+    return { end: 0, x: 0 }
+  }
+
+  // Shared glyphs travel once. Only the suffix outside one of the
+  // native ellipsis boundaries belongs exclusively to the other end.
   private measuredRuns(ui: UIContext): GalleryHeadingRun[] {
-    if (!this.source || !this.target || this.text.includes('\n') ||
-      this.sourceBreaks.join(',') === this.targetBreaks.join(',') ||
-      !this.fits(ui, false) || !this.fits(ui, true)) return []
-    const cuts = GalleryHeadingRun.cuts(this.text, this.sourceBreaks, this.targetBreaks)
+    if (!this.source || !this.target || this.text.includes('\n')) return []
     const result: GalleryHeadingRun[] = []
     const sh = this.mode === 'simpleList' ? ThemeConstants.LINE_HEIGHT_BODY :
       this.mode === 'list' ? ThemeConstants.LINE_HEIGHT_TITLE : this.sourceLine
     const th = this.sub ? ThemeConstants.LINE_HEIGHT_BODY : ThemeConstants.LINE_HEIGHT_TITLE
-    let start = 0
     try {
+      const a = this.measuredTail(ui, false)
+      const b = this.measuredTail(ui, true)
+      if (a.end <= 0 || b.end <= 0 || a.end > this.text.length || b.end > this.text.length) return []
+      if (a.end === this.text.length && b.end === a.end && this.sourceBreaks.join(',') === this.targetBreaks.join(',')) return []
+      const cuts = GalleryHeadingRun.cuts(this.text, this.sourceBreaks.concat([a.end]), this.targetBreaks.concat([b.end]))
+      const add = (text: string, sx: number, sy: number, tx: number, ty: number): void => {
+        const run = new GalleryHeadingRun(text, sx < 0 ? tx : sx, sx < 0 ? ty : sy, tx < 0 ? sx : tx, tx < 0 ? sy : ty)
+        run.sourceOnly = tx < 0
+        run.targetOnly = sx < 0
+        result.push(run)
+      }
+      let start = 0
       for (const end of cuts) {
         if (end === start) continue
+        if (start >= Math.max(a.end, b.end)) break
         if (end > this.text.length || end < start) return []
-        const sx = this.runLeft(ui, this.source, start, end)
-        const tx = this.runLeft(ui, this.target, start, end)
-        if (sx < 0 || tx < 0) return []
+        const sx = start < a.end ? this.runLeft(ui, this.source, start, end) : -1
+        const tx = start < b.end ? this.runLeft(ui, this.target, start, end) : -1
+        if ((start < a.end && sx < 0) || (start < b.end && tx < 0)) return []
         const sy = sh * this.sourceBreaks.filter((n: number) => n <= start).length
         const ty = th * this.targetBreaks.filter((n: number) => n <= start).length
-        result.push(new GalleryHeadingRun(this.text.slice(start, end), sx, sy, tx, ty))
+        add(this.text.slice(start, end), sx, sy, tx, ty)
         start = end
+      }
+      if (a.end < this.text.length || b.end < this.text.length) {
+        add('…', a.end < this.text.length ? a.x : -1, sh * this.sourceBreaks.length,
+          b.end < this.text.length ? b.x : -1, th * this.targetBreaks.length)
       }
     } catch (_) {
       return []

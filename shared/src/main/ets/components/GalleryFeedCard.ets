@@ -140,9 +140,12 @@ class CaptionLayout {
   ink: FeedInk
   controller: TextController = new TextController()
   breaks: number[] = []
+  visible: number
+  mark?: CaptionRun
 
   constructor(value: string, ink: FeedInk) {
     this.value = value
+    this.visible = value.length
     this.ink = ink
   }
 
@@ -156,8 +159,20 @@ class CaptionLayout {
     root.layout({ x: 0, y: 0 })
     const layout = this.controller.getLayoutManager()
     const n = layout.getLineCount()
-    if (!n || n > this.ink.lines) return false
+    if (!n) return false
     for (let i = 1; i < n; i++) this.breaks.push(layout.getLineMetrics(i).startIndex)
+    if (n === this.ink.lines) {
+      const bold = this.ink.style === ListMode.WATERFALL_COMPACT
+      const natural = ui.getMeasureUtils().measureTextSize({ textContent: this.value, fontSize: this.ink.size,
+        fontWeight: bold ? 500 : 400, constraintWidth: this.ink.width, lineHeight: this.ink.line })
+      if (Number(natural.height) > Math.ceil(ui.vp2px(this.ink.line * n))) {
+        const tail = GalleryHeadingRun.tail(ui, this.controller)
+        if (tail.end <= 0 || tail.end >= this.value.length) return false
+        this.visible = tail.end
+        this.breaks.push(tail.end)
+        this.mark = { value: '…', ellipsis: true, x: tail.x, y: this.ink.line * (n - 1), alpha: 1 }
+      }
+    }
     return true
   }
 
@@ -166,23 +181,25 @@ class CaptionLayout {
     let start = 0
     for (const end of cuts) {
       if (end === start) continue
+      if (start >= this.visible) break
       const x = GalleryHeadingRun.left(ui, this.controller, start, end)
       if (x < 0) return []
       const y = this.ink.line * this.breaks.filter((n: number) => n <= start).length
-      result.push({ value: this.value.slice(start, end), x, y })
+      result.push({ value: this.value.slice(start, end), x, y, alpha: 1 })
       start = end
     }
     return result
   }
 }
 
-// Only measure natural lines off-tree. An already ellipsized endpoint
-// retains its native truncation. No duplicate title joins the live card.
+// Measure the endpoint with its actual line budget, including truncation.
 @Builder
 function detachedTitle(input: CaptionLayout) {
   Text(input.value, { controller: input.controller })
     .fontSize(input.ink.size)
     .fontWeight(input.ink.style === ListMode.WATERFALL_COMPACT ? FontWeight.Medium : FontWeight.Normal)
+    .maxLines(input.ink.lines)
+    .textOverflow({ overflow: TextOverflow.Ellipsis })
     .lineHeight(input.ink.line)
     .width('100%')
 }
@@ -209,15 +226,32 @@ export function measureTitleRuns(ui: UIContext, value: string, a?: FeedInk, b?: 
     if (a.runs) {
       let offset = 0
       for (const span of a.runs) {
+        if (span.ellipsis) {
+          from.mark = span
+          continue
+        }
         if (offset) from.breaks.push(offset)
         offset += span.value.length
       }
     } else if (!from.measure(ui, left)) return
     if (!from.breaks.length && !to.breaks.length) return
     const cuts = GalleryHeadingRun.cuts(value, from.breaks, to.breaks)
-    const start = a.runs ?? from.split(ui, cuts)
+    const start = a.runs ? a.runs.filter((span: CaptionRun): boolean => !span.ellipsis) : from.split(ui, cuts)
     const end = to.split(ui, cuts)
-    if (start.length && start.length === end.length) {
+    if (!start.length || !end.length) return
+    // Fields visible at one end only use the same ownership as date and
+    // uploader. Common text retains one glyph run and both actual origins.
+    const absent = (span: CaptionRun): CaptionRun => {
+      return { value: span.value, x: span.x, y: span.y, alpha: 0, ellipsis: span.ellipsis }
+    }
+    if (a.runs && start.some((r: CaptionRun, i: number) => i < end.length && r.value !== end[i].value)) return
+    while (start.length < end.length) start.push(absent(end[start.length]))
+    while (end.length < start.length) end.push(absent(start[end.length]))
+    if (from.mark || to.mark) {
+      start.push(from.mark ?? absent(to.mark!))
+      end.push(to.mark ?? absent(from.mark!))
+    }
+    if (start.length === end.length) {
       a.runs = start
       b.runs = end
     }
@@ -318,7 +352,7 @@ export struct GalleryFeedCard {
       .position({ x: this.ink.x + (this.ink.runs?.[index]?.x ?? 0),
         y: this.ink.y + (this.ink.runs?.[index]?.y ?? 0) })
       .width(index < 0 ? this.ink.width : undefined)
-      .opacity(this.ink.alpha)
+      .opacity(this.ink.alpha * (this.ink.runs?.[index]?.alpha ?? 1))
       .hitTestBehavior(HitTestMode.None)
       .accessibilityLevel('no')
   }

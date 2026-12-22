@@ -1,4 +1,4 @@
-import { connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
+import { GalleryHeadingFlight, connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { EhGallery } from '../model/EhGallery'
 import { EhConstants } from '../constants/EhConstants'
 import { ThemeConstants } from '../theme/ThemeConstants'
@@ -54,6 +54,7 @@ export struct GalleryGridCard {
   @Param transitionCoverId: string = '';
   @Param headingMoving: boolean = false
   @Local titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
+  private headingController: TextController = new TextController()
   private headingId(): string {
     if (!this.transitionCoverId) return ''
     const flight = this.titleRoute.heading
@@ -127,7 +128,13 @@ export struct GalleryGridCard {
   @Builder
   private Info() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      Text(this.gallery.title())
+      Text(this.gallery.title(), { controller: this.headingController })
+        .onAppear(() => {
+          if (this.transitionCoverId) {
+            GalleryHeadingFlight.layouts.set(this.headingController, (): string => this.headingId())
+          }
+        })
+        .onDisAppear(() => { GalleryHeadingFlight.layouts.delete(this.headingController) })
         .id(this.headingId())
         .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
           this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
