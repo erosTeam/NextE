@@ -9,6 +9,7 @@ import { connectGalleryListReorder, GalleryListReorderState, ReorderPoseModifier
 
 const SIMPLE_THUMB_W: number = ThemeConstants.SIMPLE_THUMB_W
 const SIMPLE_THUMB_H: number = ThemeConstants.SIMPLE_THUMB_H
+const SIMPLE_STAR_SIZE: number = 12
 
 // Reuse only rows with matching optional text/icon nodes. The thumbnail and rating subtree are otherwise
 // fixed for every simple row, and all gallery values arrive through @Param on reuse.
@@ -63,47 +64,57 @@ export struct GallerySimpleCard {
   @Builder
   private Info() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      Text(this.gallery.title(), { controller: this.headingController })
-        .onAppear(() => {
-          if (this.transitionCoverId) {
-            GalleryHeadingFlight.layouts.set(this.headingController, (): string => this.headingId())
-          }
-        })
-        .onDisAppear(() => { GalleryHeadingFlight.layouts.delete(this.headingController) })
-        .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
-        .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
-          this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
-        .fontSize(ThemeConstants.FONT_SIZE_META)
-        .fontColor($r('sys.color.font_primary'))
-        .lineHeight(ThemeConstants.LINE_HEIGHT_BODY)
-        .maxLines(2)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .width('100%')
-        .attributeModifier(this.titleReorderModifier())
-      // eros_fe's simple item shows the uploader under the title (fills the fixed-height row).
-      if (this.gallery.displayUploader().length > 0) {
-        Text(this.gallery.displayUploader())
-          .id(this.transitionCoverId ? this.transitionCoverId + '-uploader' : '')
-          .visibility(this.headingMoving || this.titleRoute.heading.omit && this.titleRoute.heading.uploader?.source ===
-            this.transitionCoverId + '-uploader' && this.titleRoute.heading.uploader?.text === this.gallery.displayUploader()
-            ? Visibility.Hidden : Visibility.Visible)
-          .fontSize(ThemeConstants.FONT_SIZE_TINY)
-          .fontColor($r('sys.color.font_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .onClick(() => {
-            connectSearchAction().publishUploader(this.gallery.displayUploader())
+      // The travelling title and uploader already live in GalleryFeedCard.
+      // The existing flexible space in this fixed-height column keeps both
+      // footer rows bottom-aligned without laying out a second hidden heading.
+      if (!this.headingMoving) {
+        Text(this.gallery.title(), { controller: this.headingController })
+          .onAppear(() => {
+            if (this.transitionCoverId) {
+              GalleryHeadingFlight.layouts.set(this.headingController, (): string => this.headingId())
+            }
           })
+          .onDisAppear(() => { GalleryHeadingFlight.layouts.delete(this.headingController) })
+          .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
+          .visibility((this.titleRoute.heading.omit.length > 0 &&
+            this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
+          .fontSize(ThemeConstants.FONT_SIZE_META)
+          .fontColor($r('sys.color.font_primary'))
+          .lineHeight(ThemeConstants.LINE_HEIGHT_BODY)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .width('100%')
+          .attributeModifier(this.titleReorderModifier())
+        // eros_fe's simple item shows the uploader under the title (fills the fixed-height row).
+        if (this.gallery.displayUploader().length > 0) {
+          Text(this.gallery.displayUploader())
+            .id(this.transitionCoverId ? this.transitionCoverId + '-uploader' : '')
+            .visibility(this.titleRoute.heading.omit && this.titleRoute.heading.uploader?.source ===
+              this.transitionCoverId + '-uploader' && this.titleRoute.heading.uploader?.text === this.gallery.displayUploader()
+              ? Visibility.Hidden : Visibility.Visible)
+            .fontSize(ThemeConstants.FONT_SIZE_TINY)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .onClick(() => {
+              connectSearchAction().publishUploader(this.gallery.displayUploader())
+            })
+        }
       }
       Blank()
       Row({ space: ThemeConstants.SPACE_XS }) {
-        RatingStars({
-          rating: this.gallery.ratingFallBack,
-          colorRating: this.gallery.colorRating,
-          starSize: 12,
-        })
-          .id(this.reorderKey ? this.reorderKey + ':rating' : '')
-          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+        if (this.headingMoving) {
+          // Same intrinsic five-cell slot as RatingStars. The live stars are
+          // drawn once at the measured position, including during reversal.
+          Row().width(5 * SIMPLE_STAR_SIZE).height(SIMPLE_STAR_SIZE)
+        } else {
+          RatingStars({
+            rating: this.gallery.ratingFallBack,
+            colorRating: this.gallery.colorRating,
+            starSize: SIMPLE_STAR_SIZE,
+          })
+            .id(this.reorderKey ? this.reorderKey + ':rating' : '')
+        }
         Text(this.gallery.ratingFallBack.toFixed(2))
           .id(this.reorderKey ? this.reorderKey + ':value' : '')
           .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
