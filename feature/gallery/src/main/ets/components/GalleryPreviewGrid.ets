@@ -28,6 +28,10 @@ import {
   SiteModeState,
   connectSiteMode,
   ThumbnailGridMotionController,
+  ThumbnailGridRect,
+  computeThumbGridRect,
+  computeThumbGridTotalHeight,
+  THUMBNAIL_DEFAULT_LABEL_H,
 } from 'shared'
 
 // Horizontal-mode row thumb height (eros_fe ThumbHorizontalList ~200 incl. labels): each thumb keeps
@@ -161,6 +165,8 @@ export struct GalleryPreviewGrid {
   @Local readerTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
   @Local galleryDetailTransition: GalleryDetailTransitionState = connectGalleryDetailTransition();
   @Local measuredWidth: number = 0;
+  @Local flightContainerH: number = 0;
+  @Local tileLabelH: number = THUMBNAIL_DEFAULT_LABEL_H;
   // Keep one visible row in the initial tree so a cached detail never paints an empty preview card.
   // Only the remaining tiles wait for the transition boundary and idle-frame batching.
   @Local renderedImageCount: number = PREVIEW_RENDER_BATCH_SIZE;
@@ -413,6 +419,7 @@ export struct GalleryPreviewGrid {
       return
     }
     const next: number = clampColumnWidth(this.pinchStartW * scale)
+    const oldCols: number = this.currentColumns()
     const cols: number = galleryWaterfallColumnCount(
       this.measuredWidth,
       next,
@@ -421,10 +428,24 @@ export struct GalleryPreviewGrid {
     )
     if (cols !== this.pinchStartCols) {
       this.pinchCommitted = true
-      const ids = this.visiblePreviewTileIds()
-      this.thumbMotion.capture(this.getUIContext(), ids)
+      const items: EhGalleryImage[] = this.renderedImages()
+      const ids: string[] = items.map((img: EhGalleryImage): string => this.previewTileMotionId(img))
+      const oldRects: Map<string, ThumbnailGridRect> = new Map()
+      const newRects: Map<string, ThumbnailGridRect> = new Map()
+      for (let i: number = 0; i < items.length; i++) {
+        const id: string = ids[i]
+        oldRects.set(id, computeThumbGridRect(i, this.measuredWidth, 0, 0, ThemeConstants.SPACE_SM, oldCols, this.tileLabelH))
+        newRects.set(id, computeThumbGridRect(i, this.measuredWidth, 0, 0, ThemeConstants.SPACE_SM, cols, this.tileLabelH))
+      }
+      const oldTotalH: number = computeThumbGridTotalHeight(items.length, this.measuredWidth, 0, 0, ThemeConstants.SPACE_SM, oldCols, this.tileLabelH)
+      const newTotalH: number = computeThumbGridTotalHeight(items.length, this.measuredWidth, 0, 0, ThemeConstants.SPACE_SM, cols, this.tileLabelH)
+      this.flightContainerH = Math.max(oldTotalH, newTotalH)
+      // Synchronously arm inverse transforms on live updaters BEFORE committing the new width/cols,
+      // so the absolute Stack renders T1#1 at the exact previous geometry with zero 1-frame flash.
+      this.thumbMotion.playImmediate(this.getUIContext(), ids, oldRects, newRects, (): void => {
+        this.flightContainerH = 0
+      })
       this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, next)
-      this.thumbMotion.play(this.getUIContext(), ids)
       this.getUIContext()
         .getPromptAction()
         .showToast({
@@ -439,33 +460,57 @@ export struct GalleryPreviewGrid {
     }
   }
 
+  private gridCellRect(index: number): ThumbnailGridRect {
+    const w: number = this.measuredWidth > 0 ? this.measuredWidth : 340
+    return computeThumbGridRect(index, w, 0, 0, ThemeConstants.SPACE_SM, this.currentColumns(), this.tileLabelH)
+  }
+
+  private gridContainerHeight(): number {
+    if (this.flightContainerH > 0) {
+      return this.flightContainerH
+    }
+    const w: number = this.measuredWidth > 0 ? this.measuredWidth : 340
+    return computeThumbGridTotalHeight(
+      this.renderedImages().length,
+      w,
+      0,
+      0,
+      ThemeConstants.SPACE_SM,
+      this.currentColumns(),
+      this.tileLabelH,
+    )
+  }
+
   @Builder
   gridPeek() {
-    Grid() {
+    Stack({ alignContent: Alignment.TopStart }) {
       ForEach(
         this.renderedImages(),
-        (img: EhGalleryImage) => {
-          GridItem() {
+        (img: EhGalleryImage, index: number) => {
+          Stack({ alignContent: Alignment.TopStart }) {
             PreviewThumbTile({
               image: img,
               reloadToken: this.thumbnailReloadToken,
               loadDuringDetailPush: true,
+              explicitWidth: this.gridCellRect(index).width,
               transitionSourceId: this.transitionSourceId(img),
               onTap: () => {
                 this.onOpen(img)
               },
             })
           }
+          .width(this.gridCellRect(index).width)
+          .height(this.gridCellRect(index).height)
+          .position({ x: this.gridCellRect(index).x, y: this.gridCellRect(index).y })
           .id(this.previewTileMotionId(img))
           .attributeModifier(this.thumbMotion.modifierFor(this.previewTileMotionId(img)))
         },
         (img: EhGalleryImage) => `${img.page}`,
       )
     }
-    .columnsTemplate(this.columnsTemplate())
-    .columnsGap(ThemeConstants.SPACE_SM)
-    .rowsGap(ThemeConstants.SPACE_SM)
     .width('100%')
+    .height(this.gridContainerHeight())
+    .clip(false)
     .gesture(
       PinchGesture({ fingers: 2 })
         .onActionStart(() => {
@@ -482,6 +527,7 @@ export struct GalleryPreviewGrid {
           this.pinchCommitted = false
         })
         .onActionCancel(() => {
+          this.flightContainerH = 0
           this.listMode.setWidthFor(ListMode.THUMBNAIL_GRID, this.pinchStartRawOverride)
           this.thumbMotion.reset()
           this.pinchCommitted = false
@@ -489,7 +535,9 @@ export struct GalleryPreviewGrid {
     )
     .onAreaChange((_oldValue: Area, newValue: Area) => {
       const parsed: number = Number.parseFloat(`${newValue.width}`)
-      this.measuredWidth = parsed > 0 ? parsed : 0
+      if (parsed > 0) {
+        this.measuredWidth = parsed
+      }
     })
   }
 

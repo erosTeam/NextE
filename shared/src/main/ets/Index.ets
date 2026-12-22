@@ -1378,9 +1378,13 @@ export { READER_SUPER_RESOLUTION_INPUT_OPTIONS } from './state/ReadModeState'
 
 export { ReaderSettingOption } from "./components/ReaderSettingOption"
 export {
-  ThumbnailGridMotionController,
-  ThumbnailGridItemUpdater,
+  THUMBNAIL_TILE_ASPECT,
+  THUMBNAIL_DEFAULT_LABEL_H,
   ThumbnailGridRect,
+  ThumbnailGridItemUpdater,
+  ThumbnailGridMotionController,
+  computeThumbGridRect,
+  computeThumbGridTotalHeight,
 } from './state/ThumbnailGridMotion'
 export {
   FEED_CONTAIN_EPS,

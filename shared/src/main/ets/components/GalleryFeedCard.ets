@@ -460,6 +460,7 @@ export struct GalleryFeedCard {
         { x: this.cell.rig.titleRuns[index].baseX, y: this.cell.rig.titleRuns[index].baseY })
       .width(index < 0 ? this.cell.rig.baseTitleW : undefined)
       .attributeModifier(index < 0 ? this.cell.rig.title : this.cell.rig.titleRuns[index])
+      .opacity(0)
       .hitTestBehavior(HitTestMode.None)
       .accessibilityLevel('no')
   }
@@ -493,7 +494,7 @@ export struct GalleryFeedCard {
     return this.rigActive && this.cell.rig.rigMode ? this.cell.rig.rigMode : this.cell.mode
   }
 
-  @Computed
+  // flightBox is a plain field, so @Computed would cache stale values across flights.
   get headingMoving(): boolean {
     return this.rigActive ? (this.cell.flightBox?.travelling === true) : (this.cell.box.travelling === true)
   }
@@ -616,9 +617,9 @@ export struct GalleryFeedCard {
         feedBgUpdater: this.cell.rig.coverBg,
         feedKeepLetterbox: this.rigActive ? this.cell.rig.keepLetterbox :
           (feedModeUsesLetterbox(this.cell.box.mode) && feedBoxIsContain(this.cell.box)),
-        feedImageUpdater: this.rigActive ? this.cell.rig.image : undefined,
-        feedCachedImageUpdater: this.rigActive ? this.cell.rig.cachedImage : undefined,
-        feedOverlayUpdater: this.rigActive ? this.cell.rig.coverOverlay : undefined,
+        feedImageUpdater: this.cell.rig.image,
+        feedCachedImageUpdater: this.cell.rig.cachedImage,
+        feedOverlayUpdater: this.cell.rig.coverOverlay,
         feedBaseImageWidth: this.rigActive ? this.cell.rig.baseImgW : 0,
         feedBaseImageHeight: this.rigActive ? this.cell.rig.baseImgH : 0,
         coverRatio: this.ratio(),
@@ -638,29 +639,25 @@ export struct GalleryFeedCard {
         }
         .width(this.rigActive ? this.cell.rig.compactOverlayW : '100%')
         .height('100%')
-        .attributeModifier(this.rigActive ? this.cell.rig.compactOverlay : undefined)
+        .attributeModifier(this.cell.rig.compactOverlay)
         .hitTestBehavior(HitTestMode.Transparent)
       }
       if (!this.row()) {
         if (this.grid() || this.wall()) {
           Stack({ alignContent: Alignment.TopStart }) {
             GalleryCategoryCornerBadge({ category: this.gallery.category,
-              translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated,
+              translated: this.gallery.translated,
               textCenterXRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_X_RATIO,
               textCenterYRatio: CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO })
           }
-          .opacity(this.rigActive ? 1 : (1 - this.ink.simple - this.ink.list))
-          .translate(this.rigActive ? undefined : { x: this.reorder.edgeOffset(this.keyForWork(), false) })
-          .attributeModifier(this.rigActive ? this.cell.rig.badge : undefined)
+          .attributeModifier(this.cell.rig.badge)
           .hitTestBehavior(HitTestMode.None)
         } else {
           Stack({ alignContent: Alignment.TopStart }) {
             GalleryCategoryCornerBadge({ category: this.gallery.category,
-              translated: (this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) ? '' : this.gallery.translated })
+              translated: this.gallery.translated })
           }
-          .opacity(this.rigActive ? 1 : (1 - this.ink.simple - this.ink.list))
-          .translate(this.rigActive ? undefined : { x: this.reorder.edgeOffset(this.keyForWork(), false) })
-          .attributeModifier(this.rigActive ? this.cell.rig.badge : undefined)
+          .attributeModifier(this.cell.rig.badge)
           .hitTestBehavior(HitTestMode.None)
         }
         if (!(this.rigActive ? this.cell.rig.hasMovingFooter : this.movingFooter()) && !isFeedOverlay(this.cardMode)) {
@@ -670,7 +667,7 @@ export struct GalleryFeedCard {
           }
           .width('100%')
           .height('100%')
-          .attributeModifier(this.rigActive ? this.cell.rig.coverCount : undefined)
+          .attributeModifier(this.cell.rig.coverCount)
           .hitTestBehavior(HitTestMode.None)
         }
       }
@@ -718,6 +715,7 @@ export struct GalleryFeedCard {
         .height(Math.max(0.1, this.cell.rig.catTextH + 6))
         .backgroundColor(EhConstants.categoryColor(this.gallery.category))
         .position({ x: this.cell.rig.categoryBg.baseX, y: this.cell.rig.categoryBg.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.categoryBg)
         .hitTestBehavior(HitTestMode.None)
       Text(this.gallery.category)
@@ -726,6 +724,7 @@ export struct GalleryFeedCard {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .position({ x: this.cell.rig.category.baseX, y: this.cell.rig.category.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.category)
         .hitTestBehavior(HitTestMode.None)
     }
@@ -735,12 +734,14 @@ export struct GalleryFeedCard {
           (this.cell.rig.hasFav ? ThemeConstants.FONT_SIZE_BODY + ThemeConstants.SPACE_XS : 0)))
         .height(Math.max(0.1, this.cell.rig.pagesTextH + 6))
         .position({ x: this.cell.rig.pagesBg.baseX, y: this.cell.rig.pagesBg.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.pagesBg)
         .hitTestBehavior(HitTestMode.None)
       Text(`${this.gallery.fileCount}P`)
         .fontSize(this.cell.rig.basePagesSize)
         .fontWeight(isFeedRow(this.ink.style) ? FontWeight.Normal : FontWeight.Medium)
         .position({ x: this.cell.rig.pages.baseX, y: this.cell.rig.pages.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.pages)
         .hitTestBehavior(HitTestMode.None)
       if (this.ink.favorite) {
@@ -751,17 +752,19 @@ export struct GalleryFeedCard {
               EhConstants.favCatColor(this.gallery.favcat) : ThemeConstants.FAV_HEART_DEFAULT])
         }
         .position({ x: this.cell.rig.favorite.baseX, y: this.cell.rig.favorite.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.favorite)
         .hitTestBehavior(HitTestMode.None)
       }
       if (this.ink.language) {
         Text(this.gallery.translated)
           .fontSize(this.cell.rig.baseLangSize)
-          .fontWeight(isFeedRow(this.ink.style) ? FontWeight.Normal : FontWeight.Bold)
+          .fontWeight(FontWeight.Normal)
           .maxLines(1)
           .textAlign(TextAlign.Center)
           .markAnchor({ x: '50%', y: '50%' })
           .position({ x: this.cell.rig.language.baseX, y: this.cell.rig.language.baseY })
+          .opacity(0)
           .attributeModifier(this.cell.rig.language)
           .hitTestBehavior(HitTestMode.None)
       }
@@ -777,7 +780,10 @@ export struct GalleryFeedCard {
           $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
         .decoration({ type: this.gallery.expunged ? TextDecorationType.LineThrough : TextDecorationType.None })
         .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width(this.cell.rig.baseDateMaxW > 0 ? this.cell.rig.baseDateMaxW : undefined)
         .position({ x: this.cell.rig.date.baseX, y: this.cell.rig.date.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.date)
         .hitTestBehavior(HitTestMode.None)
     }
@@ -789,6 +795,7 @@ export struct GalleryFeedCard {
             .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
         }
         .position({ x: this.cell.rig.ratingRegular.baseX, y: this.cell.rig.ratingRegular.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.ratingRegular)
         .hitTestBehavior(HitTestMode.None)
       }
@@ -798,6 +805,7 @@ export struct GalleryFeedCard {
             starSize: this.cell.rig.baseStarSize })
         }
         .position({ x: this.cell.rig.ratingRow.baseX, y: this.cell.rig.ratingRow.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.ratingRow)
         .hitTestBehavior(HitTestMode.None)
       }
@@ -808,6 +816,7 @@ export struct GalleryFeedCard {
         .fontWeight(this.ink.style === ListMode.SIMPLE_LIST ? FontWeight.Normal : FontWeight.Medium)
         .fontColor(this.ink.style === ListMode.SIMPLE_LIST ? $r('sys.color.font_tertiary') : $r('sys.color.font_secondary'))
         .position({ x: this.cell.rig.value.baseX, y: this.cell.rig.value.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.value)
         .hitTestBehavior(HitTestMode.None)
     }
@@ -819,6 +828,7 @@ export struct GalleryFeedCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width(this.cell.rig.baseTitleW)
         .position({ x: this.cell.rig.author.baseX, y: this.cell.rig.author.baseY })
+        .opacity(0)
         .attributeModifier(this.cell.rig.author)
         .hitTestBehavior(HitTestMode.None)
     }
@@ -869,14 +879,13 @@ export struct GalleryFeedCard {
       if (this.ink.language) {
         Text(this.gallery.translated)
           .fontSize(this.ink.language.size)
-          .fontWeight(isFeedRow(this.ink.style) ? FontWeight.Normal : FontWeight.Bold)
-          .fontColor(this.tint($r('sys.color.font_tertiary'), ThemeConstants.TEXT_ON_BRAND, this.ink.tile))
+          .fontWeight(FontWeight.Normal)
+          .fontColor($r('sys.color.font_tertiary'))
           .maxLines(1)
           .textAlign(TextAlign.Center)
           .markAnchor({ x: '50%', y: '50%' })
-          .rotate({ angle: CATEGORY_BADGE_TEXT_ANGLE * this.ink.tile })
           .position({ x: this.ink.language.x, y: this.ink.language.y })
-          .opacity(this.ink.language.alpha)
+          .opacity(this.ink.language.alpha * Math.max(0, Math.min(1, this.ink.simple + this.ink.list)))
           .hitTestBehavior(HitTestMode.None)
       }
     }
@@ -1003,7 +1012,7 @@ export struct GalleryFeedCard {
           .backgroundColor(Color.Transparent)
           .position(this.rigActive ? { x: this.cell.rig.staticCaption.baseX, y: this.cell.rig.staticCaption.baseY } :
             { x: this.ink.metaX, y: this.ink.metaY })
-          .attributeModifier(this.rigActive ? this.cell.rig.staticCaption : undefined)
+          .attributeModifier(this.cell.rig.staticCaption)
       } else if (!isFeedOverlay(this.cardMode)) {
         Stack({ alignContent: Alignment.TopStart }) {
           FeedCaption({ available: this.rigActive ? this.cell.rig.staticCaptionW : this.ink.metaWidth,
@@ -1039,7 +1048,7 @@ export struct GalleryFeedCard {
         // staticCaption always anchors at the real content origin (metaX, metaY).
         .position(this.rigActive ? { x: this.cell.rig.staticCaption.baseX, y: this.cell.rig.staticCaption.baseY } :
           { x: this.ink.metaX, y: this.ink.metaY })
-        .attributeModifier(this.rigActive ? this.cell.rig.staticCaption : undefined)
+        .attributeModifier(this.cell.rig.staticCaption)
       }
       if (this.rigActive || this.simple()) {
         Column()

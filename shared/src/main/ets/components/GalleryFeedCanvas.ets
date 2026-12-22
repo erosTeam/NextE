@@ -496,11 +496,34 @@ export struct GalleryFeedCanvas {
           }
         }
       }
-      if (row.postTime) ink.date = part('date', grid ? ink.x : ink.x + ink.width - dateWidth, dateY, size)
+      const hasWaterfallRating = waterfall && (row.ratingFallBack > 0 || row.rating > 0)
+      const ratingEndX = hasWaterfallRating ?
+        ink.x + T.FONT_SIZE_CAPTION + T.SPACE_XS +
+        this.cachedTextWidth((row.ratingFallBack || row.rating).toFixed(2), size, 500) :
+        ink.x
+      const wfDateRawX = Math.max(ratingEndX + (hasWaterfallRating ? T.SPACE_XS : 0), ink.x + ink.width - dateWidth)
+      const wfDateMaxW = Math.max(0, ink.x + ink.width - wfDateRawX)
+      if (row.postTime) {
+        const dx = grid ? ink.x : (waterfall ? wfDateRawX : ink.x + ink.width - dateWidth)
+        ink.date = part('date', dx, dateY, size)
+        if (waterfall) {
+          if (hasWaterfallRating) {
+            ink.date.x = Math.max(ink.date.x, ratingEndX + T.SPACE_XS)
+          }
+          ink.date.maxWidth = Math.max(0, ink.x + ink.width - ink.date.x)
+        }
+      }
       if (row.category && (simple || list)) {
         ink.category = part('category', ink.x, foot - categoryHeight, size)
       } else if (row.category && !row.postTime && (waterfall || (grid && !row.fileCount))) {
-        ink.category = part('date', grid ? ink.x : ink.x + ink.width - dateWidth, dateY, size)
+        const dx = grid ? ink.x : (waterfall ? wfDateRawX : ink.x + ink.width - dateWidth)
+        ink.category = part('date', dx, dateY, size)
+        if (waterfall) {
+          if (hasWaterfallRating) {
+            ink.category.x = Math.max(ink.category.x, ratingEndX + T.SPACE_XS)
+          }
+          ink.category.maxWidth = Math.max(0, ink.x + ink.width - ink.category.x)
+        }
       }
       // The row and cover show the same page count and favourite. Use
       // their live origins and the native footer metrics at the other end.

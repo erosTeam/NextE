@@ -41,6 +41,7 @@ export struct PreviewThumbTile {
   @Param reloadToken: number = 0;
   @Param loadDuringDetailPush: boolean = false;
   @Param transitionSourceId: string = '';
+  @Param explicitWidth: number = 0;
   @Event onTap: () => void = () => {};
   @Local measuredWidth: number = 0;
   @Local menuShown: boolean = false;
@@ -85,6 +86,9 @@ export struct PreviewThumbTile {
   }
 
   private tileWidth(): number {
+    if (this.explicitWidth > 0) {
+      return this.explicitWidth
+    }
     return this.measuredWidth > 0 ? this.measuredWidth : ThemeConstants.PREVIEW_THUMB_MIN_W
   }
 
@@ -318,7 +322,7 @@ export struct PreviewThumbTile {
           )
         })
       }
-      .width('100%')
+      .width(this.explicitWidth > 0 ? this.explicitWidth : '100%')
       .aspectRatio(1 / FRAME_ASPECT)
       .clip(true)
       .alignContent(Alignment.Center)

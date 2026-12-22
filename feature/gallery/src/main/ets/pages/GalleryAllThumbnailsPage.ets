@@ -18,6 +18,13 @@ import {
   ReaderThumbnailTransitionCoordinator,
   PageJumpDialogContent,
   ThumbnailGridMotionController,
+  ThumbnailGridRect,
+  computeThumbGridRect,
+  connectListMode,
+  ListModeState,
+  galleryWaterfallColumnCount,
+  THUMBNAIL_DEFAULT_LABEL_H,
+  THUMBNAIL_TILE_ASPECT,
 } from 'shared'
 import { AllThumbnailsViewModel } from '../viewmodel/AllThumbnailsViewModel'
 
@@ -39,7 +46,81 @@ export struct GalleryAllThumbnailsContent {
   @Event onOpen: (image: EhGalleryImage) => void = (_image: EhGalleryImage) => {};
   @Event onUserScroll?: () => void;
   @Local thumbnailReloadToken: number = 0;
+  @Local gridMeasuredWidth: number = 0;
+  @Local listMode: ListModeState = connectListMode();
   private thumbMotion: ThumbnailGridMotionController = new ThumbnailGridMotionController();
+
+  private currentCellWidth(): number {
+    if (this.gridMeasuredWidth <= 0) return 0
+    const overrideW: number = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
+    const minW: number = overrideW > 0 ? overrideW : ThemeConstants.PREVIEW_THUMB_MIN_W
+    const cols: number = galleryWaterfallColumnCount(
+      this.gridMeasuredWidth,
+      minW,
+      ThemeConstants.SPACE_SM,
+      ThemeConstants.SPACE_MD,
+    )
+    return computeThumbGridRect(
+      0,
+      this.gridMeasuredWidth,
+      ThemeConstants.SPACE_MD,
+      0,
+      ThemeConstants.SPACE_SM,
+      cols,
+      THUMBNAIL_DEFAULT_LABEL_H,
+    ).width
+  }
+
+  private armPredictedPinch(nextCols: number, gridWidth: number): void {
+    const ui = this.getUIContext()
+    const loaded: EhGalleryImage[] = this.vm.loadedImages()
+    const ids: string[] = loaded.map((img: EhGalleryImage): string => this.tileMotionId(img))
+    this.thumbMotion.capture(ui, ids)
+    const w: number = gridWidth > 0 ? gridWidth : this.gridMeasuredWidth
+    if (w <= 0 || nextCols <= 0) {
+      return
+    }
+    const oldRects: Map<string, ThumbnailGridRect> = new Map()
+    const predRects: Map<string, ThumbnailGridRect> = new Map()
+    const padX: number = ThemeConstants.SPACE_MD
+    const gap: number = ThemeConstants.SPACE_SM
+    const oldOverride: number = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
+    const oldMinW: number = oldOverride > 0 ? oldOverride : ThemeConstants.PREVIEW_THUMB_MIN_W
+    const oldCols: number = galleryWaterfallColumnCount(w, oldMinW, gap, padX)
+    let originY: number = NaN
+    let labelH: number = THUMBNAIL_DEFAULT_LABEL_H
+    // Measure visible oldRects and calibrate row-0 top origin & actual label height.
+    for (let i: number = 0; i < loaded.length; i++) {
+      const id: string = ids[i]
+      try {
+        const rect = ui.getComponentUtils().getRectangleById(id)
+        const rw: number = ui.px2vp(rect.size.width)
+        const rh: number = ui.px2vp(rect.size.height)
+        if (rw > 0 && rh > 0) {
+          const rx: number = ui.px2vp(rect.windowOffset.x)
+          const ry: number = ui.px2vp(rect.windowOffset.y)
+          oldRects.set(id, { x: rx, y: ry, width: rw, height: rh })
+          if (Number.isNaN(originY)) {
+            labelH = Math.max(0, rh - rw * THUMBNAIL_TILE_ASPECT)
+            const oldRow: number = Math.floor(i / Math.max(1, oldCols))
+            originY = ry - oldRow * (rh + gap)
+          }
+        }
+      } catch (_ignored) {
+        // Offscreen LazyForEach item; skip.
+      }
+    }
+    if (oldRects.size === 0 || Number.isNaN(originY)) {
+      return
+    }
+    for (let i: number = 0; i < loaded.length; i++) {
+      const id: string = ids[i]
+      if (!oldRects.has(id)) continue
+      const pred: ThumbnailGridRect = computeThumbGridRect(i, w, padX, 0, gap, nextCols, labelH)
+      predRects.set(id, { x: pred.x, y: originY + pred.y, width: pred.width, height: pred.height })
+    }
+    this.thumbMotion.predictAndArm(oldRects, predRects)
+  }
 
   aboutToDisappear(): void {
     this.thumbMotion.reset()
@@ -114,8 +195,17 @@ export struct GalleryAllThumbnailsContent {
           this.onUserScroll()
         }
       },
-      onBeforePinchColumnChange: () => {
-        this.thumbMotion.capture(this.getUIContext(), this.loadedMotionIds())
+      onGridWidthMeasured: (width: number) => {
+        if (width > 0 && Math.abs(this.gridMeasuredWidth - width) > 0.5) {
+          this.gridMeasuredWidth = width
+        }
+      },
+      onBeforePinchColumnChange: (nextCols?: number, _nextMinWidth?: number, gridWidth?: number) => {
+        if (nextCols !== undefined && nextCols > 0) {
+          this.armPredictedPinch(nextCols, gridWidth ?? this.gridMeasuredWidth)
+        } else {
+          this.thumbMotion.capture(this.getUIContext(), this.loadedMotionIds())
+        }
       },
       onAfterPinchColumnChange: () => {
         this.thumbMotion.play(this.getUIContext(), this.loadedMotionIds())
@@ -131,6 +221,7 @@ export struct GalleryAllThumbnailsContent {
             PreviewThumbTile({
               image: img,
               reloadToken: this.thumbnailReloadToken,
+              explicitWidth: this.currentCellWidth(),
               transitionSourceId: ReaderThumbnailTransitionCoordinator.sourceId(
                 this.transitionScope,
                 img.page - 1,

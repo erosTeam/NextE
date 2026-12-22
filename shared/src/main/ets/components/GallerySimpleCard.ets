@@ -123,6 +123,7 @@ export struct GallerySimpleCard {
         if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
           SymbolGlyph($r('sys.symbol.heart_fill'))
             .id(this.reorderKey ? this.reorderKey + ':favorite' : '')
+            .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontColor([
               this.gallery.favcat.length > 0
@@ -134,12 +135,14 @@ export struct GallerySimpleCard {
         if (this.gallery.translated.length > 0) {
           Text(this.gallery.translated)
             .id(this.reorderKey ? this.reorderKey + ':language' : '')
+            .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
             .fontSize(ThemeConstants.FONT_SIZE_TINY)
             .fontColor($r('sys.color.font_tertiary'))
             .margin({ right: ThemeConstants.SPACE_XS })
         }
         Text(`${this.gallery.fileCount}P`)
           .id(this.reorderKey ? this.reorderKey + ':pages' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor($r('sys.color.font_secondary'))
       }
@@ -148,6 +151,7 @@ export struct GallerySimpleCard {
       Row() {
         Text(this.gallery.category)
           .id(this.reorderKey ? this.reorderKey + ':category' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor(ThemeConstants.TEXT_ON_BRAND)
           .backgroundColor(EhConstants.categoryColor(this.gallery.category))

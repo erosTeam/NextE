@@ -491,6 +491,7 @@ export class FeedCardRig {
   baseStarSize: number = T.FONT_SIZE_CAPTION
   baseValueSize: number = T.FONT_SIZE_CAPTION
   baseDateSize: number = T.FONT_SIZE_CAPTION
+  baseDateMaxW: number = 0
   baseAuthorSize: number = T.FONT_SIZE_CAPTION
   catTextW: number = 0
   catTextH: number = 0
@@ -578,7 +579,9 @@ export class FeedCardRig {
     const ei = end.ink
     const fromRow = isFeedRow(start.mode)
     const toRow = isFeedRow(end.mode)
-    const mode = (!fromRow && toRow) || (end.mode === ListMode.COVER_WALL && !isFeedOverlay(start.mode)) ?
+    const mode = (!fromRow && toRow) ||
+      (end.mode === ListMode.COVER_WALL && !isFeedOverlay(start.mode)) ||
+      (start.mode === ListMode.WATERFALL && end.mode === ListMode.GRID) ?
       start.mode : end.mode
     const hasRuns = !!(si?.runs?.length || ei?.runs?.length)
     const runKey = hasRuns ? (si?.runs?.length ?? ei?.runs?.length ?? 0) : 0
@@ -608,7 +611,9 @@ export class FeedCardRig {
     const ei = end.ink ?? feedInk(end, 0, 0)
     const fromRow = isFeedRow(start.mode)
     const toRow = isFeedRow(end.mode)
-    const mode = (!fromRow && toRow) || (end.mode === ListMode.COVER_WALL && !isFeedOverlay(start.mode)) ?
+    const mode = (!fromRow && toRow) ||
+      (end.mode === ListMode.COVER_WALL && !isFeedOverlay(start.mode)) ||
+      (start.mode === ListMode.WATERFALL && end.mode === ListMode.GRID) ?
       start.mode : end.mode
     const prevShapeKey = this.shapeKey
     const prevRigMode = this.rigMode
@@ -634,7 +639,7 @@ export class FeedCardRig {
     const peakCoverW = Math.max(start.coverWidth, end.coverWidth)
     const peakCoverH = Math.max(start.coverHeight, end.coverHeight)
     const nextCompactOverlayW = mode === ListMode.WATERFALL_COMPACT ?
-      (end.mode === ListMode.WATERFALL_COMPACT ? end.coverWidth : start.coverWidth) : peakCoverW
+      (start.mode === ListMode.WATERFALL_COMPACT ? start.coverWidth : end.coverWidth) : peakCoverW
     const shapeChanged = !reuseExtents || prevShapeKey !== nextShapeKey || prevRigMode !== mode
     this.hasMovingFooter = !!(si.pages || ei.pages) &&
       ((!this.isRow && (si.simple > 0 || ei.simple > 0)) || this.isListFlight)
@@ -684,6 +689,7 @@ export class FeedCardRig {
       this.baseStarSize = Math.max(si.rating?.size ?? 0, ei.rating?.size ?? 0, T.FONT_SIZE_CAPTION)
       this.baseValueSize = Math.max(si.value?.size ?? 0, ei.value?.size ?? 0, T.FONT_SIZE_TINY)
       this.baseDateSize = Math.max(si.date?.size ?? 0, ei.date?.size ?? 0, T.FONT_SIZE_TINY)
+      this.baseDateMaxW = ei.date?.maxWidth ?? si.date?.maxWidth ?? 0
       this.baseAuthorSize = Math.max(si.author?.size ?? 0, ei.author?.size ?? 0, T.FONT_SIZE_TINY)
     } else {
       this.hostW = Math.max(this.hostW, peakHostW)
@@ -718,33 +724,78 @@ export class FeedCardRig {
       this.staticCaption.setBase(si.metaX, si.metaY)
     }
     if (shapeChanged) {
-      if (si.note) this.note.setBase(si.note.x - si.metaX, si.note.y - si.metaY)
-      if (si.tags) {
-        for (let i = 0; i < si.tags.length && i < this.tags.length; i++) {
-          this.tags[i].setBase(si.tags[i].x - si.metaX, si.tags[i].y - si.metaY)
+      const noteF = si.note ?? ei.note
+      if (noteF) {
+        this.note.setBase(noteF.x - (si.note ? si.metaX : ei.metaX), noteF.y - (si.note ? si.metaY : ei.metaY))
+        if (!si.note) this.note.setOpacity(0)
+      }
+      const tagsLen = Math.max(si.tags?.length ?? 0, ei.tags?.length ?? 0)
+      for (let i = 0; i < tagsLen && i < this.tags.length; i++) {
+        const st = si.tags?.[i]
+        const et = ei.tags?.[i]
+        const tf = st ?? et
+        if (tf) {
+          this.tags[i].setBase(tf.x - (st ? si.metaX : ei.metaX), tf.y - (st ? si.metaY : ei.metaY))
+          if (!st) this.tags[i].setOpacity(0)
         }
       }
-      if (si.date) this.date.setBase(si.date.x, si.date.y)
-      if (si.rating) {
-        this.ratingRegular.setBase(si.rating.x, si.rating.y)
-        this.ratingRow.setBase(si.rating.x, si.rating.y)
+      const dateF = si.date ?? ei.date
+      if (dateF) {
+        this.date.setBase(dateF.x, dateF.y)
+        if (!si.date) this.date.setOpacity(0)
       }
-      if (si.value) this.value.setBase(si.value.x, si.value.y)
-      if (si.author) this.author.setBase(si.author.x, si.author.y)
-      if (si.category) {
-        const spx = 6 * si.simple + T.SPACE_SM * si.list
-        const spy = si.simple + 3 * si.list
-        this.categoryBg.setBase(si.category.x, si.category.y)
-        this.category.setBase(si.category.x + spx, si.category.y + spy)
+      const ratingF = si.rating ?? ei.rating
+      if (ratingF) {
+        this.ratingRegular.setBase(ratingF.x, ratingF.y)
+        this.ratingRow.setBase(ratingF.x, ratingF.y)
+        if (!si.rating || si.regular <= 0) this.ratingRegular.setOpacity(0)
+        if (!si.rating || si.simple + si.list <= 0) this.ratingRow.setOpacity(0)
       }
-      if (si.pages) {
-        const spl = (7 + (this.hasFav ? T.FONT_SIZE_BODY + T.SPACE_XS : 0)) * si.tile
-        const spy = 3 * si.tile
-        this.pagesBg.setBase(si.pages.x - spl, si.pages.y - spy)
-        this.pages.setBase(si.pages.x, si.pages.y)
+      const valueF = si.value ?? ei.value
+      if (valueF) {
+        this.value.setBase(valueF.x, valueF.y)
+        if (!si.value) this.value.setOpacity(0)
       }
-      if (si.favorite) this.favorite.setBase(si.favorite.x, si.favorite.y)
-      if (si.language) this.language.setBase(si.language.x, si.language.y)
+      const authorF = si.author ?? ei.author
+      if (authorF) {
+        this.author.setBase(authorF.x, authorF.y)
+        if (!si.author) this.author.setOpacity(0)
+      }
+      const catF = si.category ?? ei.category
+      if (catF) {
+        const cs = si.category ? si.simple : ei.simple
+        const cl = si.category ? si.list : ei.list
+        const spx = 6 * cs + T.SPACE_SM * cl
+        const spy = cs + 3 * cl
+        this.categoryBg.setBase(catF.x, catF.y)
+        this.category.setBase(catF.x + spx, catF.y + spy)
+        if (!si.category) {
+          this.categoryBg.setOpacity(0)
+          this.category.setOpacity(0)
+        }
+      }
+      const pagesF = si.pages ?? ei.pages
+      if (pagesF) {
+        const pt = si.pages ? si.tile : ei.tile
+        const spl = (7 + (this.hasFav ? T.FONT_SIZE_BODY + T.SPACE_XS : 0)) * pt
+        const spy = 3 * pt
+        this.pagesBg.setBase(pagesF.x - spl, pagesF.y - spy)
+        this.pages.setBase(pagesF.x, pagesF.y)
+        if (!si.pages) {
+          this.pagesBg.setOpacity(0)
+          this.pages.setOpacity(0)
+        }
+      }
+      const favF = si.favorite ?? ei.favorite
+      if (favF) {
+        this.favorite.setBase(favF.x, favF.y)
+        if (!si.favorite) this.favorite.setOpacity(0)
+      }
+      const langF = si.language ?? ei.language
+      if (langF) {
+        this.language.setBase(langF.x, langF.y)
+        if (!si.language) this.language.setOpacity(0)
+      }
       if (si.runs && si.runs.length > 0) {
         for (let i = 0; i < si.runs.length && i < this.titleRuns.length; i++) {
           this.titleRuns[i].setBase(si.x + si.runs[i].x, si.y + si.runs[i].y)
@@ -822,7 +873,9 @@ export class FeedCardRig {
       this.coverCount.setOpacity(ink.tile)
     }
     if (this.rigMode === ListMode.WATERFALL_COMPACT) {
+      const ovScale = this.compactOverlayW > 0 ? box.coverWidth / this.compactOverlayW : 1
       this.compactOverlay.setTranslate(0, box.coverHeight - this.maxCoverH)
+      this.compactOverlay.setScale(ovScale, 1, '0%', '100%')
       this.compactOverlay.setOpacity(clampUnit(ink.compact ?? (box.mode === ListMode.WATERFALL_COMPACT ? 1 : 0)))
     }
 
@@ -871,7 +924,8 @@ export class FeedCardRig {
     } else if (!isFeedOverlay(this.rigMode)) {
       this.staticCaption.setTranslate(ink.metaX, ink.metaY)
       const crossRest = !travelling && this.rigMode !== box.mode
-      this.staticCaption.setOpacity(travelling ? ink.tile : (crossRest ? 0 : 1))
+      const fadeAlpha = this.rigMode === ListMode.WATERFALL && (ink.grid ?? 0) > 0 ? ink.regular : ink.tile
+      this.staticCaption.setOpacity(travelling ? fadeAlpha : (crossRest ? 0 : 1))
       const capH = Math.max(0.1, box.height - (ink.metaY - gap), this.isRow ? box.coverHeight : 0)
       const capW = Math.max(0.1, ink.metaWidth)
       const capCorners = computeCaptionCorners(ink, this.rigMode)
@@ -960,8 +1014,10 @@ export class FeedCardRig {
         const ls = this.baseLangSize > 0 ? ink.language.size / this.baseLangSize : 1
         this.language.setTranslate(ink.language.x, ink.language.y)
         this.language.setScale(ls, ls, '50%', '50%')
-        this.language.setRotate(CATEGORY_BADGE_TEXT_ANGLE * ink.tile)
-        this.language.setOpacity(ink.language.alpha)
+        // Corner badge remains attached to the cover triangle. The moving language
+        // label only represents the horizontal row-mode text, never flying at 45 degrees.
+        this.language.setRotate(0)
+        this.language.setOpacity(ink.language.alpha * clampUnit(ink.simple + ink.list))
         const langTextHex = mixRgbaHex(this.palette.fontTertiary, this.palette.textOnBrand, ink.tile)
         if (langTextHex) this.language.setFontColor(langTextHex)
       }
@@ -1013,10 +1069,14 @@ export class FeedCardRig {
       height: box.coverHeight,
       topLeft: tr, topRight: tr, bottomLeft: tr, bottomRight: tr,
     })
+    const restZoom = Math.max(1, Math.min(
+      box.coverWidth > 0 ? box.imageWidth / box.coverWidth : 1,
+      box.coverHeight > 0 ? box.imageHeight / box.coverHeight : 1,
+    ))
     this.image.setTranslate(0, 0)
-    this.image.setScale(1, 1, '50%', '50%')
+    this.image.setScale(restZoom, restZoom, '50%', '50%')
     this.cachedImage.setTranslate(0, 0)
-    this.cachedImage.setScale(1, 1, '50%', '50%')
+    this.cachedImage.setScale(restZoom, restZoom, '50%', '50%')
     this.coverOverlay.setTranslate(0, 0)
     this.coverBg.setTranslate(0, 0)
     this.coverBg.setScale(1, 1, '50%', '50%')
@@ -1026,6 +1086,7 @@ export class FeedCardRig {
     this.coverCount.setTranslate(0, 0)
     this.coverCount.setOpacity(1)
     this.compactOverlay.setTranslate(0, 0)
+    this.compactOverlay.setScale(1, 1, '0%', '100%')
     this.compactOverlay.setOpacity(1)
     const gap = !this.isRow ? Math.max(0, box.textY - box.coverHeight - box.insetY) : 0
     const metaW = box.width - box.textX - (this.isSimple ? box.insetX : 0)

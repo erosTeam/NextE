@@ -1165,7 +1165,7 @@ test('R127 same-mode pinch column changes keep mixInk active, fields continuous,
     close(rig.coverBg.sx,mid.coverWidth/two.coverWidth)
     if(mode==='waterfallCompact'){
       assert.equal(rig.coverBg.alpha,0,'compact waterfall never paints letterbox background')
-      assert.equal(rig.compactOverlayW,three.coverWidth,'compact overlay tracks destination width')
+      assert.equal(rig.compactOverlayW,two.coverWidth,'R129: compact overlay holds start width and scales smoothly')
     } else {
       assert.equal(rig.coverBg.alpha,1,'extreme tall non-compact cover keeps letterbox visible')
     }
@@ -1209,4 +1209,74 @@ test('R127 static contracts prevent clipShape/padding/letterbox/pinch regression
   assert.ok(allThumbSrc.includes('ThumbnailGridMotionController') && allThumbSrc.includes('onPinchCancel'))
   assert.ok(gridScaf.includes('.onActionCancel(') && wfScaf.includes('.onActionCancel('))
   assert.ok(dlHeader.includes('appMotion().duration(300)') && dlHeader.includes('MotionPolicy.animated()'))
+})
+
+test('R129 fixes: zero-flash thumbnails, permanent image updaters, attached corner badge, no T1 flash or date overlap',()=>{
+  const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8')
+  const thumbTile=read('shared/src/main/ets/components/PreviewThumbTile.ets')
+  const thumbMotion=read('shared/src/main/ets/state/ThumbnailGridMotion.ets')
+  const previewSrc=read('feature/gallery/src/main/ets/components/GalleryPreviewGrid.ets')
+  const allThumbSrc=read('feature/gallery/src/main/ets/pages/GalleryAllThumbnailsPage.ets')
+  const ehThumb=read('shared/src/main/ets/components/EhThumbnail.ets')
+  const cardSrc=read('shared/src/main/ets/components/GalleryFeedCard.ets')
+  const simpleSrc=read('shared/src/main/ets/components/GallerySimpleCard.ets')
+  const rigSrc=read('shared/src/main/ets/components/GalleryFeedMotionRig.ets')
+
+  // P0: PreviewThumbTile explicitWidth + GalleryPreviewGrid absolute Stack + AllThumbnails predictAndArm
+  assert.ok(thumbTile.includes('@Param explicitWidth: number = 0'))
+  assert.ok(thumbMotion.includes('predictAndArm(') && thumbMotion.includes('playImmediate('))
+  assert.ok(previewSrc.includes('playImmediate(') && previewSrc.includes('explicitWidth:') && !previewSrc.includes('GridItem()'))
+  assert.ok(allThumbSrc.includes('armPredictedPinch(') && allThumbSrc.includes('explicitWidth: this.currentCellWidth()'))
+
+  // P1: Permanent updaters in EhThumbnail & GalleryFeedCard (no conditional undefined mount, no competing scale)
+  assert.ok(!ehThumb.includes('this.feedSlot && this.feedRigActive ? this.feedImageUpdater : undefined'))
+  assert.ok(!ehThumb.includes('this.feedSlot && this.feedRigActive ? this.feedOverlayUpdater : undefined'))
+  assert.ok(!ehThumb.includes('scale(this.feedSlot && this.feedRigActive ? undefined :'))
+  assert.ok(!cardSrc.includes('feedImageUpdater: this.rigActive ? this.cell.rig.image : undefined'))
+  assert.ok(!cardSrc.includes('feedCachedImageUpdater: this.rigActive ? this.cell.rig.cachedImage : undefined'))
+  assert.ok(!cardSrc.includes('feedOverlayUpdater: this.rigActive ? this.cell.rig.coverOverlay : undefined'))
+  assert.ok(!cardSrc.includes('@Computed\n  get headingMoving()'))
+  assert.ok(!cardSrc.includes('this.rigActive ? this.cell.rig.compactOverlay : undefined'))
+  assert.ok(!cardSrc.includes('this.rigActive ? this.cell.rig.badge : undefined'))
+  assert.ok(!cardSrc.includes('this.rigActive ? this.cell.rig.coverCount : undefined'))
+  assert.ok(!cardSrc.includes('this.rigActive ? this.cell.rig.staticCaption : undefined'))
+
+  // P1: Corner badge keeps translated text attached; row language never rotates 45 deg
+  assert.ok(!cardSrc.includes("? '' : this.gallery.translated"))
+  assert.ok(!rigSrc.includes('this.language.setRotate(CATEGORY_BADGE_TEXT_ANGLE'))
+  assert.ok(rigSrc.includes('this.language.setRotate(0)'))
+
+  // P1/P2: GallerySimpleCard hides all moving footer fields; WF->GRID keeps waterfall mounted
+  for(const k of [':favorite',':language',':pages',':category']){
+    const idx=simpleSrc.indexOf(k)
+    assert.ok(idx>0 && simpleSrc.slice(idx,idx+160).includes('this.headingMoving ? Visibility.Hidden : Visibility.Visible'),
+      'GallerySimpleCard must hide '+k+' while headingMoving')
+  }
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const {FeedPlane,feedInk}=GalleryFeedPlane
+  const wf=new FeedPlane([{id:'w',source:0.7,ratio:0.7,caption:60}],'waterfall',360,2,0,0).boxes.get('w')
+  const grid=new FeedPlane([{id:'w',source:0.7,ratio:0.7,caption:40}],'grid',360,2,0,0).boxes.get('w')
+  const simple=new FeedPlane([{id:'w',source:0.7,ratio:0.7,caption:0}],'simpleList',360,1,0,0).boxes.get('w')
+  wf.ink={...feedInk(wf,14,36),date:{x:100,y:wf.textY,size:12,alpha:1,maxWidth:54},rating:{x:8,y:wf.textY,size:12,alpha:1}}
+  grid.ink={...feedInk(grid,14,36),date:{x:8,y:grid.textY+40,size:12,alpha:1}}
+  simple.ink={...feedInk(simple,14,36),category:{x:100,y:simple.textY+70,size:10,alpha:1},
+    author:{x:100,y:simple.textY+20,size:10,alpha:1},pages:{x:200,y:simple.textY+50,size:10,alpha:1}}
+
+  const rigWfGrid=new FeedCardRig()
+  rigWfGrid.arm(wf,grid,false,'#222',{},{categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12})
+  assert.equal(rigWfGrid.rigMode,'waterfall','WF->GRID keeps waterfall mounted for flicker-free reversal')
+
+  // Destination-only fields (category/author/pages in WF->SIMPLE) must initialize at opacity 0
+  const rigWfSimple=new FeedCardRig()
+  rigWfSimple.arm(wf,simple,false,'#222',{},{categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12})
+  assert.equal(rigWfSimple.category.alpha,0,'destination-only category must start hidden')
+  assert.equal(rigWfSimple.author.alpha,0,'destination-only author must start hidden')
+  assert.equal(rigWfSimple.pages.alpha,0,'destination-only pages must start hidden')
+  assert.equal(rigWfSimple.language.angle,0)
+
+  // applyRest pushes exact restZoom when image overflows cover slot
+  const zoomBox={...wf,imageWidth:200,imageHeight:300,coverWidth:160,coverHeight:200}
+  rigWfSimple.applyRest(zoomBox,false,'#222')
+  close(rigWfSimple.image.sx,1.25,'applyRest pushes exact restZoom to permanent image updater')
+  close(rigWfSimple.cachedImage.sx,1.25,'applyRest pushes exact restZoom to permanent cachedImage updater')
 })

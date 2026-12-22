@@ -446,10 +446,10 @@ export struct EhThumbnail {
   @Builder
   cachedCoverRatioLayer() {
     if (this.cachedCover !== undefined && (!this.feedSlot || !this.loaded || this.failed)) {
-      if (this.feedSlot && this.feedRigActive) {
+      if (this.feedSlot) {
         Image(this.cachedCover)
-          .width(this.feedBaseImageWidth)
-          .height(this.feedBaseImageHeight)
+          .width(this.feedRigActive ? this.feedBaseImageWidth : this.coverRatioSurfaceWidth())
+          .height(this.feedRigActive ? this.feedBaseImageHeight : this.coverRatioSurfaceHeight())
           .objectFit(ImageFit.Cover)
           .borderRadius(0)
           .opacity(this.transitionForegroundOpacity())
@@ -540,15 +540,15 @@ export struct EhThumbnail {
         }
           .width(this.feedSlot ? (this.feedRigActive ? this.feedBaseImageWidth : this.coverRatioSurfaceWidth()) : undefined)
           .height(this.feedSlot ? (this.feedRigActive ? this.feedBaseImageHeight : this.coverRatioSurfaceHeight()) : undefined)
-          .scale(this.feedSlot && this.feedRigActive ? undefined : { x: this.feedZoom(), y: this.feedZoom() })
+          .scale(this.feedSlot ? undefined : { x: this.feedZoom(), y: this.feedZoom() })
           .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
-          .attributeModifier(this.feedSlot && this.feedRigActive ? this.feedImageUpdater : undefined)
+          .attributeModifier(this.feedSlot ? this.feedImageUpdater : undefined)
         Stack({ alignContent: Alignment.Center }) {
           this.coverOverlay()
         }
           .width('100%')
           .height('100%')
-          .attributeModifier(this.feedSlot && this.feedRigActive ? this.feedOverlayUpdater : undefined)
+          .attributeModifier(this.feedSlot ? this.feedOverlayUpdater : undefined)
           .hitTestBehavior(HitTestMode.None)
       }
       // Both feed dimensions come from the same real cover slot. Never

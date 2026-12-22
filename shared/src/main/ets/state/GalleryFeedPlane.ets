@@ -96,6 +96,7 @@ export interface CaptionField {
   y: number
   size: number
   alpha: number
+  maxWidth?: number
 }
 
 export interface CaptionRun {
@@ -208,7 +209,9 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
     const dy = endY - startY
     return { x: mix(from.x - (a ? 0 : dx), to.x + (b ? 0 : dx)),
       y: mix(from.y - (a ? 0 : dy), to.y + (b ? 0 : dy)), size: mix(from.size, to.size),
-      alpha: mix(a?.alpha ?? 0, b?.alpha ?? 0) }
+      alpha: mix(a?.alpha ?? 0, b?.alpha ?? 0),
+      maxWidth: from.maxWidth !== undefined || to.maxWidth !== undefined ?
+        mix(from.maxWidth ?? to.maxWidth ?? 0, to.maxWidth ?? from.maxWidth ?? 0) : undefined }
   }
   const runs = first.runs && last.runs ? first.runs.map((r: CaptionRun, i: number): CaptionRun => {
     const to = last.runs![i]
@@ -379,7 +382,9 @@ export function feedInterpolate(a: FeedBox, b: FeedBox, t: number): FeedBox {
   const fromRow = isFeedRow(a.mode)
   const toRow = isFeedRow(b.mode)
   const ink = mixInk(a, b, t)
-  const mode = (!fromRow && toRow) || (b.mode === ListMode.COVER_WALL && !isFeedOverlay(a.mode)) ? a.mode : b.mode
+  const mode = (!fromRow && toRow) ||
+    (b.mode === ListMode.COVER_WALL && !isFeedOverlay(a.mode)) ||
+    (a.mode === ListMode.WATERFALL && b.mode === ListMode.GRID) ? a.mode : b.mode
   const insetX = mix(a.insetX, b.insetX)
   const insetY = mix(a.insetY, b.insetY)
   const gap = mode === ListMode.GRID ? T.SPACE_XS : isFeedOverlay(mode) ? 0 : T.SPACE_SM

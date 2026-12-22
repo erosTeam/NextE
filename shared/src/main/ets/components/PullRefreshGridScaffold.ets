@@ -140,8 +140,9 @@ export struct PullRefreshGridScaffold {
   // Cover-part w/h ratio at a gallery index (the part the fingers press on). Grid cards always crop
   // the cover into GALLERY_GRID_COVER_RATIO; the callback lets the list body declare that explicitly.
   @Event coverRatioAt?: (index: number) => number;
-  @Event onBeforePinchColumnChange?: () => void;
+  @Event onBeforePinchColumnChange?: (nextCols?: number, nextMinWidth?: number, gridWidth?: number) => void;
   @Event onAfterPinchColumnChange?: () => void;
+  @Event onGridWidthMeasured?: (width: number) => void;
   @Event onPinchCancel?: () => void;
 
   @Local private nativeSpringEdges: number = EffectEdge.START | EffectEdge.END
@@ -234,6 +235,9 @@ export struct PullRefreshGridScaffold {
       .onAreaChange((_oldValue: Area, newValue: Area) => {
         const parsed: number = Number.parseFloat(`${newValue.width}`)
         this.measuredWidth = parsed > 0 ? parsed : 0
+        if (this.onGridWidthMeasured && this.measuredWidth > 0) {
+          this.onGridWidthMeasured(this.measuredWidth)
+        }
       })
       .onReachEnd(() => {
         if (this.onReachEnd) {
@@ -323,7 +327,7 @@ export struct PullRefreshGridScaffold {
     if (cols !== this.pinchStartCols) {
       this.pinchCommitted = true
       if (this.onBeforePinchColumnChange) {
-        this.onBeforePinchColumnChange()
+        this.onBeforePinchColumnChange(cols, next, this.measuredWidth)
       }
       // Actual cross-column pinch shares the menu's Koma motion controller (capture -> apply ->
       // single anchor correction -> plan/play). The pre-threshold width updates above stay direct
