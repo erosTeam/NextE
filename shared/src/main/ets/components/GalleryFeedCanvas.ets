@@ -639,20 +639,22 @@ export struct GalleryFeedCanvas {
     // geometry for paths that can reach this viewport. A rebase or
     // interruption needs the logical pose, not the last offscreen write.
     const deferred = new Set<string>()
+    const offstage = new Set<string>()
     const progressSinceBase = (id: string, phase: number): number => {
       const start = base.get(id) ?? 0
       return phase >= 1 ? 1 : (phase - start) / (1 - start)
     }
     const pose = (id: string): FeedBox => feedInterpolate(origins.get(id)!, next.boxes.get(id)!,
       progressSinceBase(id, phaseFor(id, lastElapsed)))
-    this.deferredPose = (id: string): FeedBox | undefined => deferred.has(id) ? pose(id) : undefined
+    this.deferredPose = (id: string): FeedBox | undefined => deferred.has(id) || offstage.has(id) ? pose(id) : undefined
     const classify = (): void => {
       for (const cell of this.cells) {
         const id = cell.id
         if (!cell.focused && feedOutside(origins.get(id)!, next.boxes.get(id)!,
           this.scrollY, this.scrollY + this.viewportHeight)) {
+          offstage.delete(id)
           deferred.add(id)
-        } else if (deferred.delete(id)) {
+        } else if (deferred.delete(id) || offstage.delete(id)) {
           // Scrolling may expose a retained node between spring ticks.
           const from = origins.get(id)!
           const end = next.boxes.get(id)!
@@ -670,6 +672,7 @@ export struct GalleryFeedCanvas {
       origins = live
       for (const cell of this.cells) base.set(cell.id, phaseFor(cell.id, lastElapsed))
       deferred.clear()
+      offstage.clear()
       classify()
     }
     const tick = (): void => {
@@ -720,7 +723,18 @@ export struct GalleryFeedCanvas {
         // the same spring from the live pose, independent of neighbours.
         if (t > 0) {
           const from = cell.box
-          cell.box = feedInterpolate(origins.get(cell.id)!, next.boxes.get(cell.id)!, t)
+          const current = feedInterpolate(origins.get(cell.id)!, next.boxes.get(cell.id)!, t)
+          // R103: an item may leave long before its staggered neighbours.
+          // Publish its actual exit frame, then keep only the clock running
+          // offscreen. Scroll and reversal still read the exact live pose.
+          if (!cell.focused && ((current.y >= this.scrollY + this.viewportHeight &&
+            from.y >= this.scrollY + this.viewportHeight) ||
+            (current.y + current.height <= this.scrollY && from.y + from.height <= this.scrollY))) {
+            offstage.add(cell.id)
+            return
+          }
+          offstage.delete(cell.id)
+          cell.box = current
           cell.advancing = phase < 1 && (from.x !== cell.box.x || from.y !== cell.box.y ||
             from.width !== cell.box.width || from.height !== cell.box.height)
         }
