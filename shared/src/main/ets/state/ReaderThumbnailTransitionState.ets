@@ -42,6 +42,7 @@ export class ReaderThumbnailTransitionState {
   @Trace openingProxyOpacity: number = 1
   @Trace openingReaderImageOpacity: number = 1
   @Trace closeTargetSnapshotOpacity: number = 0
+  @Trace private buttonArrived: boolean = false
   @Trace readerImageReady: boolean = false
   @Trace presentationEpoch: number = 0
   @Trace presentationGalleryId: string = ''
@@ -225,7 +226,7 @@ export class ReaderThumbnailTransitionState {
 
   sourceHidden(componentId: string): boolean {
     // R96: while the page is still approaching, the button can lie outside its bounds.
-    if (this.closeOnLiveButton() && this.closeTargetSnapshotOpacity > 0) return false
+    if (this.closeOnLiveButton() && this.buttonArrived) return false
     return componentId.length > 0 && componentId === this.sourceComponentId &&
       (this.phase === ReaderThumbnailTransitionPhase.OPENING ||
         this.phase === ReaderThumbnailTransitionPhase.OPEN_PROXY_HANDOFF ||
@@ -365,6 +366,7 @@ export class ReaderThumbnailTransitionState {
     this.backdropOpacity = 1
     this.openingProxyOpacity = 1
     this.openingReaderImageOpacity = 0
+    this.buttonArrived = false
     this.closeTargetSnapshotOpacity = 0
     this.readerImageReady = false
     this.phase = ReaderThumbnailTransitionPhase.WAITING_READER
@@ -392,6 +394,7 @@ export class ReaderThumbnailTransitionState {
     this.backdropOpacity = 1
     this.openingProxyOpacity = 1
     this.openingReaderImageOpacity = 1
+    this.buttonArrived = false
     this.closeTargetSnapshotOpacity = 0
     this.readerImageReady = false
     this.phase = ReaderThumbnailTransitionPhase.OPEN
@@ -455,6 +458,7 @@ export class ReaderThumbnailTransitionState {
     this.backdropOpacity = 1
     this.openingProxyOpacity = 1
     this.openingReaderImageOpacity = 0
+    this.buttonArrived = false
     this.closeTargetSnapshotOpacity = 0
     this.readerImageReady = false
     this.phase = ReaderThumbnailTransitionPhase.WAITING_READER
@@ -743,6 +747,7 @@ export class ReaderThumbnailTransitionState {
       ? readerSnapshotAspectRatio
       : this.imageRatio(image)
     this.closeTargetSnapshot = closeTargetSnapshot
+    this.buttonArrived = false
     this.closeTargetSnapshotOpacity = 0
     this.prepareFullscreenProxy(
       image,
@@ -786,6 +791,12 @@ export class ReaderThumbnailTransitionState {
     this.proxyWidth = this.closeTargetWidth
     this.proxyHeight = this.closeTargetHeight
     this.proxyRadius = this.closeTargetRadius
+  }
+
+  restoreArrivedButton(): void {
+    if (this.phase === ReaderThumbnailTransitionPhase.CLOSING && this.closeOnLiveButton()) {
+      this.buttonArrived = true
+    }
   }
 
   showCloseTargetSnapshot(): void {
@@ -862,6 +873,7 @@ export class ReaderThumbnailTransitionState {
     this.backdropOpacity = 1
     this.openingProxyOpacity = 1
     this.openingReaderImageOpacity = 1
+    this.buttonArrived = false
     this.closeTargetSnapshotOpacity = 0
     this.readerImageReady = false
     this.presentationGalleryId = ''

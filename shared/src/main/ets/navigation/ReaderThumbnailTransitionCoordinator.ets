@@ -1092,8 +1092,18 @@ export class ReaderThumbnailTransitionCoordinator {
           duration: flightDuration,
           curve: Curve.Friction,
           onFinish: (): void => {
-            if (live) handoff(0, finish)
-            else finish()
+            if (!live) {
+              finish()
+              return
+            }
+            // R99/R101: changing visibility inside the page fade exposed the
+            // Download label before HDS drew its backdrop. Restore the real
+            // button at the endpoint, outside animateTo, under the opaque page.
+            transition.restoreArrivedButton()
+            uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
+              if (transition.sourceComponentId === targetId && transition.closeOnLiveButton() &&
+                !transition.closeHandoff()) handoff(0, finish)
+            }))
           },
         }, (): void => { transition.startClosing() })
         if (!live && closeTargetSnapshot !== undefined) {
