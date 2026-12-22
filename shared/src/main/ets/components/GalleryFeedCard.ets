@@ -474,13 +474,28 @@ export struct GalleryFeedCard {
   // waterfall. Those edges separate in flight (R119 1132). Carry exactly
   // those corners on the cover itself, including its fill and badges. The
   // original inner thumbnail still rounds its own bottom edge separately.
+  private movingCoverEdge(): boolean {
+    return this.headingMoving && this.ink.regular > 0 && (this.ink.list > 0 || this.ink.simple > 0)
+  }
+
   private coverCorners(): BorderRadiuses | number {
-    if (!this.headingMoving || !this.ink.list || !this.ink.regular) {
+    if (!this.movingCoverEdge()) {
       return this.grid() ? ThemeConstants.THUMB_RADIUS : 0
     }
+    // R121 849–850: the simple row has only the rounded thumbnail, no
+    // square card fill. Carry its corners and clear backing on reversal too.
+    const simple = ThemeConstants.THUMB_RADIUS * this.ink.simple
     const left = ThemeConstants.RADIUS_MD * this.ink.list
     const top = ThemeConstants.RADIUS_CARD * this.ink.regular
-    return { topLeft: left + top, topRight: top, bottomLeft: left, bottomRight: 0 }
+    return { topLeft: left + top + simple, topRight: top + simple, bottomLeft: left + simple, bottomRight: simple }
+  }
+
+  private coverFill(): ResourceColor {
+    if (!this.splitSurface()) return Color.Transparent
+    if (this.movingCoverEdge() && this.ink.simple > 0 && !this.selected()) {
+      return this.tint(Color.Transparent, this.cardColor(), 1 - this.ink.simple)
+    }
+    return this.cardColor()
   }
 
   // The slot is measured by the real row/column. The image remains its first child in
@@ -535,9 +550,9 @@ export struct GalleryFeedCard {
     .position({ x: this.cell.box.insetX, y: this.cell.box.insetY })
     .width(this.cell.box.coverWidth)
     .height(this.cell.box.coverHeight)
-    .backgroundColor(this.splitSurface() ? this.cardColor() : Color.Transparent)
+    .backgroundColor(this.coverFill())
     .borderRadius(this.coverCorners())
-    .clip(this.headingMoving && this.ink.list > 0 && this.ink.regular > 0)
+    .clip(this.movingCoverEdge())
     .id(this.grid() ? this.source() : this.keyForWork() + ':cover')
     .visibility(this.grid() && this.hidden() ? Visibility.Hidden : Visibility.Visible)
     .attributeModifier(this.reorder.coverModifierFor(this.keyForWork(), 0))
