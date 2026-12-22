@@ -425,18 +425,26 @@ export class GalleryListReorderState {
         if (!exits.length) {
           this.playByRank(ui, keys, rank, handoff)
         } else {
-          // Koma LibraryGridMotion.reorder: only removed identities fade
-          // out in place. Never clip an entering work or move it from an
-          // invented origin. Survivors start now, on their own springs.
-          const exit = appMotion().duration(90)
-          this.playByRank(ui, shifts, rank)
-          ui.animateTo({ duration: exit, delay: 0, curve: Curve.EaseOut,
-            onFinish: (): void => {
-              for (const key of exits) this.dropPending(key, revision)
-              handoff?.()
-            } }, (): void => {
-            for (const key of exits) this.poseFor(key).alpha = 0
-          })
+          const finishExit = (): void => {
+            for (const key of exits) this.dropPending(key, revision)
+            handoff?.()
+          }
+          // R79: a whole batch faded out in 90 ms while its replacements were
+          // still starting. Give departures their own old visible order on the
+          // same spring clock. No matching by slot, no wait before publication.
+          const arrivals = entering.filter((key: string): boolean => ranks.has(key))
+          if (arrivals.length > 1 && exits.length > 1) {
+            const departures = leaving.filter((key: string): boolean => exits.includes(key))
+            departures.forEach((key: string, index: number): void => { ranks.set(key, index) })
+            this.playByRank(ui, shifts.concat(departures), rank, finishExit, new Set<string>(departures))
+          } else {
+            // Preserve Koma's ordinary isolated removal, including the last row.
+            this.playByRank(ui, shifts, rank)
+            ui.animateTo({ duration: appMotion().duration(90), delay: 0, curve: Curve.EaseOut,
+              onFinish: finishExit }, (): void => {
+              for (const key of exits) this.poseFor(key).alpha = 0
+            })
+          }
           this.releaseLater(shifts, revision)
           return
         }
@@ -468,7 +476,7 @@ export class GalleryListReorderState {
   // delay (rank * 22 ms, scaled by speed, capped at rank 10) — Koma's LibraryGridMotion.play shape.
   // Every moving item returns to identity for its item, cover (sx/sy/radius) and title poses.
   private playByRank(ui: UIContext, keys: string[], rankOf: (key: string) => number,
-    handoff?: () => void): void {
+    handoff?: () => void, departures?: Set<string>): void {
     if (keys.length === 0) {
       return
     }
@@ -492,6 +500,10 @@ export class GalleryListReorderState {
       }, () => {
         for (const key of group) {
           const pose: ReorderPoseState = this.poseFor(key)
+          if (departures?.has(key)) {
+            pose.alpha = 0
+            continue
+          }
           pose.x = 0
           pose.y = 0
           pose.alpha = 1
