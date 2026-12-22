@@ -421,80 +421,28 @@ export function planGalleryMotion(containerKey: string, before: GalleryLayoutIte
   return plan
 }
 
-// Work outwards from the pressed work. Its normalized cover point is the
-// interpolation of the two measured points (including any real scroll cap).
-// No neighbour may subsequently move it. Resolve the whole card including text.
+// Koma f0ab91851: anchor correction belongs to the measured endpoints.
+// Neighbours can cross. A stagger changes only the start of this work.
 export function galleryFeedFrame(before: GalleryLayoutItem[], after: GalleryLayoutItem[],
-  progress: (id: string) => number, separateLanes: boolean = true, anchorId: string = ''): GalleryLayoutItem[] {
-  const targets = new Map<string, GalleryLayoutItem>()
-  for (const item of after) targets.set(item.id, item)
+  progress: (id: string) => number): GalleryLayoutItem[] {
   const origins = new Map<string, GalleryLayoutItem>()
   for (const item of before) origins.set(item.id, item)
   const frame: GalleryLayoutItem[] = []
-  const pivot = separateLanes ? after.findIndex((item: GalleryLayoutItem): boolean => item.id === anchorId) : -1
-  const ordered = pivot > 0 ? after.slice(0, pivot + 1).reverse().concat(after.slice(pivot + 1)) : after
-  // Exchange lanes on a shared clock. The vertical paths retain each
-  // work's own stagger. Only neighbours changing sides need clearance.
-  let phase = 0
-  let moving = 0
-  if (separateLanes) {
-    for (const work of ordered) {
-      if (!origins.has(work.id)) continue
-      phase += progress(work.id)
-      moving++
-    }
-    if (moving > 0) phase /= moving
-  }
-  // The odds of lateral travel are the cube of the clock odds. Invert
-  // that same curve to compute the exact first/last edge contact below.
-  const lateral = phase ** 3 / (phase ** 3 + (1 - phase) ** 3)
-  const clearanceTime = (gap: number): number => Math.cbrt(gap) / (Math.cbrt(gap) + Math.cbrt(1 - gap))
-  for (const target of ordered) {
+  for (const target of after) {
     const old = origins.get(target.id)
     if (!old) continue
-    const travel = progress(target.id)
-    const p = separateLanes ? lateral : travel
+    const p = progress(target.id)
     const mix = (a: GalleryBox, b: GalleryBox): GalleryBox => {
       return { x: a.x + (b.x - a.x) * p, y: a.y + (b.y - a.y) * p,
         width: a.width + (b.width - a.width) * p, height: a.height + (b.height - a.height) * p }
     }
-    const box = mix(old.rect, target.rect)
-    const initialY = box.y
-    if (separateLanes && target.id !== anchorId) box.y = old.rect.y + (target.rect.y - old.rect.y) * travel
-    const above = target.index < (targets.get(anchorId)?.index ?? -1)
-    for (const previous of frame) {
-      if (!separateLanes) break
-      const a = previous.rect
-      const start = origins.get(previous.id)!.rect
-      const end = targets.get(previous.id)!.rect
-      const left = start.x - old.rect.x - old.rect.width
-      const right = old.rect.x - start.x - start.width
-      const endsLeft = end.x - target.rect.x - target.rect.width
-      const endsRight = target.rect.x - end.x - end.width
-      // A separating horizontal axis at both ends is preserved by the
-      // common lateral interpolation, including different column widths.
-      if ((left >= 0 && endsLeft >= 0) || (right >= 0 && endsRight >= 0)) continue
-      const oldOverlap = above ? old.rect.y + old.rect.height - start.y : start.y + start.height - old.rect.y
-      const newOverlap = above ? target.rect.y + target.rect.height - end.y : end.y + end.height - target.rect.y
-      // Clear the caption before the first horizontal contact, and don't
-      // let it descend again until the destination lanes are separate.
-      const exit = left >= 0 ? left / (left - endsLeft) : right >= 0 ? right / (right - endsRight) : 0
-      const enter = endsLeft >= 0 ? endsLeft / (endsLeft - left) : endsRight >= 0 ? endsRight / (endsRight - right) : 0
-      const leave = phase === 0 ? 1 : exit > 0 ? Math.max(0, 1 - phase / clearanceTime(exit)) : 0
-      const arrive = phase === 1 ? 1 : enter > 0 ? Math.max(0, 1 - (1 - phase) / clearanceTime(enter)) : 0
-      const allowance = Math.max(0, oldOverlap) * leave + Math.max(0, newOverlap) * arrive
-      if (above) box.y = Math.min(box.y, a.y - box.height + allowance)
-      else box.y = Math.max(box.y, a.y + a.height - allowance)
-    }
     const parts = new Map<string, GalleryBox>()
     target.parts.forEach((end: GalleryBox, name: string): void => {
-      const part = mix(old.parts.get(name) ?? end, end)
-      part.y += box.y - initialY
-      parts.set(name, part)
+      parts.set(name, mix(old.parts.get(name) ?? end, end))
     })
-    frame.push({ id: target.id, index: target.index, rect: box, parts: parts })
+    frame.push({ id: target.id, index: target.index, rect: mix(old.rect, target.rect), parts: parts })
   }
-  return pivot > 0 ? frame.sort((a: GalleryLayoutItem, b: GalleryLayoutItem): number => a.index - b.index) : frame
+  return frame
 }
 
 /** Applies poses to the live attributes (cards / scaffolds implement this via AttributeModifier). */
@@ -590,7 +538,6 @@ export class GalleryLayoutMotionController {
   private plan: GalleryMotionPlan | undefined = undefined
   private oldEdge: number = 0
   private feedFrame: GalleryLayoutItem[] = []
-  private feedAnchorId: string = ''
   isAnimating(): boolean {
     return this.plan !== undefined
   }
@@ -668,7 +615,6 @@ export class GalleryLayoutMotionController {
     }
     this.plan = undefined
     this.feedFrame = []
-    this.feedAnchorId = pinch?.anchorActive() ? pinch.anchorId : ''
     if (view.motion === 'off' || before.length === 0) {
       if (pinch === undefined) {
         apply()
@@ -1524,7 +1470,7 @@ export class GalleryLayoutMotionController {
       this.applyLayoutSync((): void => { sink.begin(plan) })
     })
     if (view.permanentFeed?.()) {
-      this.playFeed(ui, plan, before, after, sink, profile, revision, view.waterfallRelayout?.() === true)
+      this.playFeed(ui, plan, before, after, sink, profile, revision)
       return
     }
     const needsSettle: boolean = view.settleNextFrame !== undefined && view.settleNextFrame()
@@ -1599,8 +1545,7 @@ export class GalleryLayoutMotionController {
   // The feed changes the measured clip, not the bitmap transform. Keep the last
   // published geometry for immediate reversal; the scroller only knows the target.
   private playFeed(ui: UIContext, plan: GalleryMotionPlan, before: GalleryLayoutItem[],
-    after: GalleryLayoutItem[], sink: GalleryMotionSink, profile: AppMotionProfile, revision: number,
-    separateLanes: boolean): void {
+    after: GalleryLayoutItem[], sink: GalleryMotionSink, profile: AppMotionProfile, revision: number): void {
     const delays = new Map<string, number>()
     const targets = new Map<string, GalleryLayoutItem>()
     for (const item of after) targets.set(item.id, item)
@@ -1631,7 +1576,7 @@ export class GalleryLayoutMotionController {
         sink.releaseHold?.()
         return
       }
-      this.feedFrame = galleryFeedFrame(before, after, (id: string): number => fractions.get(id) ?? 1, separateLanes, this.feedAnchorId)
+      this.feedFrame = galleryFeedFrame(before, after, (id: string): number => fractions.get(id) ?? 1)
       const current = new Map<string, GalleryLayoutItem>()
       for (const item of this.feedFrame) current.set(item.id, item)
       this.applyLayoutSync((): void => {

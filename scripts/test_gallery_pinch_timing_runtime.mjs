@@ -903,7 +903,15 @@ test('retained feed follows the current box on reversal and releases after cance
   assert.equal(frames.length,0)
 })
 
-test('crossing waterfall lanes leave both real card rectangles disjoint', () => {
+// e210–212 / Koma f0ab91851: crossing is allowed. The former disjointness
+// assertion required moving a neighbour off its own measured path.
+function onMeasuredPath(actual, start, end, t, label) {
+  for (const part of ['x','y','width','height']) {
+    near(actual[part],start[part]+(end[part]-start[part])*t,.001,label+' '+part)
+  }
+}
+
+test('crossing waterfall cards keep their own progress on both axes', () => {
   const { galleryFeedFrame } = loadMotion()
   const card = (id,x,y,width,height) => ({id,index:Number(id),rect:{x,y,width,height},
     parts:new Map([['cover',{x,y,width,height:height-100}]])})
@@ -916,7 +924,7 @@ test('crossing waterfall lanes leave both real card rectangles disjoint', () => 
       if (n===0 || n===40) nearBox(b,(n===0 ? from : to)[1].rect,.001,'crossing endpoint')
       assert.ok(Math.abs(b.y-prior)<40, `lane transition jumped ${b.y-prior} in sample ${n}`)
       prior = b.y
-      assert.ok(a.x+a.width<=b.x || b.x+b.width<=a.x || a.y+a.height<=b.y || b.y+b.height<=a.y)
+      for (const [i,box] of [a,b].entries()) onMeasuredPath(box,from[i].rect,to[i].rect,n/40,'crossing '+n)
     }
   }
 })
@@ -1034,14 +1042,14 @@ test('r23 waterfall keeps the pressed cover fraction while adjacent works exchan
         parts:new Map([...v.parts].map(([k,b])=>[k,{...b,y:b.y+dy}]))}))
       for (let n=0;n<=120;n++) {
         const progress = id => Math.min(1,Math.max(0,(n-from.findIndex(v=>v.id===id)*6)/100))
-        const frame = galleryFeedFrame(from,shifted,progress,true,'4419393')
+        const frame = galleryFeedFrame(from,shifted,progress)
         near(point(frame[2].parts.get('cover')),pin,0.001,'finger point at '+n)
         for (const [i,v] of frame.entries()) {
           if (!n || n===120) nearBox(v.rect,(!n?from:shifted)[i].rect,.001,'endpoint')
-          for (const u of frame.slice(0,i)) {
-            const a=u.rect,b=v.rect
-            assert.ok(Math.min(a.x+a.width-b.x,b.x+b.width-a.x,a.y+a.height-b.y,b.y+b.height-a.y)<.001,
-              'cover or caption collision at '+n+' '+u.id+'/'+v.id)
+          const t=progress(v.id)
+          onMeasuredPath(v.rect,from[i].rect,shifted[i].rect,t,'card '+v.id)
+          for (const [key,rect] of v.parts) {
+            onMeasuredPath(rect,from[i].parts.get(key),shifted[i].parts.get(key),t,key+' '+v.id)
           }
         }
       }
