@@ -424,6 +424,13 @@ export struct DownloadQueuePage {
   }
 
   private projectionTimer: number = -1
+  private removalOrigin?: Map<string, ReorderRect>
+  private removalKey: string = ''
+
+  private captureRemoval(key: string): void {
+    this.removalKey = key
+    this.removalOrigin = this.measureVisibleTasks(this.downloadView.viewType)
+  }
 
   // R84: ArkUI rejects flushUIUpdates in @Monitor. Keep the old rows mounted
   // until capture, publish and destination measurement can run together.
@@ -454,6 +461,7 @@ export struct DownloadQueuePage {
 
   @Monitor('downloadView.viewType')
   private onDownloadViewTypeChanged(): void {
+    this.removalOrigin = undefined
     this.releaseDeparture()
     // Switching between gallery/archiver is a swipe, not a data change: the new view's measured
     // geometry becomes its baseline once the swipe has settled; no reorder is started for the switch.
@@ -522,6 +530,7 @@ export struct DownloadQueuePage {
   }
 
   aboutToDisappear(): void {
+    this.removalOrigin = undefined
     if (this.projectionTimer !== -1) clearTimeout(this.projectionTimer)
     this.projectionTimer = -1
     this.releaseDeparture()
@@ -580,6 +589,16 @@ export struct DownloadQueuePage {
     const changed = prior.length > 0 && (next.length !== prior.length ||
       prior.some((key: string, index: number): boolean => key !== next[index]))
     const before = changed ? this.measureVisibleTasks(view) : new Map<string, ReorderRect>()
+    // The storage layer may have invalidated a row before notifying us.
+    // Keep the pre-delete geometry for that removal only; a later scroll wins.
+    if (changed && this.removalOrigin) {
+      if (prior.includes(this.removalKey) && !next.includes(this.removalKey)) {
+        this.removalOrigin.forEach((rect: ReorderRect, key: string) => {
+          if (!before.has(key)) before.set(key, rect)
+        })
+      }
+      this.removalOrigin = undefined
+    }
     if (before.size) this.retainDepartures(view, prior, next)
     const publish = (): void => {
       this.galleryTaskGroups = projection.galleryGroups
@@ -589,14 +608,25 @@ export struct DownloadQueuePage {
     }
     // Folded groups and headers invalidate flat slot estimates.
     if (before.size && next.length) {
-      UIUtils.applySync(publish)
-      UIUtils.flushUIUpdates()
+      // A V2 flush alone may still report the old native ListItemGroup
+      // positions (R85). Commit layout before sampling the destination,
+      // then commit the inverse offset before the first painted frame.
+      this.getUIContext().animateTo({ duration: 0 }, (): void => {
+        UIUtils.applySync(publish)
+        UIUtils.flushUIUpdates()
+      })
     } else {
       publish()
     }
     this.publishSelection()
     this.syncPinnedTaskGroup(view)
-    if (before.size && (!next.length || this.stageProjection(next, before, view))) {
+    let staged = false
+    if (before.size && next.length) {
+      this.getUIContext().animateTo({ duration: 0 }, (): void => {
+        staged = this.stageProjection(next, before, view)
+      })
+    }
+    if (before.size && (!next.length || staged)) {
       this.syncReorderSignatures()
     } else {
       this.observeReorderPopulation()
@@ -1115,9 +1145,11 @@ export struct DownloadQueuePage {
   }
 
   private async removeTask(task: DownloadGalleryTask): Promise<void> {
+    this.captureRemoval(this.galleryActionKey(task))
     try {
       await DownloadQueueSettings.removeGallery(this.ctx(), task.gid, task.token, task.preferOriginal)
     } catch (error) {
+      this.removalOrigin = undefined
       DiagnosticLogger.warn(
         'download',
         'download_gallery_remove_failed',
@@ -1129,9 +1161,11 @@ export struct DownloadQueuePage {
   }
 
   private async removeArchiverTask(task: DownloadArchiverTask): Promise<void> {
+    this.captureRemoval(this.archiverActionKey(task))
     try {
       await DownloadQueueSettings.removeArchiver(this.ctx(), task.tag)
     } catch (error) {
+      this.removalOrigin = undefined
       DiagnosticLogger.warn(
         'download',
         'download_archiver_remove_failed',
