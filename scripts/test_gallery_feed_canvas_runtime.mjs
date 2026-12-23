@@ -803,7 +803,7 @@ test('R123 shared render rig never mutates @Trace cell.box during active ticks a
   rig.arm(wfToSimple,sm,false,'#ffffff',{card:{r:255,g:255,b:255,a:1}},{categoryWidth:30,categoryHeight:12,pagesWidth:24,pagesHeight:12})
   rig.cover.initializeModifier(rig.cover.attribute)
   assert.equal(attached.bg,'#80ffffff','simple<->waterfall cover backing must blend transparently')
-  assert.deepEqual(Array.from(attached.clip.r),[sc.topLeft,sc.topRight,sc.bottomLeft,sc.bottomRight])
+  assert.deepEqual(Array.from(attached.clip.r),[sc.topLeft,sc.topRight,sc.bottomRight,sc.bottomLeft])
   close(attached.w,rig.maxCoverW,'R130: cover attribute receives atomic maxCoverW')
   close(attached.h,rig.maxCoverH,'R130: cover attribute receives atomic maxCoverH')
 })
@@ -1347,4 +1347,44 @@ test('R130 atomic frame sync: setSize on cover/image, live alpha bindings, and G
   assert.ok(!spriteSrc.includes('heightValue: this.sheetRenderHeight()'))
   assert.ok(!spriteSrc.includes('widthValue: this.boxWidth()'))
   assert.ok(!spriteSrc.includes('heightValue: this.boxHeight()'))
+})
+
+test('R133 buildRectShape uses clockwise [tl, tr, br, bl] order for ArkUI runtime',()=>{
+  const rigSrc=readFileSync(new URL('../shared/src/main/ets/components/GalleryFeedMotionRig.ets',import.meta.url),'utf8')
+  assert.ok(rigSrc.includes('shape.radius([tl, tr, br, bl])'),
+    'buildRectShape must pass clockwise [tl, tr, br, bl] to RectShape.radius')
+  assert.ok(!rigSrc.includes('shape.radius([tl, tr, bl, br])'),
+    'buildRectShape must not pass SDK-comment [tl, tr, bl, br] order')
+
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const TC=ThemeConstants.ThemeConstants
+  const {feedInk,FeedPlane,modeCoverCorners,modeCaptionCorners}=GalleryFeedPlane
+  const assertClip=(mode,coverExpected,captionExpected)=>{
+    const isList=mode==='list'
+    const box=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:isList?180:80}],mode,364,mode==='grid'||mode==='waterfall'?2:1,0,0).boxes.get('1')
+    box.ink=feedInk(box,14,40)
+    const rig=new FeedCardRig()
+    let coverClip=null
+    let capClip=null
+    rig.cover.attribute={
+      width:()=>{},height:()=>{},translate:()=>{},scale:()=>{},rotate:()=>{},opacity:()=>{},backgroundColor:()=>{},
+      clipShape:s=>{coverClip=s},
+    }
+    rig.captionSurface.attribute={
+      width:()=>{},height:()=>{},translate:()=>{},scale:()=>{},rotate:()=>{},opacity:()=>{},backgroundColor:()=>{},
+      clipShape:s=>{capClip=s},
+    }
+    rig.applyRest(box,isList,{card:{r:255,g:255,b:255,a:1}},'#ffffff',{categoryWidth:30,categoryHeight:12,pagesWidth:24,pagesHeight:12})
+    rig.cover.initializeModifier(rig.cover.attribute)
+    rig.captionSurface.initializeModifier(rig.captionSurface.attribute)
+    assert.deepEqual(Array.from(coverClip.r),coverExpected,mode+' cover RectShape.radius clockwise order')
+    if(captionExpected){
+      assert.deepEqual(Array.from(capClip.r),captionExpected,mode+' caption RectShape.radius clockwise order')
+    }
+  }
+  assert.deepEqual(Array.from(modeCoverCorners('list')),[TC.RADIUS_MD,0,TC.RADIUS_MD,0])
+  assert.deepEqual(Array.from(modeCaptionCorners('list')),[0,TC.RADIUS_MD,0,TC.RADIUS_MD])
+  assertClip('list',[TC.RADIUS_MD,0,0,TC.RADIUS_MD],[0,TC.RADIUS_MD,TC.RADIUS_MD,0])
+  assertClip('grid',[TC.GALLERY_GRID_CARD_RADIUS,TC.GALLERY_GRID_CARD_RADIUS,0,0],[0,0,TC.GALLERY_GRID_CARD_RADIUS,TC.GALLERY_GRID_CARD_RADIUS])
+  assertClip('waterfall',[TC.RADIUS_CARD,TC.RADIUS_CARD,0,0],[0,0,TC.RADIUS_CARD,TC.RADIUS_CARD])
 })

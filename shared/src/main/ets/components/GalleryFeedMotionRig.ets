@@ -106,7 +106,9 @@ function buildRectShape(spec: ClipRectSpec): RectShape {
   const br = Math.max(0, Math.min(cap, spec.bottomRight))
   const shape = new RectShape({ width: w, height: h })
   if (tl > 0 || tr > 0 || bl > 0 || br > 0) {
-    shape.radius([tl, tr, bl, br])
+    // Device 201 ArkUI runtime interprets RectShape.radius clockwise as [tl, tr, br, bl]
+    // (opposite to the SDK .d.ts comment).
+    shape.radius([tl, tr, br, bl])
   }
   return shape
 }
