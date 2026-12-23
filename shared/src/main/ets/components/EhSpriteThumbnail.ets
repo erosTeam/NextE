@@ -363,33 +363,37 @@ export struct EhSpriteThumbnail {
     Stack({ alignContent: Alignment.Center }) {
       if (this.spriteWidth > 0 && this.thumbWidth > 0 && this.thumbHeight > 0) {
         Stack({ alignContent: Alignment.TopStart }) {
-          EhImageKnifeImage({
-            src: EhConstants.cdnThumb(this.url),
-            widthValue: this.sheetRenderWidth(),
-            heightValue: this.sheetRenderHeight(),
-            objectFit: ImageFit.Fill,
-            priority: EH_IMAGE_PRIORITY_LOW,
-            maxRetries: SPRITE_THUMB_MAX_RETRIES,
-            retryDelayMs: SPRITE_THUMB_RETRY_DELAY_MS,
-            settleTimeoutMs: SPRITE_THUMB_SETTLE_TIMEOUT_MS,
-            connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
-            readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
-            reloadToken: this.activeReloadToken,
-            onImageInfo: (width: number, height: number) => {
-              this.onThumbImageInfo(width, height)
-            },
-          })
-            .offset({ x: -(this.offsetX * this.factor()), y: 0 })
-            .blur(18)
-            .opacity(0.9)
+          Stack({ alignContent: Alignment.TopStart }) {
+            EhImageKnifeImage({
+              src: EhConstants.cdnThumb(this.url),
+              widthValue: '100%',
+              heightValue: '100%',
+              objectFit: ImageFit.Fill,
+              priority: EH_IMAGE_PRIORITY_LOW,
+              maxRetries: SPRITE_THUMB_MAX_RETRIES,
+              retryDelayMs: SPRITE_THUMB_RETRY_DELAY_MS,
+              settleTimeoutMs: SPRITE_THUMB_SETTLE_TIMEOUT_MS,
+              connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
+              readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
+              reloadToken: this.activeReloadToken,
+              onImageInfo: (width: number, height: number) => {
+                this.onThumbImageInfo(width, height)
+              },
+            })
+              .blur(18)
+              .opacity(0.9)
+          }
+          .width(this.sheetRenderWidth())
+          .height(this.sheetRenderHeight())
+          .offset({ x: -(this.offsetX * this.factor()), y: 0 })
         }
         .width(this.boxWidth())
         .height(this.boxHeight())
       } else if (this.fitHeight) {
         EhImageKnifeImage({
           src: EhConstants.cdnThumb(this.url),
-          widthValue: this.boxWidth(),
-          heightValue: this.boxHeight(),
+          widthValue: '100%',
+          heightValue: '100%',
           objectFit: ImageFit.Cover,
           priority: EH_IMAGE_PRIORITY_LOW,
           maxRetries: SPRITE_THUMB_MAX_RETRIES,
@@ -404,8 +408,8 @@ export struct EhSpriteThumbnail {
       } else {
         EhImageKnifeImage({
           src: EhConstants.cdnThumb(this.url),
-          widthValue: this.boxWidth(),
-          heightValue: this.boxHeight(),
+          widthValue: '100%',
+          heightValue: '100%',
           objectFit: ImageFit.Cover,
           priority: EH_IMAGE_PRIORITY_LOW,
           maxRetries: SPRITE_THUMB_MAX_RETRIES,
@@ -451,32 +455,38 @@ export struct EhSpriteThumbnail {
       // to this thumb's column; the box is exactly the scaled thumb, so only this thumb shows — undistorted,
       // rounded.
       Stack({ alignContent: Alignment.TopStart }) {
-        EhImageKnifeImage({
-          src: EhConstants.cdnThumb(this.url),
-          widthValue: this.sheetRenderWidth(),
-          heightValue: this.sheetRenderHeight(),
-          objectFit: ImageFit.Fill,
-          contentTransition: ContentTransitionType.OPACITY,
-          maxRetries: SPRITE_THUMB_MAX_RETRIES,
-          retryDelayMs: SPRITE_THUMB_RETRY_DELAY_MS,
-          settleTimeoutMs: SPRITE_THUMB_SETTLE_TIMEOUT_MS,
-          connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
-          readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
-          reloadToken: this.activeReloadToken,
-          onComplete: () => {
-            this.onThumbComplete()
-          },
-          onContentReady: (content: EhImageContentSource) => {
-            this.onThumbContentReady(content)
-          },
-          onImageInfo: (width: number, height: number) => {
-            this.onThumbImageInfo(width, height)
-          },
-          onError: () => {
-            this.onThumbError()
-          },
-        })
-          .offset({ x: -(this.offsetX * this.factor()), y: 0 })
+        // Host Stack owns dynamic sheetRenderWidth/Height + offset so the native ContentSlot
+        // always fills '100%' x '100%' synchronously with ArkUI V2 frame & motionEpoch updates.
+        Stack({ alignContent: Alignment.TopStart }) {
+          EhImageKnifeImage({
+            src: EhConstants.cdnThumb(this.url),
+            widthValue: '100%',
+            heightValue: '100%',
+            objectFit: ImageFit.Fill,
+            contentTransition: ContentTransitionType.OPACITY,
+            maxRetries: SPRITE_THUMB_MAX_RETRIES,
+            retryDelayMs: SPRITE_THUMB_RETRY_DELAY_MS,
+            settleTimeoutMs: SPRITE_THUMB_SETTLE_TIMEOUT_MS,
+            connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
+            readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
+            reloadToken: this.activeReloadToken,
+            onComplete: () => {
+              this.onThumbComplete()
+            },
+            onContentReady: (content: EhImageContentSource) => {
+              this.onThumbContentReady(content)
+            },
+            onImageInfo: (width: number, height: number) => {
+              this.onThumbImageInfo(width, height)
+            },
+            onError: () => {
+              this.onThumbError()
+            },
+          })
+        }
+        .width(this.sheetRenderWidth())
+        .height(this.sheetRenderHeight())
+        .offset({ x: -(this.offsetX * this.factor()), y: 0 })
         this.statusOverlay()
       }
       .width(this.boxWidth())
@@ -489,8 +499,8 @@ export struct EhSpriteThumbnail {
       Stack({ alignContent: Alignment.Center }) {
         EhImageKnifeImage({
           src: EhConstants.cdnThumb(this.url),
-          widthValue: this.boxWidth(),
-          heightValue: this.boxHeight(),
+          widthValue: '100%',
+          heightValue: '100%',
           objectFit: ImageFit.Cover,
           radius: this.radius,
           contentTransition: ContentTransitionType.OPACITY,
@@ -524,8 +534,8 @@ export struct EhSpriteThumbnail {
       Stack({ alignContent: Alignment.Center }) {
         EhImageKnifeImage({
           src: EhConstants.cdnThumb(this.url),
-          widthValue: this.boxWidth(),
-          heightValue: this.boxHeight(),
+          widthValue: '100%',
+          heightValue: '100%',
           objectFit: ImageFit.Cover,
           radius: this.radius,
           contentTransition: ContentTransitionType.OPACITY,

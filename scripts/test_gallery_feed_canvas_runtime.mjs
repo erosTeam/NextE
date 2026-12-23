@@ -1334,4 +1334,17 @@ test('R130 atomic frame sync: setSize on cover/image, live alpha bindings, and G
   assert.ok(!allThumbSrc.includes('armForNextBuild('), 'GalleryAllThumbnailsPage must not use LazyForEach/Grid armForNextBuild')
   assert.ok(!allThumbSrc.includes('scrollToIndex('), 'Scroll-based GalleryAllThumbnailsPage must use scrollTo, not scrollToIndex')
   assert.ok(gridScaf.includes('this.pinchModeKey === ListMode.THUMBNAIL_GRID ? 12 : 0'))
+
+  // R132: EhSpriteThumbnail always pins native ContentSlot EhImageKnifeImage to '100%' x '100%'
+  const spriteSrc=read('shared/src/main/ets/components/EhSpriteThumbnail.ets')
+  const knifeCalls=[...spriteSrc.matchAll(/EhImageKnifeImage\(\{[\s\S]*?\}\)/g)].map(m=>m[0])
+  assert.equal(knifeCalls.length,6,'EhSpriteThumbnail should have 6 EhImageKnifeImage sites')
+  for(const call of knifeCalls){
+    assert.ok(call.includes("widthValue: '100%'") && call.includes("heightValue: '100%'"),
+      'EhSpriteThumbnail EhImageKnifeImage must use 100% x 100% host Stack to avoid 1-frame ContentSlot lag')
+  }
+  assert.ok(!spriteSrc.includes('widthValue: this.sheetRenderWidth()'))
+  assert.ok(!spriteSrc.includes('heightValue: this.sheetRenderHeight()'))
+  assert.ok(!spriteSrc.includes('widthValue: this.boxWidth()'))
+  assert.ok(!spriteSrc.includes('heightValue: this.boxHeight()'))
 })
