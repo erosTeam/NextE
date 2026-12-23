@@ -165,6 +165,8 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
   hasSize: boolean = false
   w: number = 0
   h: number = 0
+  hasZ: boolean = false
+  zIdx: number = 0
   private attached: boolean = false
   private pushed: boolean = false
 
@@ -187,6 +189,7 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     if (this.hasScale) instance.scale({ x: this.sx, y: this.sy, centerX: this.centerX, centerY: this.centerY })
     if (this.hasRotate) instance.rotate({ angle: this.angle })
     if (this.hasOpacity) instance.opacity(this.alpha)
+    if (this.hasZ) instance.zIndex(this.zIdx)
     if (this.hasBg && this.bg !== undefined) instance.backgroundColor(this.bg)
     if (this.hasClip && this.clipSpec) {
       instance.clipShape(buildRectShape(this.clipSpec))
@@ -267,6 +270,17 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     }
   }
 
+  setZIndex(z: number): void {
+    if (this.pushed && this.hasZ && this.zIdx === z) return
+    this.hasZ = true
+    this.zIdx = z
+    const attr = this.attribute
+    if (attr) {
+      attr.zIndex(z)
+      this.pushed = true
+    }
+  }
+
   setBackgroundColor(color: ResourceColor): void {
     if (this.pushed && this.hasBg && this.bg === color) return
     this.hasBg = true
@@ -303,6 +317,7 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
       if (this.hasScale) attr.scale({ x: 1, y: 1, centerX: this.centerX, centerY: this.centerY })
       if (this.hasRotate) attr.rotate({ angle: 0 })
       if (this.hasOpacity) attr.opacity(1)
+      if (this.hasZ) attr.zIndex(0)
       if (!keepClip && this.hasClip) attr.clipShape(undefined)
     }
     this.baseX = 0
@@ -319,6 +334,8 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     this.angle = 0
     this.hasOpacity = false
     this.alpha = 1
+    this.hasZ = false
+    this.zIdx = 0
     this.hasBg = false
     this.bg = undefined
     if (!keepClip) {
@@ -830,6 +847,7 @@ export class FeedCardRig {
     }
 
     this.active = true
+    this.cover.setZIndex(2)
     this.apply(start)
     return shapeChanged
   }
@@ -851,6 +869,7 @@ export class FeedCardRig {
     this.cover.setSize(this.maxCoverW, this.maxCoverH)
     this.cover.setTranslate(box.insetX, box.insetY)
     this.cover.setClipRect(coverCorners)
+    this.cover.setZIndex(2)
     const solidBackingAlpha = clampUnit(1 - ink.simple - (ink.wall ?? 0))
     if (this.hasSelected) {
       this.cover.setBackgroundColor(this.cardBgResource)
@@ -1091,6 +1110,7 @@ export class FeedCardRig {
       topLeft: cc[0], topRight: cc[1], bottomLeft: cc[2], bottomRight: cc[3],
     })
     this.cover.setBackgroundColor(selected ? cardBg : (this.isWall || this.isSimple ? Color.Transparent : cardBg))
+    this.cover.setZIndex(0)
     const tr = modeThumbRadius(box.mode)
     this.thumbClip.setClipRect({
       width: box.coverWidth,

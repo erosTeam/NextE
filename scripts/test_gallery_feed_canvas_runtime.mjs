@@ -796,7 +796,7 @@ test('R123 shared render rig never mutates @Trace cell.box during active ticks a
   rig.cover.attribute={
     width:w=>{attached.w=w},height:h=>{attached.h=h},
     translate:p=>{attached.tx=p.x;attached.ty=p.y},
-    scale:()=>{},rotate:()=>{},opacity:a=>{attached.alpha=a},
+    scale:()=>{},rotate:()=>{},opacity:a=>{attached.alpha=a},zIndex:()=>{},
     backgroundColor:col=>{attached.bg=col},
     clipShape:s=>{attached.clip=s},
   }
@@ -1367,11 +1367,11 @@ test('R133 buildRectShape uses clockwise [tl, tr, br, bl] order for ArkUI runtim
     let coverClip=null
     let capClip=null
     rig.cover.attribute={
-      width:()=>{},height:()=>{},translate:()=>{},scale:()=>{},rotate:()=>{},opacity:()=>{},backgroundColor:()=>{},
+      width:()=>{},height:()=>{},translate:()=>{},scale:()=>{},rotate:()=>{},opacity:()=>{},backgroundColor:()=>{},zIndex:()=>{},
       clipShape:s=>{coverClip=s},
     }
     rig.captionSurface.attribute={
-      width:()=>{},height:()=>{},translate:()=>{},scale:()=>{},rotate:()=>{},opacity:()=>{},backgroundColor:()=>{},
+      width:()=>{},height:()=>{},translate:()=>{},scale:()=>{},rotate:()=>{},opacity:()=>{},backgroundColor:()=>{},zIndex:()=>{},
       clipShape:s=>{capClip=s},
     }
     rig.applyRest(box,isList,{card:{r:255,g:255,b:255,a:1}},'#ffffff',{categoryWidth:30,categoryHeight:12,pagesWidth:24,pagesHeight:12})
@@ -1387,4 +1387,58 @@ test('R133 buildRectShape uses clockwise [tl, tr, br, bl] order for ArkUI runtim
   assertClip('list',[TC.RADIUS_MD,0,0,TC.RADIUS_MD],[0,TC.RADIUS_MD,TC.RADIUS_MD,0])
   assertClip('grid',[TC.GALLERY_GRID_CARD_RADIUS,TC.GALLERY_GRID_CARD_RADIUS,0,0],[0,0,TC.GALLERY_GRID_CARD_RADIUS,TC.GALLERY_GRID_CARD_RADIUS])
   assertClip('waterfall',[TC.RADIUS_CARD,TC.RADIUS_CARD,0,0],[0,0,TC.RADIUS_CARD,TC.RADIUS_CARD])
+})
+
+test('R134 cover zIndex stays above sibling text during flight and resets to 0 at rest',()=>{
+  const {FeedCardRig,FeedCommonUpdater}=GalleryFeedMotionRig
+  const {feedInk,FeedPlane,feedInterpolate}=GalleryFeedPlane
+  // 1. Direct FeedCommonUpdater.setZIndex push, dedupe, flush, and reset semantics
+  const zLog=[]
+  const u=new FeedCommonUpdater()
+  const mockAttr={
+    width:()=>{},height:()=>{},translate:()=>{},scale:()=>{},rotate:()=>{},opacity:()=>{},backgroundColor:()=>{},
+    clipShape:()=>{},zIndex:z=>{zLog.push(z)},
+  }
+  u.attribute=mockAttr
+  u.initializeModifier(mockAttr)
+  u.setZIndex(2)
+  assert.equal(u.hasZ,true)
+  assert.equal(u.zIdx,2)
+  u.setZIndex(2)
+  assert.deepEqual(zLog,[2],'identical setZIndex must dedupe')
+  u.reset(true)
+  assert.equal(u.hasZ,false)
+  assert.equal(u.zIdx,0)
+  assert.deepEqual(zLog,[2,0],'reset must restore attr.zIndex(0) when attached')
+
+  // 2. FeedCardRig raises cover zIndex on arm/apply and restores 0 on applyRest/reset
+  const wf=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:80}],'waterfall',364,2,0,0).boxes.get('1')
+  const sm=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:0}],'simpleList',364,1,0,0).boxes.get('1')
+  wf.ink=feedInk(wf,14,40);sm.ink=feedInk(sm,14,40)
+  const mid=feedInterpolate(sm,wf,0.5)
+  mid.travelling=true
+  const rig=new FeedCardRig()
+  const coverZ=[]
+  rig.cover.attribute={
+    width:()=>{},height:()=>{},translate:()=>{},scale:()=>{},rotate:()=>{},opacity:()=>{},backgroundColor:()=>{},
+    clipShape:()=>{},zIndex:z=>{coverZ.push(z)},
+  }
+  rig.cover.initializeModifier(rig.cover.attribute)
+  rig.arm(sm,wf,false,'#ffffff',{card:{r:255,g:255,b:255,a:1}},{categoryWidth:30,categoryHeight:12,pagesWidth:24,pagesHeight:12})
+  assert.equal(rig.cover.zIdx,2,'arm must set cover.zIdx === 2 on frame 0')
+  assert.equal(coverZ[coverZ.length-1],2)
+  rig.apply(mid)
+  assert.equal(rig.cover.zIdx,2,'mid-flight apply must keep cover.zIdx === 2')
+  rig.applyRest(wf,false,'#ffffff')
+  assert.equal(rig.cover.zIdx,0,'applyRest must restore cover.zIdx === 0')
+  assert.equal(coverZ[coverZ.length-1],0)
+  rig.arm(sm,wf,false,'#ffffff',{card:{r:255,g:255,b:255,a:1}},{categoryWidth:30,categoryHeight:12,pagesWidth:24,pagesHeight:12})
+  assert.equal(rig.cover.zIdx,2)
+  rig.reset()
+  assert.equal(rig.cover.zIdx,0,'reset must clear cover.zIdx to 0')
+  assert.equal(coverZ[coverZ.length-1],0)
+
+  // 3. No declarative .zIndex( on GalleryFeedCard conflicting with FeedCommonUpdater
+  const cardSrc=readFileSync(new URL('../shared/src/main/ets/components/GalleryFeedCard.ets',import.meta.url),'utf8')
+  assert.ok(!cardSrc.includes('.zIndex('),'GalleryFeedCard must not compete with FeedCommonUpdater.setZIndex')
 })
