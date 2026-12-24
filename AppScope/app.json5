@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.erosteam.nexte",
     "vendor": "erosTeam",
-    "versionCode": 48,
-    "versionName": "1.4.1",
+    "versionCode": 49,
+    "versionName": "1.4.2",
     "icon": "$media:app_icon_layered",
     "label": "$string:app_name",
     "targetAPIVersion": 26,
