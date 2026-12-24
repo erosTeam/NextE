@@ -2865,6 +2865,7 @@ export struct GalleryDetailPage {
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
       .translate({ y: -ThemeConstants.SPACE_XS })
+      .opacity(this.readerTransition.sourceButtonInkHidden(this.readSourceLabelId()) ? 0 : 1)
       .id(this.readSourceLabelId())
     }
   }

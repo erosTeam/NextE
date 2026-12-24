@@ -2435,6 +2435,7 @@ struct Index {
         this.readerThumbnailTransition.directReaderClip() ? -this.readerThumbnailTransition.proxyY : 0,
     })
     .backgroundColor(Color.Transparent)
+    .renderGroup(this.readerThumbnailTransition.buttonWindowComposed())
     .opacity(this.readerThumbnailTransition.overlayOpacity)
     .onAppear(() => {
       this.readerOverlay.presentPendingReader()
@@ -3394,13 +3395,47 @@ struct Index {
         }
       }
       if (this.readerOverlay.visible) {
-        if (this.readerThumbnailTransition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD ||
+        if (this.readerThumbnailTransition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON ||
+          this.readerThumbnailTransition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_CARD ||
           ReaderThumbnailTransitionCoordinator.usesButtonMaterialSource(
           this.readerThumbnailTransition.directSurfaceKind, this.readerThumbnailTransition.directGeometryInset,
           this.readerThumbnailTransition.directLabelWidth, this.readerThumbnailTransition.directLabelHeight)) {
           // Clip the live route too. Its viewport stays in window coordinates, so the bitmap
           // never scales with the capsule or paints outside the moving proxy.
           Stack({ alignContent: Alignment.TopStart }) {
+            if (this.readerThumbnailTransition.buttonWindowComposed()) {
+              Stack() {
+                if (this.readerThumbnailTransition.directGeometryInset <= 0) {
+                  Column() {}
+                    .width('100%')
+                    .height('100%')
+                    .backgroundColor(this.readerThumbnailTransition.directTint)
+                } else if (this.readerThumbnailTransition.directMaterial !== undefined) {
+                  Image(this.readerThumbnailTransition.directMaterial)
+                    .width('100%')
+                    .height('100%')
+                    .objectFit(ImageFit.Fill)
+                    .syncLoad(true)
+                    .opacity(this.readerThumbnailTransition.buttonPlateOpacity)
+                }
+                if (this.readerThumbnailTransition.buttonArtworkVisible()) {
+                  Image(this.readerThumbnailTransition.buttonCloseMorph() ?
+                    this.readerThumbnailTransition.closeButtonArtwork : this.readerThumbnailTransition.sourceSnapshot)
+                    .width(this.readerThumbnailTransition.sourceWidth)
+                    .height(this.readerThumbnailTransition.sourceHeight)
+                    .objectFit(ImageFit.Contain)
+                    .syncLoad(true)
+                    .scale({
+                      x: this.readerThumbnailTransition.buttonArtworkScaleX(),
+                      y: this.readerThumbnailTransition.buttonArtworkScaleY(),
+                    })
+                    .opacity(this.readerThumbnailTransition.buttonArtworkOpacity)
+                }
+              }
+              .width('100%')
+              .height('100%')
+              .hitTestBehavior(HitTestMode.None)
+            }
             this.readerOverlayNavigation()
           }
           .width(this.readerThumbnailTransition.directReaderClip() ? this.readerThumbnailTransition.proxyWidth : '100%')
@@ -3413,8 +3448,12 @@ struct Index {
           .clip(this.readerThumbnailTransition.directReaderClip())
           // A component snapshot cannot carry HDS's live backdrop filter. Blur only the
           // detail behind this moving clip while the real glass button is hidden. Keep
-          // the live page and both label snapshots above the filter, sharp and unscaled.
-          .backdropBlur(this.readerThumbnailTransition.materialButtonClip() && (this.readerThumbnailTransition.targetVisible() ||
+          // the live page at window scale and draw the moving label above the filter.
+          .backdropBlur(this.readerThumbnailTransition.buttonWindowComposed() &&
+            this.readerThumbnailTransition.directGeometryInset > 0 && this.readerThumbnailTransition.buttonArtworkVisible() ?
+            ThemeConstants.FROSTED_SURFACE_BLUR_RADIUS * this.readerThumbnailTransition.buttonPlateOpacity *
+              (1 - this.readerThumbnailTransition.overlayOpacity) :
+            this.readerThumbnailTransition.materialButtonClip() && (this.readerThumbnailTransition.targetVisible() ||
             (this.readerThumbnailTransition.closingProxyVisible() && !this.readerThumbnailTransition.closeHandoff() &&
               !this.readerThumbnailTransition.closeOnLiveButton())) ?
             ThemeConstants.FROSTED_SURFACE_BLUR_RADIUS : 0)

@@ -1,4 +1,4 @@
-import { FrameCallback } from '@kit.ArkUI'
+import { AnimatorResult, FrameCallback, UIUtils, curves } from '@kit.ArkUI'
 import { image } from '@kit.ImageKit'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import { EhGalleryImage } from '../model/EhGalleryImage'
@@ -10,6 +10,8 @@ import {
   ReaderThumbnailTransitionState,
 } from '../state/ReaderThumbnailTransitionState'
 import { ThemeConstants } from '../theme/ThemeConstants'
+import { screenCornerRadii } from '../utils/ScreenCorners'
+import { ReadButtonMotionRect } from './ReadButtonMotionPose'
 import { ReaderTrialEntryRelay, ReaderTrialEntrySource } from './ReaderTrialEntryRelay'
 
 const READER_THUMBNAIL_FLIGHT_DURATION_MS: number = 300
@@ -19,6 +21,9 @@ const READER_CLOSE_TARGET_HANDOFF_START: number = 0.55
 const READER_CLOSE_TARGET_HANDOFF_END: number = 0.90
 const READER_TARGET_LAYOUT_STABLE_FRAMES: number = 2
 const READER_TARGET_LAYOUT_MAX_FRAMES: number = 60
+const READ_BUTTON_MATERIAL_HANDOFF_MS: number = 90
+const READ_BUTTON_OPEN_CURVE: curves.ICurve = curves.cubicBezierCurve(0.30, 0.45, 0.18, 1)
+const READ_BUTTON_CLOSE_CURVE: curves.ICurve = curves.cubicBezierCurve(0.04, 0.79, 0.44, 1)
 
 class ReaderThumbnailTransitionFrameCallback extends FrameCallback {
   private action: () => void
@@ -91,8 +96,63 @@ function readerFlightDuration(motion: AppMotionProfile): number {
 /** Coordinates the real thumbnail node with one root-level Reader flight proxy. */
 export class ReaderThumbnailTransitionCoordinator {
   private static scopeSeed: number = 0
+  private static buttonAnimator: AnimatorResult | undefined = undefined
   static readonly DIRECT_KIND_BUTTON: string = 'button'
   static readonly DIRECT_KIND_CARD: string = 'card'
+
+  private static playReadButtonMotion(uiContext: UIContext, duration: number, opening: boolean,
+    current: () => boolean, draw: (progress: number, time: number) => void, finish: () => void): void {
+    ReaderThumbnailTransitionCoordinator.buttonAnimator?.cancel()
+    const animator = uiContext.createAnimator({ duration: duration, easing: 'linear', delay: 0, fill: 'forwards',
+      direction: 'normal', iterations: 1, begin: 0, end: 1 })
+    ReaderThumbnailTransitionCoordinator.buttonAnimator = animator
+    const curve = opening ? READ_BUTTON_OPEN_CURVE : READ_BUTTON_CLOSE_CURVE
+    animator.onFrame = (time: number): void => {
+      if (!current() || ReaderThumbnailTransitionCoordinator.buttonAnimator !== animator) return
+      const travel = Math.min(1, Math.max(0, curve.interpolate(opening ? Math.pow(time, 1.6) : time)))
+      draw(opening ? travel : Math.sqrt(1 - travel), time)
+    }
+    animator.onFinish = (): void => {
+      if (ReaderThumbnailTransitionCoordinator.buttonAnimator !== animator) return
+      ReaderThumbnailTransitionCoordinator.buttonAnimator = undefined
+      if (!current()) return
+      draw(opening ? 1 : 0, 1)
+      finish()
+    }
+    animator.play()
+  }
+
+  private static finishReadButtonMotion(uiContext: UIContext, transition: ReaderThumbnailTransitionState,
+    motion: AppMotionProfile, finish: () => void): void {
+    const scope = transition.sourceScope
+    // Keep the sharp artwork at the measured endpoint while the native glass
+    // returns. Native HDS ink needs a render pass after its visibility changes.
+    transition.beginButtonMaterialHandoff()
+    uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
+      if (transition.sourceScope !== scope) return
+      if (transition.directGeometryInset <= 0) {
+        transition.finishButtonPlate()
+        transition.finishButtonInkHandoff()
+        finish()
+        return
+      }
+      uiContext.animateTo({
+        duration: motion.duration(READ_BUTTON_MATERIAL_HANDOFF_MS),
+        curve: Curve.EaseOut,
+        onFinish: (): void => {
+          if (transition.sourceScope !== scope) return
+          UIUtils.applySync((): void => { transition.finishButtonInkHandoff() })
+          // Keep the aligned artwork above the native control until it paints.
+          uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
+            if (transition.sourceScope !== scope) return
+            uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
+              if (transition.sourceScope === scope) finish()
+            }))
+          }))
+        },
+      }, (): void => transition.finishButtonPlate())
+    }))
+  }
 
   static allocateScope(owner: string): string {
     ReaderThumbnailTransitionCoordinator.scopeSeed += 1
@@ -626,6 +686,10 @@ export class ReaderThumbnailTransitionCoordinator {
         isButton ? sourceWidth : 0,
         isButton ? sourceHeight : 0,
       )
+      if (isButton) {
+        transition.directLabelComponentId = labelId
+        transition.setButtonScreenRadius(screenCornerRadii(uiContext))
+      }
       // The shared Reader has no local close proxy; the root overlay keeps the return flight.
       transition.adoptRootCloseProxy()
       DiagnosticLogger.info(
@@ -737,51 +801,49 @@ export class ReaderThumbnailTransitionCoordinator {
             transition.takeCardPage()
           })
         }
+        const finishFlight = (): void => {
+          if (transition.sourceScope !== scope || !transition.finishOpeningFlight()) return
+          if (onProxyAtTarget !== null) {
+            // Reveal adjacent parts once the flight reaches the selected image.
+            const revealNeighbor = onProxyAtTarget
+            uiContext.animateTo({
+              duration: motion.duration(READER_NEIGHBOR_REVEAL_DURATION_MS),
+              curve: Curve.Linear,
+            }, (): void => {
+              revealNeighbor()
+            })
+          }
+          DiagnosticLogger.info('reader-transition', 'open_proxy_handoff_started', `index=${transition.currentIndex}`)
+          uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
+            if (transition.sourceScope !== scope || !transition.openingProxyHandoff()) return
+            const decodedHandoff: boolean = transition.finishOpeningProxyHandoff()
+            transition.markPresentationSettled(galleryId)
+            DiagnosticLogger.info(
+              'reader-transition',
+              decodedHandoff ? 'open_content_handoff_started' : 'open_flight_finished_waiting',
+              `index=${transition.currentIndex}`,
+            )
+            if (decodedHandoff) {
+              ReaderThumbnailTransitionCoordinator.startOpeningHandoff(uiContext, transition)
+            }
+          }))
+        }
+        if (transition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON) {
+          // Freeze the artwork rule before motion. Decoding or reversing mid-flight
+          // must not change the opacity at the current geometry.
+          transition.buttonOpeningShowsLoading = !transition.readerImageReady
+          DiagnosticLogger.info('reader-transition', 'open_flight_started',
+            `index=${transition.currentIndex} kind=button`)
+          ReaderThumbnailTransitionCoordinator.playReadButtonMotion(uiContext, flightDuration, true,
+            (): boolean => transition.opening() && transition.sourceScope === scope,
+            (progress: number, time: number): void => transition.paintButtonOpening(progress, time),
+            finishFlight)
+          return
+        }
         uiContext.animateTo({
           duration: flightDuration,
           curve: Curve.Friction,
-          onFinish: () => {
-            if (!transition.opening()) {
-              return
-            }
-            if (!transition.finishOpeningFlight()) {
-              return
-            }
-            if (onProxyAtTarget !== null) {
-              // ReaderEntryTransition owns per-part opacity. Start its neighbour
-              // reveal only after this root proxy has reached the selected image.
-              const revealNeighbor = onProxyAtTarget
-              uiContext.animateTo({
-                duration: motion.duration(READER_NEIGHBOR_REVEAL_DURATION_MS),
-                curve: Curve.Linear,
-              }, (): void => {
-                revealNeighbor()
-              })
-            }
-            DiagnosticLogger.info(
-              'reader-transition',
-              'open_proxy_handoff_started',
-              `index=${transition.currentIndex}`,
-            )
-            // The Reader-owned placeholder and its loading/chrome layers render underneath the still
-            // opaque root proxy. On the next frame, remove only the root proxy; Reader is already
-            // interactive even if the full image takes seconds to decode.
-            uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
-              if (!transition.openingProxyHandoff()) {
-                return
-              }
-              const decodedHandoff: boolean = transition.finishOpeningProxyHandoff()
-              transition.markPresentationSettled(galleryId)
-              DiagnosticLogger.info(
-                'reader-transition',
-                decodedHandoff ? 'open_content_handoff_started' : 'open_flight_finished_waiting',
-                `index=${transition.currentIndex}`,
-              )
-              if (decodedHandoff) {
-                ReaderThumbnailTransitionCoordinator.startOpeningHandoff(uiContext, transition)
-              }
-            }))
-          },
+          onFinish: finishFlight,
         }, () => {
           transition.startOpeningFlight()
           DiagnosticLogger.info('reader-transition', 'open_flight_started',
@@ -803,7 +865,8 @@ export class ReaderThumbnailTransitionCoordinator {
     if (!transition.openingCanReverse() || transition.galleryId !== galleryId) {
       return false
     }
-    const reverseCapture: ReaderSnapshotCapture | undefined = transition.openingHandoff()
+    const button = transition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON
+    const reverseCapture: ReaderSnapshotCapture | undefined = !button && transition.openingHandoff()
       ? ReaderThumbnailTransitionCoordinator.captureReaderImage(
         uiContext,
         readerSnapshotComponentId,
@@ -825,11 +888,23 @@ export class ReaderThumbnailTransitionCoordinator {
     )
     // Let the ownership change paint first. The next animateTo retargets the same geometry and
     // opacity properties, so ArkUI continues from their current presentation values.
+    const scope = transition.sourceScope
+    const buttonTravel = transition.buttonTravel
+    const buttonCornerProgress = transition.buttonCornerProgress
     uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
       if (!transition.openingReverse()) {
         return
       }
       const motion: AppMotionProfile = readerFlightProfile()
+      if (button) {
+        ReaderThumbnailTransitionCoordinator.playReadButtonMotion(uiContext, readerFlightDuration(motion), false,
+          (): boolean => transition.openingReverse() && transition.sourceScope === scope,
+          (progress: number, time: number): void =>
+            transition.paintButtonOpening(buttonTravel * progress, buttonCornerProgress * (1 - time)),
+          (): void => ReaderThumbnailTransitionCoordinator.finishReadButtonMotion(uiContext, transition, motion,
+            (): void => closeReader(false)))
+        return
+      }
       uiContext.animateTo({
         duration: readerFlightDuration(motion),
         curve: Curve.Friction,
@@ -959,7 +1034,24 @@ export class ReaderThumbnailTransitionCoordinator {
       transition.reset()
       return false
     }
-    const readerCapture: ReaderSnapshotCapture | undefined = readerImageReady
+    // Koma keeps the live Reader in the same rounded window during return.
+    // Measure the current button and capture just its ink, including the latest resume label.
+    if (transition.directSurfaceKind === ReaderThumbnailTransitionCoordinator.DIRECT_KIND_BUTTON &&
+      transition.closeProxyOwnedByRoot()) {
+      transition.closeButtonArtwork = ReaderThumbnailTransitionCoordinator.captureSourceImage(
+        uiContext, transition.directLabelComponentId)
+      if (transition.closeButtonArtwork !== undefined && transition.directGeometryInset > 0) {
+        // The opening sample can contain HDS's pressed highlight. The current
+        // idle capsule owns the return colour, just as it owns the return bounds.
+        const material = ReaderThumbnailTransitionCoordinator.captureSourceImageRegion(
+          uiContext, targetId, transition.directGeometryInset, true)
+        if (material !== undefined) {
+          transition.directMaterial?.release().catch((_error: Error) => {})
+          transition.directMaterial = material
+        }
+      }
+    }
+    const readerCapture: ReaderSnapshotCapture | undefined = readerImageReady && transition.closeButtonArtwork === undefined
       ? ReaderThumbnailTransitionCoordinator.captureReaderImage(
         uiContext,
         readerSnapshotComponentId,
@@ -994,13 +1086,13 @@ export class ReaderThumbnailTransitionCoordinator {
       }
     }
     let closeTargetSnapshot: image.PixelMap | undefined = undefined
-    if (transition.isDirectSurface()) {
+    if (transition.closeButtonArtwork === undefined && transition.isDirectSurface()) {
       closeTargetSnapshot = ReaderThumbnailTransitionCoordinator.captureSourceImageRegion(
         uiContext,
         targetId,
         transition.directGeometryInset,
       )
-    } else {
+    } else if (transition.closeButtonArtwork === undefined) {
       const closeTargetSnapshotComponentId: string =
         ReaderThumbnailTransitionCoordinator.sourceSnapshotId(targetId)
       const closeTargetSnapshotId: string = ReaderThumbnailTransitionCoordinator.componentAvailable(
@@ -1012,7 +1104,7 @@ export class ReaderThumbnailTransitionCoordinator {
       closeTargetSnapshot =
         ReaderThumbnailTransitionCoordinator.captureSourceImage(uiContext, closeTargetSnapshotId)
     }
-    if (readerSnapshot === undefined && closeTargetSnapshot === undefined) {
+    if (readerSnapshot === undefined && closeTargetSnapshot === undefined && transition.closeButtonArtwork === undefined) {
       DiagnosticLogger.info(
         'reader-transition',
         'close_snapshots_unavailable',
@@ -1021,7 +1113,7 @@ export class ReaderThumbnailTransitionCoordinator {
       transition.reset()
       return false
     }
-    if (readerSnapshot === undefined) {
+    if (readerSnapshot === undefined && transition.closeButtonArtwork === undefined) {
       DiagnosticLogger.info(
         'reader-transition',
         'close_snapshot_fallback',
@@ -1032,6 +1124,7 @@ export class ReaderThumbnailTransitionCoordinator {
     const targetRadius: number = transition.isDirectSurface()
       ? transition.sourceRadius
       : ThemeConstants.THUMB_RADIUS
+    const screenRadius = transition.closeButtonArtwork !== undefined ? screenCornerRadii(uiContext) : 0
     transition.prepareClose(
       targetId,
       currentIndex,
@@ -1052,6 +1145,7 @@ export class ReaderThumbnailTransitionCoordinator {
       readerStartWidth,
       readerStartHeight,
       closeTargetSnapshot,
+      screenRadius,
     )
     uiContext.postFrameCallback(new ReaderThumbnailTransitionFrameCallback((): void => {
       // Index owns the root proxy while Reader owns this callback. Give the root subscriber a full
@@ -1078,6 +1172,20 @@ export class ReaderThumbnailTransitionCoordinator {
             DiagnosticLogger.info('reader-transition', 'close_handoff_ready', `index=${currentIndex}`)
             closeReader(false)
           }))
+        }
+        if (transition.buttonCloseMorph()) {
+          const viewport: ReadButtonMotionRect = {
+            x: 0, y: 0, width: proxyHostWidth, height: proxyHostHeight, radius: screenRadius,
+          }
+          const scope = transition.sourceScope
+          const readerLoading = !transition.readerImageReady
+          transition.startClosing(true)
+          ReaderThumbnailTransitionCoordinator.playReadButtonMotion(uiContext, flightDuration, false,
+            (): boolean => transition.buttonCloseMorph() && transition.sourceScope === scope,
+            (progress: number, time: number): void =>
+              transition.paintButtonClosing(viewport, progress, 1 - time, readerLoading),
+            (): void => ReaderThumbnailTransitionCoordinator.finishReadButtonMotion(uiContext, transition, motion, finish))
+          return
         }
         const handoff = (delay: number, settled: () => void): void => {
           uiContext.animateTo({

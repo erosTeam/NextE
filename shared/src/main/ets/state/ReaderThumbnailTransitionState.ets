@@ -1,6 +1,7 @@
 import { AppStorageV2 } from '@kit.ArkUI'
 import { image } from '@kit.ImageKit'
 import { EhGalleryImage } from '../model/EhGalleryImage'
+import { readButtonMotionPose, ReadButtonMotionPose, ReadButtonMotionRect } from '../navigation/ReadButtonMotionPose'
 
 export enum ReaderThumbnailTransitionPhase {
   IDLE = 'idle',
@@ -36,13 +37,16 @@ export class ReaderThumbnailTransitionState {
   @Trace proxyY: number = 0
   @Trace proxyWidth: number = 0
   @Trace proxyHeight: number = 0
-  @Trace proxyRadius: number = 0
+  @Trace proxyRadius: number | BorderRadiuses = 0
   @Trace overlayOpacity: number = 1
   @Trace backdropOpacity: number = 1
   @Trace openingProxyOpacity: number = 1
   @Trace openingReaderImageOpacity: number = 1
   @Trace closeTargetSnapshotOpacity: number = 0
   @Trace private buttonArrived: boolean = false
+  @Trace private buttonInkHandedOff: boolean = false
+  @Trace buttonPlateOpacity: number = 1
+  @Trace buttonArtworkOpacity: number = 1
   @Trace readerImageReady: boolean = false
   @Trace presentationEpoch: number = 0
   @Trace presentationGalleryId: string = ''
@@ -55,6 +59,11 @@ export class ReaderThumbnailTransitionState {
   @Trace directLabelHeight: number = 0
   // HDS capsule wrappers include transparent activity padding around the visible pill.
   @Trace directGeometryInset: number = 0
+  directLabelComponentId: string = ''
+  buttonTravel: number = 0
+  buttonOpeningShowsLoading: boolean = false
+  buttonCornerProgress: number = 0
+  closeButtonArtwork: image.PixelMap | undefined = undefined
   @Trace cardScale: number = 1
   @Trace cardOffsetX: number = 0
   @Trace cardOffsetY: number = 0
@@ -74,7 +83,7 @@ export class ReaderThumbnailTransitionState {
   private openTargetY: number = 0
   private openTargetWidth: number = 0
   private openTargetHeight: number = 0
-  private openTargetRadius: number = 0
+  private openTargetRadius: number | BorderRadiuses = 0
   private fullyVisibleSourceIds: Set<string> = new Set<string>()
   private rootCloseProxy: boolean = false
 
@@ -137,6 +146,15 @@ export class ReaderThumbnailTransitionState {
       : 1
   }
 
+  buttonArtworkScaleX(): number {
+    return this.sourceWidth > 0 ? Math.min(3, this.proxyWidth / this.sourceWidth) : 1
+  }
+
+  buttonArtworkScaleY(): number {
+    return this.sourceHeight > 0
+      ? Math.min(this.buttonArtworkScaleX() * 1.3, this.proxyHeight / this.sourceHeight) : 1
+  }
+
   /**
    * A retained List/Grid child may stay mounted after ancestor clipping moves
    * it outside the viewport. Normal close flights require a completely visible
@@ -196,7 +214,9 @@ export class ReaderThumbnailTransitionState {
     // proxy above the loading canvas until the first real Reader frame is observed, then fade it.
     // HDS glass is translucent. Once sourceHidden() releases the real
     // button, a second snapshot over it doubles the glyphs and tint.
-    if (this.materialButtonClip() && this.closeHandoff()) return false
+    if ((this.buttonArrived && this.directSurfaceKind === 'button') ||
+      this.buttonWindowComposed() || this.buttonCloseMorph() ||
+      (this.materialButtonClip() && this.closeHandoff())) return false
     return this.targetVisible() || (this.rootCloseProxy && this.closingProxyVisible()) ||
       (this.directSurfaceKind.length > 0 &&
         (this.phase === ReaderThumbnailTransitionPhase.WAITING_READER_CONTENT ||
@@ -220,13 +240,35 @@ export class ReaderThumbnailTransitionState {
   // A snapshot omits the native glass rim. With a page to fade out above
   // the measured button, use the real glass only once the page reaches it.
   closeOnLiveButton(): boolean {
-    return this.closingProxyVisible() && this.rootCloseProxy && this.materialButtonClip() &&
-      this.readerSnapshot !== undefined && this.closeTargetSnapshot !== undefined
+    return this.buttonCloseMorph() || (this.closingProxyVisible() && this.rootCloseProxy &&
+      this.materialButtonClip() && this.readerSnapshot !== undefined && this.closeTargetSnapshot !== undefined)
+  }
+
+  buttonCloseMorph(): boolean {
+    return this.closingProxyVisible() && this.rootCloseProxy && this.directSurfaceKind === 'button' &&
+      this.closeButtonArtwork !== undefined
+  }
+
+  buttonWindowComposed(): boolean {
+    if (this.buttonArrived && this.directGeometryInset <= 0) return false
+    return this.directSurfaceKind === 'button' && (this.targetVisible() ||
+      (this.buttonCloseMorph() && !this.closeHandoff()) ||
+      this.phase === ReaderThumbnailTransitionPhase.WAITING_READER_CONTENT ||
+      this.phase === ReaderThumbnailTransitionPhase.OPEN_HANDOFF)
+  }
+
+  buttonArtworkVisible(): boolean {
+    return !this.buttonArrived || this.directGeometryInset > 0
+  }
+
+  sourceButtonInkHidden(labelId: string): boolean {
+    return this.buttonArrived && this.directGeometryInset > 0 && !this.buttonInkHandedOff &&
+      this.directLabelComponentId === labelId && labelId.length > 0 && this.buttonWindowComposed()
   }
 
   sourceHidden(componentId: string): boolean {
     // R96: while the page is still approaching, the button can lie outside its bounds.
-    if (this.closeOnLiveButton() && this.buttonArrived) return false
+    if (componentId === this.sourceComponentId && this.buttonArrived) return false
     return componentId.length > 0 && componentId === this.sourceComponentId &&
       (this.phase === ReaderThumbnailTransitionPhase.OPENING ||
         this.phase === ReaderThumbnailTransitionPhase.OPEN_PROXY_HANDOFF ||
@@ -263,13 +305,9 @@ export class ReaderThumbnailTransitionState {
       return 1
     }
     if (this.liveCardPage && this.openingCanReverse()) return 1
-    // An HDS button has no opaque page placeholder. Let the live canvas, decode
-    // feedback and original participate in the route's existing opacity animation from frame one.
-    // Waiting for OPEN_HANDOFF here leaves a black canvas behind the fading label.
-    // R99 f154–155: an early Back precedes OPEN_HANDOFF and has no page
-    // snapshot. Keep the same live pixels inside the reversing window.
-    if (this.materialButtonClip() && (this.openingCanReverse() ||
-      (this.openingReverse() && this.openingReverseSnapshot === undefined))) return 1
+    // The composed button window owns the fade. Hiding the leaf separately
+    // would reveal the empty canvas during entry or an interrupted return.
+    if (this.buttonWindowComposed()) return 1
     if (this.rootCloseProxy && (this.phase === ReaderThumbnailTransitionPhase.WAITING_READER_CONTENT ||
       this.phase === ReaderThumbnailTransitionPhase.OPEN_HANDOFF)) {
       // ReaderEntryTransition still hides the selected part until its decode
@@ -291,7 +329,7 @@ export class ReaderThumbnailTransitionState {
    * only controls and live Reader content yield here.
    */
   readerBodyOpacity(): number {
-    return this.rootCloseProxy && this.closingProxyVisible() ? 0 : 1
+    return this.rootCloseProxy && this.closingProxyVisible() && !this.buttonWindowComposed() ? 0 : 1
   }
 
   private imageRatio(image: EhGalleryImage): number {
@@ -483,7 +521,8 @@ export class ReaderThumbnailTransitionState {
   // Direct downloads also have a real, measured cover. Only the button
   // needs HDS material. Both routes must keep the live page inside the flight.
   directReaderClip(): boolean {
-    return this.materialButtonClip() || (this.directSurfaceKind === 'card' &&
+    return this.buttonWindowComposed() || this.materialButtonClip() ||
+      (this.directSurfaceKind === 'button' && this.waitingReader()) || (this.directSurfaceKind === 'card' &&
       (this.waitingReader() || this.targetVisible() || this.closingProxyVisible()))
   }
 
@@ -544,6 +583,45 @@ export class ReaderThumbnailTransitionState {
     this.proxyWidth = this.openTargetWidth
     this.proxyHeight = this.openTargetHeight
     this.proxyRadius = this.openTargetRadius
+  }
+
+  setButtonScreenRadius(radius: number | BorderRadiuses): void {
+    this.openTargetRadius = radius
+  }
+
+  paintButtonOpening(progress: number, cornerProgress: number): void {
+    this.buttonTravel = progress
+    this.buttonCornerProgress = cornerProgress
+    const button: ReadButtonMotionRect = {
+      x: this.sourceX, y: this.sourceY, width: this.sourceWidth, height: this.sourceHeight, radius: this.sourceRadius,
+    }
+    const reader: ReadButtonMotionRect = {
+      x: this.openTargetX, y: this.openTargetY, width: this.openTargetWidth, height: this.openTargetHeight,
+      radius: this.openTargetRadius,
+    }
+    const pose = readButtonMotionPose(button, reader, progress, cornerProgress, true, this.buttonOpeningShowsLoading)
+    this.setButtonPose(pose)
+    this.overlayOpacity = pose.readerOpacity
+  }
+
+  paintButtonClosing(reader: ReadButtonMotionRect, progress: number, cornerProgress: number,
+    readerLoading: boolean): void {
+    const button: ReadButtonMotionRect = {
+      x: this.closeTargetX, y: this.closeTargetY, width: this.closeTargetWidth, height: this.closeTargetHeight,
+      radius: this.closeTargetRadius,
+    }
+    const pose = readButtonMotionPose(button, reader, progress, cornerProgress, false, readerLoading)
+    this.setButtonPose(pose)
+    this.overlayOpacity = pose.readerOpacity
+  }
+
+  private setButtonPose(pose: ReadButtonMotionPose): void {
+    this.proxyX = pose.x
+    this.proxyY = pose.y
+    this.proxyWidth = pose.width
+    this.proxyHeight = pose.height
+    this.proxyRadius = pose.radius
+    this.buttonArtworkOpacity = pose.artworkOpacity
   }
 
   /**
@@ -734,6 +812,7 @@ export class ReaderThumbnailTransitionState {
     readerStartWidth: number,
     readerStartHeight: number,
     closeTargetSnapshot: image.PixelMap | undefined,
+    buttonScreenRadius: number | BorderRadiuses = 0,
   ): void {
     if (this.directSurfaceKind.length === 0) {
       // Thumbnail handoffs measure the same page-indexed node that owns the hide binding.
@@ -758,7 +837,13 @@ export class ReaderThumbnailTransitionState {
     // A spread can still have a neighboring part visible when close begins. The
     // captured selected part must therefore start at its live Reader rectangle,
     // rather than being re-laid out as a newly fullscreen single page.
-    if (readerSnapshot !== undefined && readerStartWidth > 0 && readerStartHeight > 0) {
+    if (this.closeButtonArtwork !== undefined) {
+      this.proxyX = 0
+      this.proxyY = 0
+      this.proxyWidth = proxyHostWidth
+      this.proxyHeight = proxyHostHeight
+      this.proxyRadius = buttonScreenRadius
+    } else if (readerSnapshot !== undefined && readerStartWidth > 0 && readerStartHeight > 0) {
       this.proxyX = readerStartX
       this.proxyY = readerStartY
       this.proxyWidth = readerStartWidth
@@ -782,10 +867,12 @@ export class ReaderThumbnailTransitionState {
     this.phase = ReaderThumbnailTransitionPhase.PREPARING_CLOSE
   }
 
-  startClosing(): void {
+  startClosing(poseDriven: boolean = false): void {
     this.phase = ReaderThumbnailTransitionPhase.CLOSING
-    if (this.rootCloseProxy) this.overlayOpacity = 0
+    // The composed button window fades the canvas and leaf as a unit.
+    if (poseDriven) return
     this.backdropOpacity = 0
+    if (this.rootCloseProxy) this.overlayOpacity = 0
     this.proxyX = this.closeTargetX
     this.proxyY = this.closeTargetY
     this.proxyWidth = this.closeTargetWidth
@@ -797,6 +884,18 @@ export class ReaderThumbnailTransitionState {
     if (this.phase === ReaderThumbnailTransitionPhase.CLOSING && this.closeOnLiveButton()) {
       this.buttonArrived = true
     }
+  }
+
+  beginButtonMaterialHandoff(): void {
+    this.buttonArrived = true
+  }
+
+  finishButtonPlate(): void {
+    this.buttonPlateOpacity = 0
+  }
+
+  finishButtonInkHandoff(): void {
+    this.buttonInkHandedOff = true
   }
 
   showCloseTargetSnapshot(): void {
@@ -854,6 +953,12 @@ export class ReaderThumbnailTransitionState {
     this.directLabelWidth = 0
     this.directLabelHeight = 0
     this.directGeometryInset = 0
+    this.directLabelComponentId = ''
+    this.buttonTravel = 0
+    this.buttonOpeningShowsLoading = false
+    this.buttonCornerProgress = 0
+    this.closeButtonArtwork?.release().catch((_error: Error) => {})
+    this.closeButtonArtwork = undefined
     this.galleryId = ''
     this.currentIndex = 0
     this.image = new EhGalleryImage()
@@ -874,6 +979,9 @@ export class ReaderThumbnailTransitionState {
     this.openingProxyOpacity = 1
     this.openingReaderImageOpacity = 1
     this.buttonArrived = false
+    this.buttonPlateOpacity = 1
+    this.buttonArtworkOpacity = 1
+    this.buttonInkHandedOff = false
     this.closeTargetSnapshotOpacity = 0
     this.readerImageReady = false
     this.presentationGalleryId = ''

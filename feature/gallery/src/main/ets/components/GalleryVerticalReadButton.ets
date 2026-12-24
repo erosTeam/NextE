@@ -1,6 +1,6 @@
 import { UIContext } from '@kit.ArkUI'
 import { HdsTabsController } from '@kit.UIDesignKit'
-import { HdsCapsuleBarButton, ThemeConstants } from 'shared'
+import { connectReaderThumbnailTransition, HdsCapsuleBarButton, ReaderThumbnailTransitionState, ThemeConstants } from 'shared'
 
 export const VERTICAL_READ_WIDTH: number = ThemeConstants.BUTTON_HEIGHT
 const TEXT_WIDTH: number = VERTICAL_READ_WIDTH - ThemeConstants.SPACE_XS * 2
@@ -33,6 +33,7 @@ export struct GalleryVerticalReadButton {
   @Param label: Resource = $r('app.string.detail_read');
   @Param usesHdsMaterial: boolean = true;
   @Event action: () => void = () => {};
+  @Local readerTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
   private materialController: HdsTabsController = new HdsTabsController();
 
   @Builder
@@ -52,6 +53,7 @@ export struct GalleryVerticalReadButton {
     .width(VERTICAL_READ_WIDTH)
     .height(verticalReadHeight(this.getUIContext(), this.label))
     .justifyContent(FlexAlign.Center)
+    .opacity(this.readerTransition.sourceButtonInkHidden(this.labelId) ? 0 : 1)
     .id(this.labelId)
   }
 
