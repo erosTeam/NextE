@@ -23,6 +23,10 @@ export class EhErrorText {
         return 'error_login_required'
       case EhErrorKind.Cloudflare:
         return 'error_cloudflare'
+      case EhErrorKind.IpBanned:
+        return 'error_ip_banned'
+      case EhErrorKind.ImageQuota:
+        return 'error_image_quota'
       case EhErrorKind.RateLimited:
         return 'error_rate_limited'
       case EhErrorKind.ServerError:
@@ -47,6 +51,18 @@ export class EhErrorText {
 
   /** Localized message for any caught value (classifies the kind via EhError.kindOf). */
   static forUser(err: Object): string {
-    return EhErrorText.message(EhError.kindOf(err))
+    const kind = EhError.kindOf(err)
+    if (kind === EhErrorKind.IpBanned && (err as EhError).banSeconds > 0) {
+      const seconds = (err as EhError).banSeconds
+      const parts: string[] = []
+      const values: number[] = [Math.floor(seconds / 86400), Math.floor(seconds / 3600) % 24,
+        Math.floor(seconds / 60) % 60, seconds % 60]
+      const keys: string[] = ['ban_days', 'ban_hours', 'ban_minutes', 'ban_seconds']
+      values.forEach((value: number, index: number) => {
+        if (value > 0) parts.push(AppStrings.get(keys[index]).replace('%1$s', value.toString()))
+      })
+      return AppStrings.get('error_ip_banned_duration').replace('%1$s', parts.join(' '))
+    }
+    return EhErrorText.message(kind)
   }
 }

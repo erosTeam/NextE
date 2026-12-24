@@ -1,23 +1,7 @@
 #!/usr/bin/env node
-/**
- * Contract for the EH failure taxonomy in
- *   shared/src/main/ets/network/EhErrorClassifier.ets (classifyResponse) + EhError.ets (EhErrorKind)
- *
- * The classify() below is copy-equal to EhErrorClassifier.classifyResponse (status-first, then
- * marker-first body inspection). Synthetic bodies are the HARD gate (deterministic everywhere);
- * the gitignored real fixtures (scripts/fixtures/*) add a smoke check when present. It locks the
- * P0 #2 invariants:
- *   • ONLY a captured HTTP 404 may map to NotFound (the 404/not-found UI text);
- *   • a non-200 splits into RateLimited(429/509) / ServerError(5xx) / Cloudflare / LoginRequired /
- *     HttpError — never NotFound;
- *   • a 200 is NOT trusted: empty→SadPanda(ex)/EmptyBody, marker present→OK, else
- *     Cloudflare / LoginRequired / RateLimited(banned) / SadPanda(ex)/ParseFailure;
- *   • a real (marker-bearing) logged-out page is NEVER misread as LoginRequired by the top-bar
- *     "act=Login" link (marker-first).
- * If the .ets logic changes, mirror it here.
- *
- * Run: node scripts/test_error_classification_contract.mjs   (exit 1 on any failure)
- */
+// Run the actual classifier and localized error formatter, including optional real fixtures.
+import { stripTypeScriptTypes } from 'node:module'
+import vm from 'node:vm'
 import assert from 'node:assert'
 import { readFileSync, existsSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
@@ -26,105 +10,15 @@ import { dirname, join } from 'node:path'
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const src = (rel) => readFileSync(join(ROOT, rel), 'utf8')
 
-const KIND = {
-  NotFound: 'notFound',
-  MaybeHidden: 'maybeHidden',
-  SadPanda: 'sadPanda',
-  LoginRequired: 'loginRequired',
-  Cloudflare: 'cloudflare',
-  RateLimited: 'rateLimited',
-  ServerError: 'serverError',
-  ParseFailure: 'parseFailure',
-  EmptyBody: 'emptyBody',
-  HttpError: 'httpError',
-  Network: 'network',
-}
-
-const looksCloudflare = (body) => {
-  const b = body.toLowerCase()
-  return (
-    b.includes('just a moment') ||
-    b.includes('attention required') ||
-    b.includes('cf-browser-verification') ||
-    b.includes('__cf_chl') ||
-    b.includes('cf_chl_opt')
-  )
-}
-const looksLogin = (body) => {
-  const b = body.toLowerCase()
-  return (
-    b.includes('bounce_login.php') ||
-    b.includes('act=login') ||
-    (b.includes('name="username"') && b.includes('name="password"')) ||
-    b.includes('you are currently not logged in')
-  )
-}
-const looksDedicatedLoginPage = (body) => {
-  const b = body.toLowerCase()
-  return (
-    b.includes('this page requires you to log on') ||
-    b.includes('you are currently not logged in') ||
-    b.includes('bounce_login.php') ||
-    (b.includes('name="username"') && b.includes('name="password"')) ||
-    (b.includes('name="username"') && b.includes('name="passwd"'))
-  )
-}
-const looksBanned = (body) => {
-  const b = body.toLowerCase()
-  return (
-    b.includes('your ip address has been temporarily banned') ||
-    b.includes('you have exceeded your image viewing limits') ||
-    (b.length < 512 && b.includes('banned'))
-  )
-}
-const hasMarker = (body, page) => {
-  if (page === 'generic') return true
-  if (page === 'list') return [...body.matchAll(/<(table|div)\b[^>]*\sclass\s*=\s*(["'])([^"']*)\2[^>]*>/gi)]
-    .some(match => match[3].toLowerCase().split(/\s+/).includes('itg'))
-  return body.includes('<h1 id="gn"') || body.includes('<h1 id="gj"') || body.includes('id="gdt"')
-}
-const looksListNoResults = (body) => {
-  const b = body.toLowerCase()
-  return (
-    b.includes('no hits found') ||
-    b.includes('no matching galleries') ||
-    b.includes('no results found') ||
-    b.includes('did not match any')
-  )
-}
-// EH's ambiguous "removed or is unavailable" page (ExHentai-only-via-e-hentai / donor-gated /
-// incomplete-cookie / expunged) — auth/visibility-sensitive, NOT a verified hard not-found.
-const looksRemovedOrUnavailable = (body) => body.toLowerCase().includes('removed or is unavailable')
-
-// Mirror of EhErrorClassifier.classifyResponse — returns a kind string, or null when usable.
-function classify(reqUrl, isEx, resp, page) {
-  const status = resp.statusCode
-  const body = resp.body
-  if (status === 404) {
-    // "removed or is unavailable" is auth/visibility-sensitive → MaybeHidden; a true "Gallery not found."
-    // (or any other 404 body) is the hard NotFound.
-    if (looksRemovedOrUnavailable(body)) return KIND.MaybeHidden
-    return KIND.NotFound
-  }
-  if (status === 429 || status === 509) return KIND.RateLimited
-  if (status >= 500) return KIND.ServerError
-  if (status !== 200) {
-    if (looksCloudflare(body)) return KIND.Cloudflare
-    if (looksLogin(body)) return KIND.LoginRequired
-    return KIND.HttpError
-  }
-  const trimmed = body.trim()
-  if (trimmed.length === 0) return isEx ? KIND.SadPanda : KIND.EmptyBody
-  if (page !== 'generic' && hasMarker(body, page)) return null
-  if (page === 'list' && looksListNoResults(body)) return null
-  if (looksDedicatedLoginPage(body)) return KIND.LoginRequired
-  if (page === 'generic' && hasMarker(body, page)) return null
-  if (looksCloudflare(body)) return KIND.Cloudflare
-  if (looksLogin(body)) return KIND.LoginRequired
-  if (looksBanned(body)) return KIND.RateLimited
-  if (looksRemovedOrUnavailable(body)) return KIND.MaybeHidden
-  return isEx ? KIND.SadPanda : KIND.ParseFailure
-}
+const strings = new Map(JSON.parse(src('entry/src/main/resources/zh_CN/element/string.json')).string
+  .map(({ name, value }) => [name, value]))
+const code = ['network/EhError', 'parser/HtmlSelectorUtils', 'network/EhErrorClassifier', 'i18n/EhErrorText']
+  .map(file => src('shared/src/main/ets/' + file + '.ets').replace(/^import .*$/gm, '').replace(/^export /gm, ''))
+  .join('\n')
+const { KIND, classifyResponse, forUser } = vm.runInNewContext(stripTypeScriptTypes(code, { mode: 'transform' }) +
+  '\n;({ KIND: EhErrorKind, classifyResponse: EhErrorClassifier.classifyResponse, forUser: EhErrorText.forUser })',
+  { AppStrings: { get: key => strings.get(key) } })
+const classify = (...args) => classifyResponse(...args)?.kind ?? null
 
 const resp = (statusCode, body) => ({ statusCode, body })
 let passed = 0
@@ -193,7 +87,8 @@ eq(
 
 // 3. Status taxonomy.
 eq('429 → RateLimited', classify('u', false, resp(429, ''), 'detail'), KIND.RateLimited)
-eq('509 → RateLimited', classify('u', false, resp(509, ''), 'detail'), KIND.RateLimited)
+// EH integration contract distinguishes image limits (509) from request throttling (429).
+eq('509 → ImageQuota', classify('u', false, resp(509, ''), 'detail'), KIND.ImageQuota)
 eq('503 → ServerError', classify('u', false, resp(503, SYN.banned), 'detail'), KIND.ServerError)
 eq('500 → ServerError', classify('u', false, resp(500, ''), 'detail'), KIND.ServerError)
 eq('403 plain → HttpError', classify('u', false, resp(403, '<html>forbidden</html>'), 'detail'), KIND.HttpError)
@@ -204,7 +99,18 @@ eq('empty 200 on ex → SadPanda', classify('https://exhentai.org/g/1/a/', true,
 eq('empty 200 on table → EmptyBody', classify('https://e-hentai.org/g/1/a/', false, resp(200, SYN.empty), 'detail'), KIND.EmptyBody)
 eq('200 login page → LoginRequired', classify('https://e-hentai.org/favorites.php', false, resp(200, SYN.login), 'list'), KIND.LoginRequired)
 eq('200 cloudflare → Cloudflare', classify('u', false, resp(200, SYN.cloudflare), 'detail'), KIND.Cloudflare)
-eq('200 banned page → RateLimited', classify('u', false, resp(200, SYN.banned), 'detail'), KIND.RateLimited)
+// Explicit bans now have their own message, including the remaining time only when unambiguous.
+eq('200 banned page', classify('u', false, resp(200, SYN.banned), 'detail'), KIND.IpBanned)
+const notice = 'Your IP address has been temporarily banned for excessive pageloads. The ban expires in '
+const profileError = suffix => classifyResponse('u', true, resp(200, notice + suffix), 'generic')
+eq('profile ban duration', forUser(profileError('1 days, 2 hours and 3 minutes.')),
+  '当前 IP 已被站点临时封禁，剩余 1天 2小时 3分钟')
+eq('unrecognized duration', forUser(profileError('1 hour and more.')), '当前 IP 已被站点临时封禁')
+eq('403 explicit ban', classify('u', true, resp(403, SYN.banned), 'list'), KIND.IpBanned)
+eq('quota notice', classify('u', false, resp(200, 'You have exceeded your image viewing limits.'), 'generic'), KIND.ImageQuota)
+eq('challenge before generic parser', classify('u', false, resp(200, SYN.cloudflare), 'generic'), KIND.Cloudflare)
+eq('503 challenge', classify('u', true, resp(503, SYN.cloudflare), 'list'), KIND.Cloudflare)
+eq('ordinary title', classify('u', false, resp(200, '<h1>banned</h1>'), 'generic'), null)
 eq('200 no-marker on table → ParseFailure', classify('https://e-hentai.org/g/1/a/', false, resp(200, SYN.parsefail), 'detail'), KIND.ParseFailure)
 eq('200 no-marker on ex → SadPanda', classify('https://exhentai.org/g/1/a/', true, resp(200, SYN.parsefail), 'detail'), KIND.SadPanda)
 
@@ -223,27 +129,6 @@ for (const [name, isEx, page] of [
   if (existsSync(p)) {
     eq(`real fixture ${name} (200) → usable`, classify('https://e-hentai.org/', isEx, resp(200, readFileSync(p, 'utf8')), page), null)
   }
-}
-
-// 7. Structural: the .ets taxonomy + classifier carry the required kinds and decision tokens.
-{
-  const errSrc = src('shared/src/main/ets/network/EhError.ets')
-  for (const k of ['NotFound', 'MaybeHidden', 'SadPanda', 'LoginRequired', 'Cloudflare', 'RateLimited', 'ServerError', 'ParseFailure', 'EmptyBody', 'HttpError', 'Network']) {
-    ok(`EhError declares kind ${k}`, new RegExp(`${k}\\s*=`).test(errSrc))
-  }
-  ok('EhError extends Error', /class EhError extends Error/.test(errSrc))
-  ok('EhError.kindOf helper present', /static kindOf\(/.test(errSrc))
-
-  const clsSrc = src('shared/src/main/ets/network/EhErrorClassifier.ets')
-  ok('classifier: only 404 → NotFound', /status === 404[\s\S]*?EhErrorKind\.NotFound/.test(clsSrc))
-  // The ambiguous "removed or is unavailable" body (404 or 200) must route to MaybeHidden, never a hard
-  // NotFound — this is the auth/visibility-completeness gate (donor / ExHentai-only / incomplete-cookie).
-  ok('classifier: removed-or-unavailable → MaybeHidden', /looksRemovedOrUnavailable\(body\)[\s\S]*?EhErrorKind\.MaybeHidden/.test(clsSrc))
-  ok('classifier: marker-first on 200', /hasMarker\(body, page\)\s*\)\s*\{\s*return null/.test(clsSrc))
-  ok('classifier: list/detail marker wins before dedicated-login sniff', /page !== 'generic' && EhErrorClassifier\.hasMarker\(body, page\)[\s\S]*?return null[\s\S]*?looksDedicatedLoginPage\(body\)/.test(clsSrc))
-  ok('classifier: dedicated login page is checked before generic marker success', /looksDedicatedLoginPage\(body\)[\s\S]*?EhErrorKind\.LoginRequired[\s\S]*?page === 'generic' && EhErrorClassifier\.hasMarker\(body, page\)/.test(clsSrc))
-  ok('classifier: 429/509 → RateLimited', /status === 429 \|\| status === 509/.test(clsSrc))
-  ok('classifier: transport wrapper', /static network\(/.test(clsSrc))
 }
 
 // 8. Wiring: the gallery web-page service routes every failure through the classifier (no raw

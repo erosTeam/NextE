@@ -19,7 +19,9 @@ export enum EhErrorKind {
   SadPanda = 'sadPanda', // ExHentai auth gate: missing/invalid igneous → empty/blank 200 on ex
   LoginRequired = 'loginRequired', // redirected to / served the EH login page
   Cloudflare = 'cloudflare', // Cloudflare challenge / interstitial
-  RateLimited = 'rateLimited', // 429 / 509 / IP-ban / image-quota
+  RateLimited = 'rateLimited', // 429
+  IpBanned = 'ipBanned',
+  ImageQuota = 'imageQuota',
   ServerError = 'serverError', // 5xx after retries
   ParseFailure = 'parseFailure', // 200 with a real page but expected markers absent
   EmptyBody = 'emptyBody', // 200 with an empty/too-short body (non-ex)
@@ -38,6 +40,7 @@ export class EhError extends Error {
   kind: EhErrorKind
   // EH's own explanatory sentence (404 body `<p>`), shown verbatim when present; '' otherwise.
   ehText: string
+  banSeconds: number = 0
 
   constructor(kind: EhErrorKind, message: string, ehText: string = '') {
     super(message)

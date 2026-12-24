@@ -8,14 +8,14 @@ import { HtmlSelectorUtils } from '../parser/HtmlSelectorUtils'
  *
  *   - captured HTTP 404 → NotFound (and ONLY 404 may become not-found/404 UI text), scraping EH's
  *     own `<p>` sentence ("This gallery has been removed or is unavailable." / "Gallery not found.");
- *   - 429/509/IP-ban/quota → RateLimited; 5xx → ServerError; other non-200 → Cloudflare/Login/HttpError;
+ *   - 429, image quota and explicit IP bans remain distinct; 5xx → ServerError; other non-200 → Cloudflare/Login/HttpError;
  *   - HTTP 200 is NOT trusted: an empty/blank ex body is the Sad Panda igneous gate, a login page is
  *     LoginRequired, a Cloudflare interstitial is Cloudflare, and a 200 lacking the page's required
  *     markup is SadPanda (ex) / ParseFailure (table) — never a silent blank "success".
  *
  * `page` selects the positive marker a real 200 must contain: 'detail' (a /g/ page), 'list' (a gltc
  * table), or 'generic' (skip the marker check — for /s/ image pages and api.php callers).
- * Mirror any change here in scripts/test_error_classification_contract.mjs.
+ * Exercise the real classifier in scripts/test_gallery_list_layout_runtime.mjs.
  */
 export class EhErrorClassifier {
   /** Classify a completed HTTP response. Returns null when the body is a usable page for `page`. */
@@ -48,11 +48,18 @@ export class EhErrorClassifier {
         notice,
       )
     }
-    if (status === 429 || status === 509) {
-      return new EhError(
-        EhErrorKind.RateLimited,
-        EhErrorClassifier.dev('rate-limited', page, status, host),
-      )
+    if (status === 403 || status === 429) {
+      const restriction = EhErrorClassifier.restriction(body, page, status, host)
+      if (restriction !== null) return restriction
+    }
+    if (status === 509) {
+      return new EhError(EhErrorKind.ImageQuota, EhErrorClassifier.dev('image-quota', page, status, host))
+    }
+    if (status === 429) {
+      return new EhError(EhErrorKind.RateLimited, EhErrorClassifier.dev('rate-limited', page, status, host))
+    }
+    if (status === 503 && EhErrorClassifier.looksCloudflare(body)) {
+      return new EhError(EhErrorKind.Cloudflare, EhErrorClassifier.dev('cloudflare', page, status, host))
     }
     if (status >= 500) {
       return new EhError(
@@ -99,16 +106,15 @@ export class EhErrorClassifier {
     if (page === 'list' && EhErrorClassifier.looksListNoResults(body)) {
       return null
     }
-    // `generic` pages intentionally skip the positive-marker check (image pages, api.php, archiver),
-    // but a dedicated login form is still a hard auth failure. Keep this stricter than looksLogin().
+    // Profile preparation uses generic pages before the first list request. Never pass a
+    // restriction or challenge to that parser, or it will report an unrelated markup failure.
+    const restriction = EhErrorClassifier.restriction(body, page, status, host)
+    if (restriction !== null) return restriction
     if (EhErrorClassifier.looksDedicatedLoginPage(body)) {
       return new EhError(
         EhErrorKind.LoginRequired,
         EhErrorClassifier.dev('login', page, status, host),
       )
-    }
-    if (page === 'generic' && EhErrorClassifier.hasMarker(body, page)) {
-      return null
     }
     if (EhErrorClassifier.looksCloudflare(body)) {
       return new EhError(
@@ -116,16 +122,13 @@ export class EhErrorClassifier {
         EhErrorClassifier.dev('cloudflare', page, status, host),
       )
     }
+    if (page === 'generic' && EhErrorClassifier.hasMarker(body, page)) {
+      return null
+    }
     if (EhErrorClassifier.looksLogin(body)) {
       return new EhError(
         EhErrorKind.LoginRequired,
         EhErrorClassifier.dev('login', page, status, host),
-      )
-    }
-    if (EhErrorClassifier.looksBanned(body)) {
-      return new EhError(
-        EhErrorKind.RateLimited,
-        EhErrorClassifier.dev('banned-200', page, status, host),
       )
     }
     // Some EH variants serve the "removed or is unavailable" notice with HTTP 200 (no /g/ marker). Same
@@ -174,8 +177,8 @@ export class EhErrorClassifier {
   private static looksCloudflare(body: string): boolean {
     const b: string = body.toLowerCase()
     return (
-      b.indexOf('just a moment') >= 0 ||
-      b.indexOf('attention required') >= 0 ||
+      /<title[^>]*>\s*just a moment/i.test(b) ||
+      /<title[^>]*>\s*attention required/i.test(b) ||
       b.indexOf('cf-browser-verification') >= 0 ||
       b.indexOf('__cf_chl') >= 0 ||
       b.indexOf('cf_chl_opt') >= 0
@@ -219,13 +222,30 @@ export class EhErrorClassifier {
     return body.toLowerCase().indexOf('removed or is unavailable') >= 0
   }
 
-  private static looksBanned(body: string): boolean {
-    const b: string = body.toLowerCase()
-    return (
-      b.indexOf('your ip address has been temporarily banned') >= 0 ||
-      b.indexOf('you have exceeded your image viewing limits') >= 0 ||
-      (b.length < 512 && b.indexOf('banned') >= 0)
-    )
+  private static restriction(body: string, page: string, status: number, host: string): EhError | null {
+    // Match a notice, never a lone "banned" in a title, tag, comment or JSON field.
+    if (!/temporarily|image viewing limits/i.test(body)) return null
+    const text = body.replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, ' ').replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;|&#160;/gi, ' ').replace(/\s+/g, ' ').trim()
+    if (/^your ip(?: address)? has been temporarily banned\b/i.test(text)) {
+      const failure = new EhError(EhErrorKind.IpBanned, EhErrorClassifier.dev('ip-banned', page, status, host))
+      failure.banSeconds = EhErrorClassifier.banDuration(text)
+      return failure
+    }
+    if (/^you have exceeded your image viewing limits?\b/i.test(text)) {
+      return new EhError(EhErrorKind.ImageQuota, EhErrorClassifier.dev('image-quota', page, status, host))
+    }
+    return null
+  }
+
+  private static banDuration(text: string): number {
+    const match = text.match(/\bthe ban expires in ([^.?!]{1,100})(?:[.?!]|$)/i)
+    if (match === null) return 0
+    const duration = match[1].replace(/,? and |, /gi, ' ').trim()
+    const units = duration.match(/^(?:(\d{1,4}) days? ?)?(?:(\d{1,2}) hours? ?)?(?:(\d{1,2}) minutes? ?)?(?:(\d{1,2}) seconds?)?$/i)
+    if (units === null) return 0
+    return Number(units[1] ?? '0') * 86400 + Number(units[2] ?? '0') * 3600 +
+      Number(units[3] ?? '0') * 60 + Number(units[4] ?? '0')
   }
 
   // Positive markers a real 200 page must carry. ex Sad Panda / login / cloudflare pages have none.

@@ -633,6 +633,34 @@
       "value": "Blocked by a Cloudflare check. Open in a browser or try again."
     },
     {
+      "name": "error_ip_banned",
+      "value": "The site has temporarily banned your IP address."
+    },
+    {
+      "name": "error_ip_banned_duration",
+      "value": "The site has temporarily banned your IP address. Time remaining: %1$s"
+    },
+    {
+      "name": "error_image_quota",
+      "value": "Image viewing limit reached. Wait for your quota to recover."
+    },
+    {
+      "name": "ban_days",
+      "value": "%1$sd"
+    },
+    {
+      "name": "ban_hours",
+      "value": "%1$sh"
+    },
+    {
+      "name": "ban_minutes",
+      "value": "%1$smin"
+    },
+    {
+      "name": "ban_seconds",
+      "value": "%1$ss"
+    },
+    {
       "name": "error_rate_limited",
       "value": "Rate limited by the server. Please try again later."
     },

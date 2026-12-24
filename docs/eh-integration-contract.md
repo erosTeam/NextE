@@ -9,6 +9,8 @@ NextE 通过 **Cookie 鉴权 + HTML/JSON 抓取**对接 E-Hentai / ExHentai(无 
 - 一个响应式布尔驱动一切:`connectSiteMode().isEx`(由 `SiteModeSettings.apply` 写入镜像)→ `EhConstants.baseUrl(isEx)` / `thumbHost(isEx)`,1:1 移植自 eros_fe `Api.getBaseUrl({isSiteEx})`。每站独立超时(表 10s/20s、里 15s/25s)。
 - **里站门禁**:需登录 + `igneous` cookie(一次已登录的 `GET exhentai.org/uconfig.php` 返回 `Set-Cookie: igneous`);否则返回 "Sad Panda"。`EhErrorType.sadPanda` 启发式检测(panda 图的 content-type/size,或缺画廊标记的 HTML)→ 引导去登录/设 cookie。
 
+- **站点限制提示**：列表、详情和配置等 HTML 请求经过 `EhErrorClassifier` 时，先保护有效页面，再在交给解析器前识别明确的 IP 临时封禁、图片配额和 Cloudflare 验证。普通 429 只说明请求过频，不能据此推断封禁。仅从明确的封禁到期说明提取完整时长，配置准备失败时也要传给列表。提示显示响应时的剩余时间，不回显原文、不推算解封时间。
+
 ## 端点(约 6 种形态,优先攻克 gdata + showpage)
 
 | 页型 | 方法 / 路径 | parser → model |

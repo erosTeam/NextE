@@ -633,6 +633,34 @@
       "value": "访问被 Cloudflare 拦截，请在浏览器中完成验证或稍后重试"
     },
     {
+      "name": "error_ip_banned",
+      "value": "当前 IP 已被站点临时封禁"
+    },
+    {
+      "name": "error_ip_banned_duration",
+      "value": "当前 IP 已被站点临时封禁，剩余 %1$s"
+    },
+    {
+      "name": "error_image_quota",
+      "value": "图片浏览配额已用尽，请等待配额恢复"
+    },
+    {
+      "name": "ban_days",
+      "value": "%1$s天"
+    },
+    {
+      "name": "ban_hours",
+      "value": "%1$s小时"
+    },
+    {
+      "name": "ban_minutes",
+      "value": "%1$s分钟"
+    },
+    {
+      "name": "ban_seconds",
+      "value": "%1$s秒"
+    },
+    {
       "name": "error_rate_limited",
       "value": "请求过于频繁，请稍后再试"
     },

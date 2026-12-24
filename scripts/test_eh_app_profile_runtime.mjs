@@ -204,3 +204,14 @@ test('preparation failures retain their real typed cause for the list consumer',
   f.setScope(scope('other-account'))
   assert.equal(f.service.listFailure().kind, errors.EhErrorKind.Network)
 })
+
+test('profile preparation preserves the reported ban duration without forwarding response text', async () => {
+  const ban = new errors.EhError(errors.EhErrorKind.IpBanned, 'fixture response')
+  ban.banSeconds = 3720
+  const f = fixture({ read: () => { throw ban } })
+  assert.equal(await f.service.ensureSelected(), false)
+  const failure = f.service.listFailure()
+  assert.equal(failure.kind, errors.EhErrorKind.IpBanned)
+  assert.equal(failure.banSeconds, 3720)
+  assert.notEqual(failure.message, ban.message)
+})

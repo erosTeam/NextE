@@ -167,7 +167,11 @@ export class EhAppProfileService {
       return true
     } catch (error) {
       if (EhAppProfileService.isCurrent(request, revision)) {
-        EhAppProfileService.lastFailure = new EhError(EhError.kindOf(error as Object), 'dedicated profile preparation failed')
+        const failure = new EhError(EhError.kindOf(error as Object), 'dedicated profile preparation failed')
+        if (failure.kind === EhErrorKind.IpBanned) {
+          failure.banSeconds = (error as EhError).banSeconds
+        }
+        EhAppProfileService.lastFailure = failure
         EhAppProfileService.failureRequest = request
       }
       DiagnosticLogger.warn('auth', 'eh_app_profile_failed', `kind=${EhError.kindOf(error as Object)}`)

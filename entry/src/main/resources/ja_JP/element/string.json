@@ -633,6 +633,34 @@
       "value": "Cloudflare の確認でブロックされました。ブラウザで開くか再試行してください。"
     },
     {
+      "name": "error_ip_banned",
+      "value": "現在の IP アドレスはサイトにより一時的にブロックされています"
+    },
+    {
+      "name": "error_ip_banned_duration",
+      "value": "現在の IP アドレスはサイトにより一時的にブロックされています。残り %1$s"
+    },
+    {
+      "name": "error_image_quota",
+      "value": "画像の閲覧上限に達しました。回復するまでお待ちください。"
+    },
+    {
+      "name": "ban_days",
+      "value": "%1$s日"
+    },
+    {
+      "name": "ban_hours",
+      "value": "%1$s時間"
+    },
+    {
+      "name": "ban_minutes",
+      "value": "%1$s分"
+    },
+    {
+      "name": "ban_seconds",
+      "value": "%1$s秒"
+    },
+    {
       "name": "error_rate_limited",
       "value": "サーバーにより制限されています。しばらくしてから再試行してください。"
     },
