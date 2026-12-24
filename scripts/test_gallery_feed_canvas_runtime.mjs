@@ -1168,7 +1168,17 @@ test('R127 same-mode pinch column changes keep mixInk active, fields continuous,
     close(rig.coverBg.sx,mid.coverWidth/two.coverWidth)
     if(mode==='waterfallCompact'){
       assert.equal(rig.coverBg.alpha,0,'compact waterfall never paints letterbox background')
-      assert.equal(rig.compactOverlayW,two.coverWidth,'R129: compact overlay holds start width and scales smoothly')
+      // R134 fix: size the overlay to the current cover rect each frame (no scaleX, no fixed
+      // layout width) and compensate Cover()'s TopEnd right-alignment via translate, so the
+      // caption reflows at the real cover width and the scrim follows the cover bottom/edges.
+      assert.ok(rig.hasCompactOverlay,'R134: compact overlay stays mounted while rig is active')
+      assert.equal(rig.compactOverlay.hasSize,true,'R134: compact overlay size follows current cover')
+      close(rig.compactOverlay.w,mid.coverWidth,'R134: compact overlay width equals current cover width')
+      close(rig.compactOverlay.h,mid.coverHeight,'R134: compact overlay height equals current cover height')
+      close(rig.maxCoverW - rig.compactOverlay.w + rig.compactOverlay.tx,0,'R134: compact overlay left edge anchored at 0')
+      close(rig.compactOverlay.ty,0,'R134: compact overlay top aligned to cover clip')
+      close(rig.compactOverlay.sx,1,'R134: compact overlay never applies horizontal scaleX')
+      close(rig.compactOverlay.sy,1,'R134: compact overlay never applies vertical scaleY')
     } else {
       assert.equal(rig.coverBg.alpha,1,'extreme tall non-compact cover keeps letterbox visible')
     }
@@ -1441,4 +1451,43 @@ test('R134 cover zIndex stays above sibling text during flight and resets to 0 a
   // 3. No declarative .zIndex( on GalleryFeedCard conflicting with FeedCommonUpdater
   const cardSrc=readFileSync(new URL('../shared/src/main/ets/components/GalleryFeedCard.ets',import.meta.url),'utf8')
   assert.ok(!cardSrc.includes('.zIndex('),'GalleryFeedCard must not compete with FeedCommonUpdater.setZIndex')
+})
+
+test('R134 thumbnail grid split pose matches settled rest layout exactly at target and keeps radius constant',()=>{
+  const ThumbnailGridMotion=module('state/ThumbnailGridMotion',{
+    ...base,
+    MotionSettings:{appMotion:()=>({response:0.3,damping:0.8,duration:d=>d}),MotionPolicy:{animated:()=>true,delayFor:()=>0}},
+    '@kit.BasicServicesKit':{systemDateTime:{TimeType:{ACTIVE:0},getUptime:()=>0}},
+    '@kit.ArkUI':mockArkUi,
+  })
+  const {computeThumbnailTilePose,THUMBNAIL_TILE_ASPECT}=ThumbnailGridMotion
+  const TC=ThemeConstants.ThemeConstants
+  const baseRect={x:12,y:20,width:100,height:100*THUMBNAIL_TILE_ASPECT+16}
+  const targets=[
+    {x:12,y:20,width:154,height:154*THUMBNAIL_TILE_ASPECT+16},
+    {x:200,y:120,width:72,height:72*THUMBNAIL_TILE_ASPECT+16},
+    {x:40,y:0,width:100,height:100*THUMBNAIL_TILE_ASPECT+16},
+  ]
+  for(const target of targets){
+    for(const t of [0,0.25,0.5,0.75,1]){
+      const live={
+        x:baseRect.x+(target.x-baseRect.x)*t,
+        y:baseRect.y+(target.y-baseRect.y)*t,
+        width:baseRect.width+(target.width-baseRect.width)*t,
+        height:baseRect.height+(target.height-baseRect.height)*t,
+      }
+      const pose=computeThumbnailTilePose(baseRect,live)
+      const frameW=baseRect.width*pose.scale
+      const frameH=baseRect.width*THUMBNAIL_TILE_ASPECT*pose.scale
+      assert.ok(Math.abs(baseRect.x+pose.moveX-live.x)<1e-6,'tile left tracks live x')
+      assert.ok(Math.abs(baseRect.y+pose.moveY-live.y)<1e-6,'tile top tracks live y')
+      assert.ok(Math.abs(frameW-live.width)<1e-6,'image frame visual width matches live width')
+      assert.ok(Math.abs(frameH-live.width*THUMBNAIL_TILE_ASPECT)<1e-6,'image frame keeps 1.4 aspect under uniform scale')
+      const labelCenterX=baseRect.x+baseRect.width/2+pose.moveX+pose.labelX
+      assert.ok(Math.abs(labelCenterX-(live.x+live.width/2))<1e-6,'label centered at live width')
+      const labelTop=baseRect.y+baseRect.width*THUMBNAIL_TILE_ASPECT+4+pose.moveY+pose.labelY
+      assert.ok(Math.abs(labelTop-(live.y+live.width*THUMBNAIL_TILE_ASPECT+4))<1e-6,'label sits below live frame')
+      assert.ok(Math.abs(pose.radius*pose.scale-TC.THUMB_RADIUS)<1e-6,'visible radius stays THUMB_RADIUS')
+    }
+  }
 })

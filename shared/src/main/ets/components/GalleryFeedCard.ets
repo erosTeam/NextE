@@ -270,7 +270,7 @@ export interface TitleRunPairCache {
 export function measureTitleRuns(ui: UIContext, value: string, a?: FeedInk, b?: FeedInk,
   pairCache?: Map<string, TitleRunPairCache>, cacheKeyPrefix?: string): void {
   if (!a || !b || !a.alpha || !b.alpha || !value || value.includes('\n') ||
-    (a.width === b.width && a.size === b.size && !a.runs)) return
+    (a.width === b.width && a.size === b.size && a.lines === b.lines && !a.runs)) return
   const pairKey = pairCache && cacheKeyPrefix && !a.runs ?
     cacheKeyPrefix + '|' + a.style + ':' + a.width.toFixed(1) + ':' + a.size + ':' + a.lines +
     '>' + b.style + ':' + b.width.toFixed(1) + ':' + b.size + ':' + b.lines : ''
@@ -445,6 +445,15 @@ export struct GalleryFeedCard {
     return this.rigActive ? this.flightInk : (this.cell.box.ink ?? feedInk(this.cell.box, 0, 0))
   }
 
+  private titleColor(): ResourceColor {
+    return this.tint($r('sys.color.font_primary'), ThemeConstants.TEXT_ON_BRAND, this.ink.compact ?? 0)
+  }
+
+  private titleWeight(): number {
+    const compact = Math.max(0, Math.min(1, this.ink.compact ?? 0))
+    return Math.round(400 + 100 * compact)
+  }
+
   @Builder
   private MovingTitleRig(value: string, index: number) {
     Text(value)
@@ -452,9 +461,8 @@ export struct GalleryFeedCard {
       .lineHeight(this.cell.rig.baseTitleLine > 0 ? this.cell.rig.baseTitleLine : undefined)
       .maxLines(index < 0 ? this.cell.rig.baseTitleLines : 1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .fontColor(this.cell.rig.baseTitleStyle === ListMode.WATERFALL_COMPACT ?
-        ThemeConstants.TEXT_ON_BRAND : $r('sys.color.font_primary'))
-      .fontWeight(this.cell.rig.baseTitleStyle === ListMode.WATERFALL_COMPACT ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.titleColor())
+      .fontWeight(this.titleWeight())
       .position(index < 0 ?
         { x: this.cell.rig.title.baseX, y: this.cell.rig.title.baseY } :
         { x: this.cell.rig.titleRuns[index].baseX, y: this.cell.rig.titleRuns[index].baseY })
@@ -472,9 +480,8 @@ export struct GalleryFeedCard {
       .lineHeight(this.ink.line)
       .maxLines(index < 0 ? this.ink.lines : 1)
       .textOverflow({ overflow: TextOverflow.Ellipsis })
-      .fontColor(this.ink.style === ListMode.WATERFALL_COMPACT ?
-        ThemeConstants.TEXT_ON_BRAND : $r('sys.color.font_primary'))
-      .fontWeight(this.ink.style === ListMode.WATERFALL_COMPACT ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.titleColor())
+      .fontWeight(this.titleWeight())
       .position({ x: this.ink.x + (this.ink.runs?.[index]?.x ?? 0),
         y: this.ink.y + (this.ink.runs?.[index]?.y ?? 0) })
       .width(index < 0 ? this.ink.width : undefined)
@@ -632,12 +639,14 @@ export struct GalleryFeedCard {
         surfaceId: GalleryDetailTransitionCoordinator.sourceCoverId(this.scope, this.cardMode, this.cell.id),
       })
         .brightness(isFeedOverlay(this.cardMode) && this.selected() ? 0.86 : 1)
-      if (this.cardMode === ListMode.WATERFALL_COMPACT) {
+      if (this.rigActive ? this.cell.rig.hasCompactOverlay : this.cardMode === ListMode.WATERFALL_COMPACT) {
         Stack({ alignContent: Alignment.BottomStart }) {
           GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: this.headingMoving, transitionCoverId: this.source() + '-cover', compact: true,
             reorderKey: this.keyForWork(), tagSig: this.tagSig, tagTranslation: this.tagTranslation })
         }
-        .width(this.rigActive ? this.cell.rig.compactOverlayW : '100%')
+        // The rig sizes this overlay to the current cover rect each frame via
+        // FeedCommonUpdater.setSize; at rest it fills the cover stack.
+        .width('100%')
         .height('100%')
         .attributeModifier(this.cell.rig.compactOverlay)
         .hitTestBehavior(HitTestMode.Transparent)

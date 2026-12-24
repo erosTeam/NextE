@@ -516,6 +516,9 @@ export struct GalleryPreviewGrid {
               loadDuringDetailPush: true,
               explicitWidth: this.gridCellRect(index).width,
               transitionSourceId: this.transitionSourceId(img),
+              imageScaleMotion: this.thumbMotion.imageModifierFor(this.previewTileMotionId(img), this.motionEpoch),
+              labelShiftMotion: this.thumbMotion.labelModifierFor(this.previewTileMotionId(img), this.motionEpoch),
+              radiusMotion: this.thumbMotion.radiusModifierFor(this.previewTileMotionId(img), this.motionEpoch),
               onTap: () => {
                 this.onOpen(img)
               },

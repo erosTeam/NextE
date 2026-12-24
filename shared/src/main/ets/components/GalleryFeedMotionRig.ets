@@ -364,6 +364,14 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
   alpha: number = 1
   hasColor: boolean = false
   color?: ResourceColor = undefined
+  hasWeight: boolean = false
+  weight: number | string = 400
+  hasLineHeight: boolean = false
+  lineHeight: number = 0
+  hasWidth: boolean = false
+  width: number = 0
+  hasZ: boolean = false
+  zIdx: number = 0
   private attached: boolean = false
   private pushed: boolean = false
 
@@ -383,6 +391,10 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.hasRotate) instance.rotate({ angle: this.angle })
     if (this.hasOpacity) instance.opacity(this.alpha)
     if (this.hasColor && this.color !== undefined) instance.fontColor(this.color)
+    if (this.hasWeight) instance.fontWeight(this.weight)
+    if (this.hasLineHeight && this.lineHeight > 0) instance.lineHeight(this.lineHeight)
+    if (this.hasWidth && this.width > 0) instance.width(this.width)
+    if (this.hasZ) instance.zIndex(this.zIdx)
     this.pushed = true
   }
 
@@ -453,6 +465,52 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     }
   }
 
+  setFontWeight(weight: number | string): void {
+    if (this.pushed && this.hasWeight && this.weight === weight) return
+    this.hasWeight = true
+    this.weight = weight
+    const attr = this.attribute
+    if (attr) {
+      attr.fontWeight(weight)
+      this.pushed = true
+    }
+  }
+
+  setLineHeight(lineHeight: number): void {
+    if (lineHeight <= 0) return
+    if (this.pushed && this.hasLineHeight && Math.abs(this.lineHeight - lineHeight) < 1e-4) return
+    this.hasLineHeight = true
+    this.lineHeight = lineHeight
+    const attr = this.attribute
+    if (attr) {
+      attr.lineHeight(lineHeight)
+      this.pushed = true
+    }
+  }
+
+  setWidth(width: number): void {
+    if (width <= 0) return
+    if (this.pushed && this.hasWidth && Math.abs(this.width - width) < 1e-4) return
+    this.hasWidth = true
+    this.width = width
+    const attr = this.attribute
+    if (attr) {
+      attr.width(width)
+      this.pushed = true
+    }
+  }
+
+  setZIndex(z: number): void {
+    if (this.pushed && this.hasZ && this.zIdx === z) return
+    this.hasZ = true
+    this.zIdx = z
+    const attr = this.attribute
+    if (attr) {
+      attr.zIndex(z)
+      this.pushed = true
+    }
+  }
+
   reset(): void {
     const attr = this.attribute
     if (attr && this.attached) {
@@ -477,6 +535,14 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     this.alpha = 1
     this.hasColor = false
     this.color = undefined
+    this.hasWeight = false
+    this.weight = 400
+    this.hasLineHeight = false
+    this.lineHeight = 0
+    this.hasWidth = false
+    this.width = 0
+    this.hasZ = false
+    this.zIdx = 0
     this.pushed = false
   }
 }
@@ -484,6 +550,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
 
 export interface FeedRigPalette {
   card?: RgbaColor
+  fontPrimary?: RgbaColor
   fontSecondary?: RgbaColor
   fontEmphasize?: RgbaColor
   fontTertiary?: RgbaColor
@@ -519,7 +586,6 @@ export class FeedCardRig {
   baseMetaW: number = 0
   baseMetaH: number = 0
   staticCaptionW: number = 0
-  compactOverlayW: number = 0
   baseTitleW: number = 0
   baseTitleSize: number = T.FONT_SIZE_BODY
   baseTitleLine: number = 0
@@ -549,6 +615,10 @@ export class FeedCardRig {
   isListFlight: boolean = false
   hasTagNoteFlight: boolean = false
   hasMovingFooter: boolean = false
+  // True when either endpoint is the compact waterfall overlay. The overlay subtree stays
+  // mounted across the whole flight (including leaving compact) so its scrim and caption
+  // fade with ink.compact instead of unmounting on frame 0.
+  hasCompactOverlay: boolean = false
   cardBgResource: ResourceColor = $r('app.color.card_background')
   palette: FeedRigPalette = {}
 
@@ -642,7 +712,8 @@ export class FeedCardRig {
       (hasValue ? 1 : 0) + '|' + (hasAuthor ? 1 : 0) + '|' + (hasCat ? 1 : 0) + '|' +
       (hasPages ? 1 : 0) + '|' + (hasFav ? 1 : 0) + '|' + (hasLang ? 1 : 0) + '|' +
       (start.mode === ListMode.LIST || end.mode === ListMode.LIST || (si?.list ?? 0) > 0 || (ei?.list ?? 0) > 0 ? 1 : 0) + '|' +
-      (start.mode === ListMode.SIMPLE_LIST || end.mode === ListMode.SIMPLE_LIST || (si?.simple ?? 0) > 0 || (ei?.simple ?? 0) > 0 ? 1 : 0)
+      (start.mode === ListMode.SIMPLE_LIST || end.mode === ListMode.SIMPLE_LIST || (si?.simple ?? 0) > 0 || (ei?.simple ?? 0) > 0 ? 1 : 0) + '|' +
+      (start.mode === ListMode.WATERFALL_COMPACT || end.mode === ListMode.WATERFALL_COMPACT ? 1 : 0)
   }
 
   arm(start: FeedBox, end: FeedBox, selected: boolean, cardBg: ResourceColor,
@@ -679,11 +750,15 @@ export class FeedCardRig {
     const nextStaticCaptionW = sameModeWidthChange ? ei.metaWidth : peakMetaW
     const peakCoverW = Math.max(start.coverWidth, end.coverWidth)
     const peakCoverH = Math.max(start.coverHeight, end.coverHeight)
-    const nextCompactOverlayW = mode === ListMode.WATERFALL_COMPACT ?
-      (start.mode === ListMode.WATERFALL_COMPACT ? start.coverWidth : end.coverWidth) : peakCoverW
+    // Leaving compact, arm() receives an interpolated start box whose mode is already the destination
+    // mode, so the endpoint mode check alone dropped the overlay on frame 0 instead of fading it with
+    // ink.compact. A compact ink value on either endpoint keeps the overlay mounted for the whole flight.
+    const nextHasCompactOverlay = start.mode === ListMode.WATERFALL_COMPACT ||
+      end.mode === ListMode.WATERFALL_COMPACT || (si.compact ?? 0) > 0 || (ei.compact ?? 0) > 0
     const shapeChanged = !reuseExtents || prevShapeKey !== nextShapeKey || prevRigMode !== mode
     this.hasMovingFooter = !!(si.pages || ei.pages) &&
       ((!this.isRow && (si.simple > 0 || ei.simple > 0)) || this.isListFlight)
+    this.hasCompactOverlay = nextHasCompactOverlay
     this.hasSelected = selected
     this.cardBgResource = cardBg
     this.palette = palette
@@ -717,7 +792,6 @@ export class FeedCardRig {
       this.baseMetaW = peakMetaW
       this.baseMetaH = peakMetaH
       this.staticCaptionW = nextStaticCaptionW
-      this.compactOverlayW = nextCompactOverlayW
       this.baseTitleW = Math.max(si.width, ei.width, 1)
       this.baseTitleSize = Math.max(si.size, ei.size, 1)
       this.baseTitleLine = Math.max(si.line, ei.line, 0)
@@ -740,7 +814,6 @@ export class FeedCardRig {
       this.baseMetaW = Math.max(this.baseMetaW, peakMetaW)
       this.baseMetaH = Math.max(this.baseMetaH, peakMetaH)
       this.staticCaptionW = Math.max(this.staticCaptionW, nextStaticCaptionW)
-      this.compactOverlayW = nextCompactOverlayW
     }
 
     const runCount = Math.max(si.runs?.length ?? 0, ei.runs?.length ?? 0)
@@ -918,10 +991,14 @@ export class FeedCardRig {
       this.coverCount.setTranslate(box.coverWidth - this.maxCoverW, box.coverHeight - this.maxCoverH)
       this.coverCount.setOpacity(ink.tile)
     }
-    if (this.rigMode === ListMode.WATERFALL_COMPACT) {
-      const ovScale = this.compactOverlayW > 0 ? box.coverWidth / this.compactOverlayW : 1
-      this.compactOverlay.setTranslate(0, box.coverHeight - this.maxCoverH)
-      this.compactOverlay.setScale(ovScale, 1, '0%', '100%')
+    if (this.hasCompactOverlay) {
+      // Cover() is a Stack({ alignContent: TopEnd }), so the overlay child is right-aligned at
+      // maxCoverW - coverWidth. Size the overlay to the cover's *current* clip rect and
+      // compensate that alignment, so its caption reflows at the real cover width and the
+      // bottom scrim/clip follow the current cover instead of scaling a fixed layout.
+      this.compactOverlay.setSize(box.coverWidth, box.coverHeight)
+      this.compactOverlay.setTranslate(box.coverWidth - this.maxCoverW, 0)
+      this.compactOverlay.setScale(1, 1, '0%', '100%')
       this.compactOverlay.setOpacity(clampUnit(ink.compact ?? (box.mode === ListMode.WATERFALL_COMPACT ? 1 : 0)))
     }
 
@@ -1072,6 +1149,11 @@ export class FeedCardRig {
     // 7. Moving title / split runs (zero TextLayoutAlgorithm::MeasureContent per frame).
     if (ink.alpha > 0) {
       const ts = this.baseTitleSize > 0 ? ink.size / this.baseTitleSize : 1
+      const compact = clampUnit(ink.compact ?? 0)
+      const titleColor = this.hasCompactOverlay ?
+        mixRgbaHex(this.palette.fontPrimary, this.palette.textOnBrand, compact) : undefined
+      const titleWeight = Math.round(400 + 100 * compact)
+      const titleZ = this.hasCompactOverlay ? 3 : 0
       if (ink.runs && ink.runs.length > 0) {
         for (let i = 0; i < ink.runs.length && i < this.titleRuns.length; i++) {
           const span: CaptionRun = ink.runs[i]
@@ -1079,11 +1161,24 @@ export class FeedCardRig {
           u.setTranslate(ink.x + span.x, ink.y + span.y)
           u.setScale(ts, ts, '0%', '0%')
           u.setOpacity(ink.alpha * span.alpha)
+          u.setZIndex(titleZ)
+          if (this.hasCompactOverlay) {
+            u.setLineHeight(ink.line)
+            u.setFontWeight(titleWeight)
+            if (titleColor) u.setFontColor(titleColor)
+          }
         }
       } else {
         this.title.setTranslate(ink.x, ink.y)
         this.title.setScale(ts, ts, '0%', '0%')
         this.title.setOpacity(ink.alpha)
+        this.title.setZIndex(titleZ)
+        if (this.hasCompactOverlay) {
+          this.title.setLineHeight(ink.line)
+          this.title.setWidth(ink.width)
+          this.title.setFontWeight(titleWeight)
+          if (titleColor) this.title.setFontColor(titleColor)
+        }
       }
     }
   }
@@ -1098,6 +1193,7 @@ export class FeedCardRig {
     this.isRow = isFeedRow(box.mode)
     this.isListFlight = false
     this.hasTagNoteFlight = false
+    this.hasCompactOverlay = false
     this.hasSelected = selected
     this.cardBgResource = cardBg
     const cc = modeCoverCorners(box.mode)
@@ -1131,6 +1227,7 @@ export class FeedCardRig {
     this.badge.setOpacity(1)
     this.coverCount.setTranslate(0, 0)
     this.coverCount.setOpacity(1)
+    this.compactOverlay.setSize(box.coverWidth, box.coverHeight)
     this.compactOverlay.setTranslate(0, 0)
     this.compactOverlay.setScale(1, 1, '0%', '100%')
     this.compactOverlay.setOpacity(1)

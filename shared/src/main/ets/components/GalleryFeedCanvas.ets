@@ -285,6 +285,7 @@ export struct GalleryFeedCanvas {
     if (this.paletteCache) return this.paletteCache
     const palette: FeedRigPalette = {
       card: parseRgbaColor($r('app.color.card_background')),
+      fontPrimary: parseRgbaColor($r('sys.color.font_primary')),
       fontSecondary: parseRgbaColor($r('sys.color.font_secondary')),
       fontEmphasize: parseRgbaColor($r('sys.color.font_emphasize')),
       fontTertiary: parseRgbaColor($r('sys.color.font_tertiary')),

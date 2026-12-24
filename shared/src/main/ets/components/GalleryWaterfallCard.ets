@@ -385,6 +385,9 @@ export struct GalleryWaterfallCard {
         })
         .onDisAppear(() => { GalleryHeadingFlight.layouts.delete(this.headingController) })
         .id(this.headingId() || (this.reorderKey.length > 0 ? `${this.reorderKey}:title` : ''))
+        // One persistent title owns the flight: while the shared moving title is active it
+        // carries the compact geometry, line spacing, colour and cover-above z-order. The
+        // static copy must stay hidden so the same work never paints two titles.
         .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
           this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)

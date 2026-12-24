@@ -385,6 +385,9 @@ export struct GalleryAllThumbnailsContent {
                     this.transitionScope,
                     entry.image.page - 1,
                   ),
+                  imageScaleMotion: this.thumbMotion.imageModifierFor(this.tileMotionId(entry.image), this.motionEpoch),
+                  labelShiftMotion: this.thumbMotion.labelModifierFor(this.tileMotionId(entry.image), this.motionEpoch),
+                  radiusMotion: this.thumbMotion.radiusModifierFor(this.tileMotionId(entry.image), this.motionEpoch),
                   onTap: () => {
                     this.onOpen(entry.image)
                   },
