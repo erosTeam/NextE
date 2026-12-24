@@ -560,6 +560,7 @@ export class GalleryDetailTransitionCoordinator {
       let coverWidth: number = width
       let coverHeight: number = height
       let preserveBackground: boolean = false
+      let coverSnapshot: Promise<image.PixelMap> | undefined = undefined
       if (mode === GalleryDetailTransitionMode.COVER_EXPAND) {
         try {
           const coverRect = geometry.getRectangleById(sourceCoverComponentId)
@@ -570,7 +571,7 @@ export class GalleryDetailTransitionCoordinator {
           if (coverWidth <= 0 || coverHeight <= 0) {
             throw new Error('cover_not_rendered')
           }
-          cover = await snapshot.get(sourceCoverComponentId, { waitUntilRenderFinished: true })
+          coverSnapshot = snapshot.get(sourceCoverComponentId, { waitUntilRenderFinished: true })
           try {
             const background = geometry.getRectangleById(`${sourceCoverComponentId}-background`)
             preserveBackground = background.size.width > 0 && background.size.height > 0
@@ -579,13 +580,19 @@ export class GalleryDetailTransitionCoordinator {
           }
         } catch {
           mode = GalleryDetailTransitionMode.SEAMLESS
+          coverSnapshot = undefined
         }
       }
-      if (!current()) {
-        fallback()
-        return
+      const cardSnapshot: Promise<image.PixelMap> = snapshot.get(componentId, { waitUntilRenderFinished: true })
+      if (coverSnapshot !== undefined) {
+        try {
+          cover = await coverSnapshot
+        } catch {
+          mode = GalleryDetailTransitionMode.SEAMLESS
+          cover = undefined
+        }
       }
-      card = await snapshot.get(componentId, { waitUntilRenderFinished: true })
+      card = await cardSnapshot
       if (!current()) {
         fallback()
         return
