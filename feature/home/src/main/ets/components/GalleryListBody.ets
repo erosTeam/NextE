@@ -349,6 +349,7 @@ export struct GalleryListBody {
       g.fileCount,
       g.imgWidth,
       g.imgHeight,
+      g.copy(),
     )
     selectGalleryDetailFromPeerList(this.stack, params)
   }

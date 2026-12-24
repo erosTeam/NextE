@@ -535,6 +535,7 @@ export struct GallerySearchPage {
             g.fileCount,
             g.imgWidth,
             g.imgHeight,
+            g.copy(),
           ),
         )
       },

@@ -3083,6 +3083,7 @@ export struct GalleryDetailPage {
         ListItem() {
           GalleryInfoBar({
             gallery: this.vm.gallery,
+            loaded: this.vm.loaded,
             onOpenInfo: () => {
               this.openGalleryInfo()
             },
@@ -3408,17 +3409,34 @@ export struct GalleryDetailPage {
         this.params = p
         this.resetTitleTranslations()
         this.vm.setContext(this.ctx())
-        const seed: EhGallery = new EhGallery(p.gid, p.token)
-        seed.thumbUrl = p.thumbUrl
-        seed.imgWidth = p.imgWidth
-        seed.imgHeight = p.imgHeight
+        const seed: EhGallery = p.seed !== undefined && p.seed.gid === p.gid
+          ? p.seed.copy()
+          : new EhGallery(p.gid, p.token)
+        seed.gid = p.gid
+        seed.token = p.token
+        if (p.thumbUrl.length > 0) {
+          seed.thumbUrl = p.thumbUrl
+        }
+        if (p.imgWidth > 0) {
+          seed.imgWidth = p.imgWidth
+        }
+        if (p.imgHeight > 0) {
+          seed.imgHeight = p.imgHeight
+        }
         const heading = this.galleryDetailTransition.heading
         const sameSource = this.galleryDetailTransition.galleryId === p.gid && heading.text.length > 0
-        seed.englishTitle = sameSource ? heading.english : p.title
-        seed.japaneseTitle = sameSource ? heading.japanese : ''
+        if (sameSource) {
+          seed.englishTitle = heading.english
+          seed.japaneseTitle = heading.japanese
+        } else if (p.title.length > 0) {
+          seed.englishTitle = p.title
+          seed.japaneseTitle = ''
+        }
         // Carry fileCount into the seed so the VM's gdata enrich is skipped for list-row opens (which
         // pass it) and fires only for sparse opens (deep link / URL paste, where it's '').
-        seed.fileCount = p.fileCount
+        if (p.fileCount.length > 0) {
+          seed.fileCount = p.fileCount
+        }
         this.vm.seed(seed)
         this.syncDownloadChipState('ready')
         this.vm.load(p.gid, p.token)

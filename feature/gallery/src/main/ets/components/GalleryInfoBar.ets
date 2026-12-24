@@ -16,6 +16,10 @@ import { ThemeConstants, EhGallery, EhConstants, GroupedListSection, RatingStars
 @ComponentV2
 export struct GalleryInfoBar {
   @Require @Param gallery: EhGallery;
+  // False while the detail fetch is still in flight and the list seed has no rating yet. Without this
+  // the fallback 0.00 placeholder is exposed until the real detail lands; a genuinely rated 0.00 after
+  // load still renders unchanged.
+  @Param loaded: boolean = true;
   @Event onOpenInfo?: () => void;
 
   // One grid cell: a quiet tertiary outline glyph + the primary value, taking half the grid width.
@@ -56,19 +60,21 @@ export struct GalleryInfoBar {
         Column({ space: ThemeConstants.SPACE_SM }) {
         // Row 1 — rating number + stars (left), category badge pinned right.
         Row({ space: ThemeConstants.SPACE_XS }) {
-          Text(this.gallery.rating.toFixed(2))
-            .fontSize(ThemeConstants.FONT_SIZE_BODY)
-            .fontColor($r('sys.color.font_primary'))
-          // Tinted star row (eros_fe GalleryRating): community orange by default, or the personal-rating
-          // variant when the gallery is personally rated, via ratingStarColor(colorRating)
-          // — NOT the system default yellow. Fill prefers ratingFallBack (display rating before the user's
-          // personal vote); the detail parser does not populate ratingFallBack yet, so fall back to the raw
-          // rating when it is 0 (otherwise the stars render empty). The number above stays the raw rating.
-          RatingStars({
-            rating: this.gallery.ratingFallBack > 0 ? this.gallery.ratingFallBack : this.gallery.rating,
-            colorRating: this.gallery.colorRating,
-            starSize: 15,
-          })
+          if (this.loaded || this.gallery.rating > 0) {
+            Text(this.gallery.rating.toFixed(2))
+              .fontSize(ThemeConstants.FONT_SIZE_BODY)
+              .fontColor($r('sys.color.font_primary'))
+            // Tinted star row (eros_fe GalleryRating): community orange by default, or the personal-rating
+            // variant when the gallery is personally rated, via ratingStarColor(colorRating)
+            // — NOT the system default yellow. Fill prefers ratingFallBack (display rating before the user's
+            // personal vote); the detail parser does not populate ratingFallBack yet, so fall back to the raw
+            // rating when it is 0 (otherwise the stars render empty). The number above stays the raw rating.
+            RatingStars({
+              rating: this.gallery.ratingFallBack > 0 ? this.gallery.ratingFallBack : this.gallery.rating,
+              colorRating: this.gallery.colorRating,
+              starSize: 15,
+            })
+          }
           Blank()
           if (this.gallery.category.length > 0) {
             // Category/type badge — a peer of the detail tag chips: same CHIP_RADIUS + CHIP_LINE_HEIGHT +

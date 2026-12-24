@@ -25,6 +25,10 @@ export class GalleryDetailParams {
   // detail HTML fetch returns.
   imgWidth: number = 0
   imgHeight: number = 0
+  // Full list-row snapshot (rating/uploader/category/language/postTime/simpleTags). List opens already
+  // parsed these from the same row; seeding them avoids the detail header painting placeholder values
+  // (e.g. "0.00" + empty stars, missing uploader) while the detail fetch/cache is still pending.
+  seed: EhGallery | undefined = undefined
 
   constructor(
     gid: string = '',
@@ -34,6 +38,7 @@ export class GalleryDetailParams {
     fileCount: string = '',
     imgWidth: number = 0,
     imgHeight: number = 0,
+    seed: EhGallery | undefined = undefined,
   ) {
     this.gid = gid
     this.token = token
@@ -42,6 +47,7 @@ export class GalleryDetailParams {
     this.fileCount = fileCount
     this.imgWidth = imgWidth
     this.imgHeight = imgHeight
+    this.seed = seed
   }
 }
 

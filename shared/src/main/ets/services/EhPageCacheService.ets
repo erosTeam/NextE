@@ -32,6 +32,64 @@ const MAX_RECENT_GALLERY_DETAILS: number = 8
 // The durable per-kind cap is maintained in batches, so a burst may temporarily hold up to one interval extra rows.
 const CACHE_MAINTENANCE_INTERVAL: number = 32
 
+// Persist comments as plain field snapshots. EhGalleryComment/link/span/image are @ObservedV2 and
+// direct JSON.stringify turns their backing fields into `__ob_*` keys, which only the read-side
+// compatibility decoder understands. Writing plain fields keeps new cache rows readable by both
+// plain and legacy decoders.
+class CacheCommentLinkSnapshot {
+  start: number = 0
+  end: number = 0
+  url: string = ''
+}
+
+class CacheCommentSpanSnapshot {
+  start: number = 0
+  end: number = 0
+  url: string = ''
+  bold: boolean = false
+  italic: boolean = false
+  underline: boolean = false
+  strike: boolean = false
+  color: string = ''
+}
+
+class CacheCommentImageSnapshot {
+  position: number = 0
+  src: string = ''
+  href: string = ''
+  alt: string = ''
+}
+
+class CacheCommentSnapshot {
+  commentId: string = ''
+  memberId: string = ''
+  author: string = ''
+  postedTime: string = ''
+  contentText: string = ''
+  contentLinks: CacheCommentLinkSnapshot[] = []
+  contentSpans: CacheCommentSpanSnapshot[] = []
+  contentImages: CacheCommentImageSnapshot[] = []
+  score: string = ''
+  vote: number = 0
+  canEdit: boolean = false
+  canVote: boolean = false
+  scoreDetails: string[] = []
+  isUploader: boolean = false
+  translationText: string = ''
+  translationSpans: CacheCommentSpanSnapshot[] = []
+  translationShown: boolean = false
+  translationLoading: boolean = false
+  translationAutoStarted: boolean = false
+}
+
+class CacheGalleryDetailSnapshot {
+  gallery: EhGallery = new EhGallery()
+  images: EhGalleryImage[] = []
+  comments: CacheCommentSnapshot[] = []
+  previewPageCount: number = 1
+  tagTranslationVersion: string = ''
+}
+
 const SQL_SELECT_CACHE: string =
   'SELECT payload FROM eh_page_cache WHERE kind = ? AND cache_key = ? AND expires_at > ? LIMIT 1'
 const SQL_UPSERT_CACHE: string =
@@ -350,7 +408,7 @@ export class EhPageCacheService {
       context,
       CACHE_KIND_GALLERY_DETAIL,
       cacheKey,
-      JSON.stringify(snapshot),
+      EhPageCacheService.serializeGalleryDetail(snapshot),
       DETAIL_TTL_MS,
     )
   }
@@ -487,6 +545,83 @@ export class EhPageCacheService {
       EhPageCacheService.copyComments(detail.comments),
       detail.previewPageCount,
       detail.tagTranslationVersion,
+    )
+  }
+
+  /** Plain-field JSON snapshot for durable detail cache rows (no @ObservedV2 backing keys). */
+  static serializeGalleryDetail(detail: GalleryDetailResult): string {
+    const out: CacheGalleryDetailSnapshot = new CacheGalleryDetailSnapshot()
+    out.gallery = detail.gallery
+    out.images = detail.images
+    out.comments = detail.comments.map((comment: EhGalleryComment): CacheCommentSnapshot => {
+      return EhPageCacheService.plainComment(comment)
+    })
+    out.previewPageCount = detail.previewPageCount
+    out.tagTranslationVersion = detail.tagTranslationVersion
+    return JSON.stringify(out)
+  }
+
+  private static plainComment(comment: EhGalleryComment): CacheCommentSnapshot {
+    const out: CacheCommentSnapshot = new CacheCommentSnapshot()
+    out.commentId = EhPageCacheService.observedString(comment, 'commentId')
+    out.memberId = EhPageCacheService.observedString(comment, 'memberId')
+    out.author = EhPageCacheService.observedString(comment, 'author')
+    out.postedTime = EhPageCacheService.observedString(comment, 'postedTime')
+    out.contentText = EhPageCacheService.observedString(comment, 'contentText')
+    out.contentLinks = EhPageCacheService.copyCommentLinks(
+      EhPageCacheService.observedList(comment, 'contentLinks'),
+    ).map((link: EhGalleryCommentLink): CacheCommentLinkSnapshot => {
+      const plain: CacheCommentLinkSnapshot = new CacheCommentLinkSnapshot()
+      plain.start = link.start
+      plain.end = link.end
+      plain.url = link.url
+      return plain
+    })
+    out.contentSpans = EhPageCacheService.plainSpans(
+      EhPageCacheService.observedList(comment, 'contentSpans'),
+    )
+    out.contentImages = EhPageCacheService.copyCommentImages(
+      EhPageCacheService.observedList(comment, 'contentImages'),
+    ).map((image: EhGalleryCommentInlineImage): CacheCommentImageSnapshot => {
+      const plain: CacheCommentImageSnapshot = new CacheCommentImageSnapshot()
+      plain.position = image.position
+      plain.src = image.src
+      plain.href = image.href
+      plain.alt = image.alt
+      return plain
+    })
+    out.score = EhPageCacheService.observedString(comment, 'score')
+    out.vote = EhPageCacheService.observedNumber(comment, 'vote')
+    out.canEdit = EhPageCacheService.observedBoolean(comment, 'canEdit')
+    out.canVote = EhPageCacheService.observedBoolean(comment, 'canVote')
+    out.scoreDetails = EhPageCacheService.copyStringArray(
+      EhPageCacheService.observedList(comment, 'scoreDetails'),
+    )
+    out.isUploader = EhPageCacheService.observedBoolean(comment, 'isUploader')
+    out.translationText = EhPageCacheService.observedString(comment, 'translationText')
+    out.translationSpans = EhPageCacheService.plainSpans(
+      EhPageCacheService.observedList(comment, 'translationSpans'),
+    )
+    out.translationShown = EhPageCacheService.observedBoolean(comment, 'translationShown')
+    out.translationLoading = EhPageCacheService.observedBoolean(comment, 'translationLoading')
+    out.translationAutoStarted = EhPageCacheService.observedBoolean(comment, 'translationAutoStarted')
+    return out
+  }
+
+  private static plainSpans(raw: Object[]): CacheCommentSpanSnapshot[] {
+    return EhPageCacheService.copyCommentSpans(raw).map(
+      (span: EhGalleryCommentTextSpan): CacheCommentSpanSnapshot => {
+        const plain: CacheCommentSpanSnapshot = new CacheCommentSpanSnapshot()
+        plain.start = span.start
+        plain.end = span.end
+        plain.url = span.url
+        plain.bold = span.bold
+        plain.italic = span.italic
+        plain.underline = span.underline
+        plain.strike = span.strike
+        plain.color = span.color
+        return plain
+      },
     )
   }
 
@@ -694,25 +829,38 @@ export class EhPageCacheService {
     }
     raw.forEach((c: EhGalleryComment) => {
       const comment: EhGalleryComment = new EhGalleryComment()
-      comment.commentId = EhPageCacheService.safeString(c.commentId)
-      comment.memberId = EhPageCacheService.safeString(c.memberId)
-      comment.author = EhPageCacheService.safeString(c.author)
-      comment.postedTime = EhPageCacheService.safeString(c.postedTime)
-      comment.contentText = EhPageCacheService.safeString(c.contentText)
-      comment.contentLinks = EhPageCacheService.copyCommentLinks(c.contentLinks)
-      comment.contentSpans = EhPageCacheService.copyCommentSpans(c.contentSpans)
-      comment.contentImages = EhPageCacheService.copyCommentImages(c.contentImages)
-      comment.score = EhPageCacheService.safeString(c.score)
-      comment.vote = EhPageCacheService.safeNumber(c.vote)
-      comment.canEdit = EhPageCacheService.safeBoolean(c.canEdit)
-      comment.canVote = EhPageCacheService.safeBoolean(c.canVote)
-      comment.scoreDetails = EhPageCacheService.copyStringArray(c.scoreDetails)
-      comment.isUploader = EhPageCacheService.safeBoolean(c.isUploader)
-      comment.translationText = EhPageCacheService.safeString(c.translationText)
-      comment.translationSpans = EhPageCacheService.copyCommentSpans(c.translationSpans)
-      comment.translationShown = EhPageCacheService.safeBoolean(c.translationShown)
-      comment.translationLoading = EhPageCacheService.safeBoolean(c.translationLoading)
-      comment.translationAutoStarted = EhPageCacheService.safeBoolean(c.translationAutoStarted)
+      // EhGalleryComment is @ObservedV2: JSON.stringify persists its backing fields as `__ob_*`.
+      // Read both spellings so a cached detail keeps its comments instead of dropping them and
+      // re-inserting them above the already-visible preview when the network result lands.
+      comment.commentId = EhPageCacheService.observedString(c, 'commentId')
+      comment.memberId = EhPageCacheService.observedString(c, 'memberId')
+      comment.author = EhPageCacheService.observedString(c, 'author')
+      comment.postedTime = EhPageCacheService.observedString(c, 'postedTime')
+      comment.contentText = EhPageCacheService.observedString(c, 'contentText')
+      comment.contentLinks = EhPageCacheService.copyCommentLinks(
+        EhPageCacheService.observedList(c, 'contentLinks'),
+      )
+      comment.contentSpans = EhPageCacheService.copyCommentSpans(
+        EhPageCacheService.observedList(c, 'contentSpans'),
+      )
+      comment.contentImages = EhPageCacheService.copyCommentImages(
+        EhPageCacheService.observedList(c, 'contentImages'),
+      )
+      comment.score = EhPageCacheService.observedString(c, 'score')
+      comment.vote = EhPageCacheService.observedNumber(c, 'vote')
+      comment.canEdit = EhPageCacheService.observedBoolean(c, 'canEdit')
+      comment.canVote = EhPageCacheService.observedBoolean(c, 'canVote')
+      comment.scoreDetails = EhPageCacheService.copyStringArray(
+        EhPageCacheService.observedList(c, 'scoreDetails'),
+      )
+      comment.isUploader = EhPageCacheService.observedBoolean(c, 'isUploader')
+      comment.translationText = EhPageCacheService.observedString(c, 'translationText')
+      comment.translationSpans = EhPageCacheService.copyCommentSpans(
+        EhPageCacheService.observedList(c, 'translationSpans'),
+      )
+      comment.translationShown = EhPageCacheService.observedBoolean(c, 'translationShown')
+      comment.translationLoading = EhPageCacheService.observedBoolean(c, 'translationLoading')
+      comment.translationAutoStarted = EhPageCacheService.observedBoolean(c, 'translationAutoStarted')
       comments.push(comment)
     })
     return comments
@@ -722,63 +870,95 @@ export class EhPageCacheService {
     return EhPageCacheService.reviveComments(comments)
   }
 
-  private static copyCommentLinks(raw: EhGalleryCommentLink[]): EhGalleryCommentLink[] {
+  private static copyCommentLinks(raw: Object[]): EhGalleryCommentLink[] {
     const out: EhGalleryCommentLink[] = []
     if (raw === undefined || raw === null) {
       return out
     }
-    raw.forEach((value: EhGalleryCommentLink) => {
+    raw.forEach((value: Object) => {
       const link: EhGalleryCommentLink = new EhGalleryCommentLink()
-      link.start = EhPageCacheService.safeNumber(value.start)
-      link.end = EhPageCacheService.safeNumber(value.end)
-      link.url = EhPageCacheService.safeString(value.url)
+      link.start = EhPageCacheService.observedNumber(value, 'start')
+      link.end = EhPageCacheService.observedNumber(value, 'end')
+      link.url = EhPageCacheService.observedString(value, 'url')
       out.push(link)
     })
     return out
   }
 
-  private static copyCommentSpans(raw: EhGalleryCommentTextSpan[]): EhGalleryCommentTextSpan[] {
+  private static copyCommentSpans(raw: Object[]): EhGalleryCommentTextSpan[] {
     const out: EhGalleryCommentTextSpan[] = []
     if (raw === undefined || raw === null) {
       return out
     }
-    raw.forEach((value: EhGalleryCommentTextSpan) => {
+    raw.forEach((value: Object) => {
       const span: EhGalleryCommentTextSpan = new EhGalleryCommentTextSpan()
-      span.start = EhPageCacheService.safeNumber(value.start)
-      span.end = EhPageCacheService.safeNumber(value.end)
-      span.url = EhPageCacheService.safeString(value.url)
-      span.bold = EhPageCacheService.safeBoolean(value.bold)
-      span.italic = EhPageCacheService.safeBoolean(value.italic)
-      span.underline = EhPageCacheService.safeBoolean(value.underline)
-      span.strike = EhPageCacheService.safeBoolean(value.strike)
-      span.color = EhPageCacheService.safeString(value.color)
+      span.start = EhPageCacheService.observedNumber(value, 'start')
+      span.end = EhPageCacheService.observedNumber(value, 'end')
+      span.url = EhPageCacheService.observedString(value, 'url')
+      span.bold = EhPageCacheService.observedBoolean(value, 'bold')
+      span.italic = EhPageCacheService.observedBoolean(value, 'italic')
+      span.underline = EhPageCacheService.observedBoolean(value, 'underline')
+      span.strike = EhPageCacheService.observedBoolean(value, 'strike')
+      span.color = EhPageCacheService.observedString(value, 'color')
       out.push(span)
     })
     return out
   }
 
-  private static copyCommentImages(raw: EhGalleryCommentInlineImage[]): EhGalleryCommentInlineImage[] {
+  private static copyCommentImages(raw: Object[]): EhGalleryCommentInlineImage[] {
     const out: EhGalleryCommentInlineImage[] = []
     if (raw === undefined || raw === null) {
       return out
     }
-    raw.forEach((value: EhGalleryCommentInlineImage) => {
+    raw.forEach((value: Object) => {
       const image: EhGalleryCommentInlineImage = new EhGalleryCommentInlineImage()
-      image.position = EhPageCacheService.safeNumber(value.position)
-      image.src = EhPageCacheService.safeString(value.src)
-      image.href = EhPageCacheService.safeString(value.href)
-      image.alt = EhPageCacheService.safeString(value.alt)
+      image.position = EhPageCacheService.observedNumber(value, 'position')
+      image.src = EhPageCacheService.observedString(value, 'src')
+      image.href = EhPageCacheService.observedString(value, 'href')
+      image.alt = EhPageCacheService.observedString(value, 'alt')
       out.push(image)
     })
     return out
   }
 
-  private static copyStringArray(raw: string[]): string[] {
+  private static observedValue(raw: Object | null | undefined, name: string): Object | null | undefined {
+    if (raw === undefined || raw === null) {
+      return undefined
+    }
+    const record: Record<string, Object> = raw as Record<string, Object>
+    const value: Object | undefined = record[name]
+    if (value !== undefined && value !== null) {
+      return value
+    }
+    return record[`__ob_${name}`]
+  }
+
+  private static observedString(raw: Object | null | undefined, name: string): string {
+    const value: Object | null | undefined = EhPageCacheService.observedValue(raw, name)
+    return typeof value === 'string' ? value : ''
+  }
+
+  private static observedNumber(raw: Object | null | undefined, name: string): number {
+    const value: Object | null | undefined = EhPageCacheService.observedValue(raw, name)
+    return typeof value === 'number' ? value : 0
+  }
+
+  private static observedBoolean(raw: Object | null | undefined, name: string): boolean {
+    const value: Object | null | undefined = EhPageCacheService.observedValue(raw, name)
+    return typeof value === 'boolean' ? value : false
+  }
+
+  private static observedList(raw: Object | null | undefined, name: string): Object[] {
+    const value: Object | null | undefined = EhPageCacheService.observedValue(raw, name)
+    return Array.isArray(value) ? value as Object[] : []
+  }
+
+  private static copyStringArray(raw: Object[]): string[] {
     const out: string[] = []
     if (raw === undefined || raw === null) {
       return out
     }
-    raw.forEach((value: string) => out.push(EhPageCacheService.safeString(value)))
+    raw.forEach((value: Object) => out.push(typeof value === 'string' ? value : ''))
     return out
   }
 

@@ -210,7 +210,16 @@ export struct ViewedHistoryPage {
       () => {
         this.stack.pushPathByName(
           'GalleryDetail',
-          new GalleryDetailParams(gallery.gid, gallery.token, gallery.thumbUrl, this.titleFor(gallery)),
+          new GalleryDetailParams(
+            gallery.gid,
+            gallery.token,
+            gallery.thumbUrl,
+            this.titleFor(gallery),
+            gallery.fileCount,
+            gallery.imgWidth,
+            gallery.imgHeight,
+            gallery.copy(),
+          ),
         )
       },
       this.galleryDetailSourceCoverId(gallery),

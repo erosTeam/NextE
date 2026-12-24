@@ -809,6 +809,7 @@ export struct FavcatPage {
       g.fileCount,
       g.imgWidth,
       g.imgHeight,
+      g.copy(),
     )
     selectGalleryDetailFromPeerList(this.stack, params)
   }
