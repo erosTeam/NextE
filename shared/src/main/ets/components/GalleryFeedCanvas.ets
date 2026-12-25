@@ -107,6 +107,7 @@ export struct GalleryFeedCanvas {
   private updating: boolean = false
   private mounted: boolean = false
   private plane?: FeedPlane
+  private planeRows?: Map<string, EhGallery>
   private indices: Map<string, number> = new Map<string, number>()
   private captionParts = new Map<string, Map<string, CaptionField>>()
   private titleRunPairCache = new Map<string, TitleRunPairCache>()
@@ -128,6 +129,7 @@ export struct GalleryFeedCanvas {
   private committed: boolean = false
   private pinchChange: boolean = false
   private anchor?: FeedAnchor
+  private scrolling: boolean = false
   private pendingMeasure: boolean = false
   private inViewport: boolean = false
   private layoutPending: boolean = false
@@ -144,6 +146,7 @@ export struct GalleryFeedCanvas {
   aboutToDisappear(): void {
     this.stopPendingReorder()
     this.mounted = false
+    this.scrolling = false
     this.pendingMeasure = false
     this.feed.position = undefined
     this.cancel()
@@ -243,7 +246,7 @@ export struct GalleryFeedCanvas {
     this.deferredPose = undefined
     this.viewportMoved = undefined
     this.revision++
-    if (!preserveRigs) {
+    if (!preserveRigs && (this.moving || this.settling.length > 0)) {
       this.resetAllRigs()
       if (this.moving) this.reorder.releaseHold()
       this.moving = false
@@ -596,6 +599,7 @@ export struct GalleryFeedCanvas {
     this.fixed = this.list.fixedHeight
     this.shape = this.mode + ':' + width + ':' + this.list.fixedHeight + ':'
     const works: FeedWork[] = []
+    this.planeRows = this.feed.rows
     this.indices.clear()
     this.feed.rows.forEach((item: EhGallery, id: string): void => {
       this.indices.set(id, works.length)
@@ -629,7 +633,7 @@ export struct GalleryFeedCanvas {
       if (this.active && this.pinchChange && this.columns !== this.count(this.minimum())) {
         this.reorder.feedCommit?.(this.scope, this.columns, this.count(this.minimum()), this.moving, this.revision)
       }
-      this.relayout(true, this.pinchChange ? this.pinch : this.center())
+      this.relayout(true, this.pinchChange && this.pinch ? this.pinch : this.center())
       this.pinchChange = false
       this.pinch = undefined
     }
@@ -644,8 +648,25 @@ export struct GalleryFeedCanvas {
       this.measured.clear()
       this.lastPinch = undefined
     }
-    this.clearCaches()
-    this.relayout(this.moving, this.moving ? this.anchor : this.center())
+    // Pagination publishes batches on successive frames. Only reuse estimates
+    // when the entire existing prefix still has the same identity and order.
+    const order = this.plane?.order
+    const rows = this.feed.rows
+    let append = !!order && order.length > 0 && rows.size > order.length &&
+      this.lastPopulation === this.populationVersion()
+    if (append && order) {
+      let i = 0
+      for (const entry of rows) {
+        if (i === order.length) break
+        if (entry[0] !== order[i++] || this.planeRows?.get(entry[0]) !== entry[1]) {
+          append = false
+          break
+        }
+      }
+    }
+    if (!append) this.clearCaches()
+    const anchor = this.moving ? this.anchor : this.center()
+    this.relayout(this.moving, anchor, append)
   }
 
   private syncRetainedLayout(): void {
@@ -658,7 +679,10 @@ export struct GalleryFeedCanvas {
   @Monitor('active')
   foreground(): void {
     if (this.active) this.syncRetainedLayout()
-    if (!this.active) this.stopPendingReorder()
+    if (!this.active) {
+      this.stopPendingReorder()
+      this.scrollStopped()
+    }
     if (!this.active && this.moving) this.relayout(false, this.center())
   }
 
@@ -682,11 +706,22 @@ export struct GalleryFeedCanvas {
     this.pendingMeasure = true
     // ArkUI can drain promises between siblings (r32 rev9). The current
     // spring consumes the whole batch before advancing any work.
-    if (this.moving) return
+    this.scheduleMeasure()
+  }
+
+  private scrollStopped(): void {
+    this.scrolling = false
+    if (this.pendingMeasure) this.scheduleMeasure()
+  }
+
+  private scheduleMeasure(): void {
+    // Keep recording natural heights during a fling. Only Scroll owns its
+    // offset until stop; a non-animated scrollTo would cancel native inertia.
+    if (this.moving || this.scrolling) return
     Promise.resolve().then((): void => {
-      if (!this.mounted || this.moving || !this.pendingMeasure) return
+      if (!this.mounted || this.moving || this.scrolling || !this.pendingMeasure) return
       this.pendingMeasure = false
-      this.relayout(this.moving, this.moving ? this.anchor : this.center(), true)
+      this.relayout(false, this.center(), true)
     })
   }
 
@@ -698,7 +733,7 @@ export struct GalleryFeedCanvas {
     return rects
   }
 
-  private relayout(animate: boolean, anchor?: FeedAnchor, measurement: boolean = false): void {
+  private relayout(animate: boolean, anchor?: FeedAnchor, refine: boolean = false): void {
     if (!this.mounted || this.viewportWidth <= 0 || this.viewportHeight <= 0) return
     this.finishSettle()
     this.pendingMeasure = false
@@ -740,7 +775,7 @@ export struct GalleryFeedCanvas {
       }
     }
     const play = animate && this.active && before.size > 0 && MotionPolicy.animated()
-    const resume = measurement && play && this.mode === this.feed.mode &&
+    const resume = refine && play && this.mode === this.feed.mode &&
       this.columns === this.count(this.minimum()) && this.fixed === this.list.fixedHeight ? this.retarget : undefined
     const modeChanged = this.mode !== this.feed.mode
     const interrupted = this.moving
@@ -750,15 +785,26 @@ export struct GalleryFeedCanvas {
     this.columns = this.count(this.minimum())
     this.mode = this.feed.mode
     const next = this.makePlane()
-    const offset = next.offset(anchor, old, this.viewportHeight)
+    const target = next.offset(anchor, old, this.viewportHeight)
+    const offset = (this.scrolling && refine) || Math.abs(target - old) < 1e-6 ? old : target
     const previousPlane = this.plane
     this.plane = next
     this.updating = true
     const origins = play ? feedOrigins(before, next, old, offset, this.viewportHeight, this.indices, previousPlane) : new Map<string, FeedBox>()
+    const priorWindow = inPlaceReversal && previousPlane ?
+      new Set<string>(previousPlane.window(old, this.viewportHeight, this.viewportHeight)) : undefined
     if (play) origins.forEach((start: FeedBox, id: string): void => {
       const end = next.boxes.get(id)
       const row = this.feed.rows.get(id)
       if (!end || !row) return
+      // A new gesture inherits the live window, not every window visited
+      // by interrupted flights. Keep both endpoint reserves and any path
+      // crossing them, even if neither endpoint itself is on screen.
+      if (priorWindow && !priorWindow.has(id) && id !== anchor?.id &&
+        feedOutside(start, end, offset - this.viewportHeight, offset + 2 * this.viewportHeight)) {
+        origins.delete(id)
+        return
+      }
       if (start.mode === end.mode && !start.travelling &&
         start.width === end.width && start.coverWidth === end.coverWidth && start.coverHeight === end.coverHeight) return
       if (!feedOutside(start, end, offset, offset + this.viewportHeight)) {
@@ -890,7 +936,17 @@ export struct GalleryFeedCanvas {
     const plane = this.plane
     if (!plane) return
     if (this.settling.length) this.finishSettle()
+    // Only an actual scroll extends a running flight without new origins.
+    // Retain the original moving cards. Rows revealed solely by scrolling
+    // already belong at their document positions, not at an animation edge.
+    const scrollingFlight = this.moving && !origins
+    const moving = this.moving && !scrollingFlight
     const ids = plane.window(this.scrollY, this.viewportHeight, reserve)
+    if (scrollingFlight) {
+      for (const cell of this.cells) {
+        if (cell.inMotion && !ids.includes(cell.id)) ids.push(cell.id)
+      }
+    }
     if (origins) origins.forEach((_box: FeedBox, id: string): void => {
       if (ids.indexOf(id) < 0) ids.push(id)
     })
@@ -906,6 +962,10 @@ export struct GalleryFeedCanvas {
       const end = plane.boxes.get(id)!
       const box = origins?.get(id) ?? end
       const prev = existing.get(id)
+      if (scrollingFlight && prev?.inMotion) {
+        cells.push(prev)
+        continue
+      }
       if (skipNewOffscreen && !prev && !(this.moving && this.anchor?.id === id) &&
         feedOutside(box, end, this.scrollY, this.scrollY + this.viewportHeight)) {
         continue
@@ -926,13 +986,15 @@ export struct GalleryFeedCanvas {
       }
       if (!preserveLiveBoxes && cell.box !== box && (this.moving || !feedSameSlot(cell.box, box))) cell.box = box
       if (preserveLiveBoxes) cell.rig.liveBox = box
-      if (!this.moving && !cell.rig.active) {
+      if (!moving && !cell.rig.active) {
         const selected = this.highlightPrimary && !!this.nav?.isPrimaryPaneGallerySelected?.(row.gid, row.token)
-        const cardBg: ResourceColor = selected ? $r('app.color.navigation_item_selected') :
-          (box.mode === ListMode.SIMPLE_LIST ? Color.Transparent : $r('app.color.card_background'))
-        cell.rig.applyRest(box, selected, cardBg)
+        if (cell.rig.liveBox !== cell.box || cell.rig.hasSelected !== selected) {
+          const cardBg: ResourceColor = selected ? $r('app.color.navigation_item_selected') :
+            (box.mode === ListMode.SIMPLE_LIST ? Color.Transparent : $r('app.color.card_background'))
+          cell.rig.applyRest(cell.box, selected, cardBg)
+        }
       }
-      if (cell.inMotion !== this.moving) cell.inMotion = this.moving
+      if (cell.inMotion !== moving) cell.inMotion = moving
       const focused = this.moving && this.anchor?.id === id
       if (cell.focused !== focused) cell.focused = focused
       this.destination(cell, end)
@@ -941,8 +1003,8 @@ export struct GalleryFeedCanvas {
     if (cells.length !== this.cells.length || cells.some((cell: FeedCell, i: number) => cell !== this.cells[i])) {
       this.cells = cells
     }
-    if (!this.moving) this.report()
-    if (deferred) {
+    if (!this.moving || scrollingFlight) this.report()
+    if (deferred && !scrollingFlight) {
       // Obsolete once anything else republished the window (it restores its own reserve).
       const scheduled = this.cells
       this.getUIContext().postFrameCallback(new FeedClock((): void => {
@@ -1029,6 +1091,7 @@ export struct GalleryFeedCanvas {
     this.deferredPose = (id: string): FeedBox | undefined => deferred.has(id) || offstage.has(id) ? pose(id) : undefined
     const classify = (): void => {
       for (const cell of this.cells) {
+        if (!indices.has(cell.id)) continue
         const id = cell.id
         const from = origins.get(id)!
         const end = next.boxes.get(id)!
@@ -1060,14 +1123,17 @@ export struct GalleryFeedCanvas {
       retargets++
       next = plane
       origins = live
-      for (const cell of this.cells) base.set(cell.id, phaseFor(cell.id, lastElapsed))
+      for (const cell of this.cells) {
+        if (!indices.has(cell.id)) indices.set(cell.id, 0)
+        base.set(cell.id, phaseFor(cell.id, lastElapsed))
+      }
       deferred.clear()
       offstage.clear()
       classify()
     }
     const tick = (): void => {
       if (rev !== this.revision) return
-      if (this.pendingMeasure) {
+      if (this.pendingMeasure && !this.scrolling) {
         this.relayout(true, this.anchor, true)
         if (rev !== this.revision) return
       }
@@ -1100,7 +1166,7 @@ export struct GalleryFeedCanvas {
       const elapsed = (time - first) / 1000000
       let done = true
       for (const cell of this.cells) {
-        if (phaseFor(cell.id, elapsed) < 1) {
+        if (indices.has(cell.id) && phaseFor(cell.id, elapsed) < 1) {
           done = false
           break
         }
@@ -1111,6 +1177,7 @@ export struct GalleryFeedCanvas {
       const at = record ? Date.now() : 0
       let poses = ''
       this.cells.forEach((cell: FeedCell): void => {
+        if (!indices.has(cell.id)) return
         const phase = phaseFor(cell.id, elapsed)
         cell.advancing = false
         if (deferred.has(cell.id)) return
@@ -1232,13 +1299,7 @@ export struct GalleryFeedCanvas {
       if (this.moving) {
         this.anchor = undefined
         this.viewportMoved?.()
-        // An actual scroll can run during a spring. Keep every in-flight
-        // node and admit rows entering the extended destination window.
-        const plan = this.plane
-        if (plan && plan.window(y, this.viewportHeight).some((id: string): boolean =>
-          !this.cells.some((cell: FeedCell): boolean => cell.id === id))) {
-          this.relayout(true, undefined)
-        }
+        this.window(undefined, this.viewportHeight, false, false, PREFETCH_MOUNT_BATCH)
       } else this.window()
     }
     this.onDidScroll(y, state)
@@ -1351,6 +1412,8 @@ export struct GalleryFeedCanvas {
         this.relayout(false, anchor)
       })
       .onReachEnd(() => { if (this.plane && this.canStartBottomRefresh()) this.onLoad() })
+      .onScrollStart(() => { this.scrolling = true })
+      .onScrollStop(() => { this.scrollStopped() })
       .onDidScroll((_x: number, _y: number, state: ScrollState) => this.scroll(state))
       .onWillScroll((_x: number, _y: number, _state: ScrollState, source: ScrollSource) => {
         if (isUserScrollSource(source)) {

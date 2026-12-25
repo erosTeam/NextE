@@ -358,7 +358,10 @@ export function feedAnchor(boxes: Map<string, FeedBox>, offset: number, x: numbe
     const d = previous === id && dy === 0 ? -1 : dx * dx + dy * dy
     if (d >= distance) return
     distance = d
-    best = { id: id, fraction: Math.max(0, Math.min(1, point / box.coverHeight)), y: y }
+    // In a caption or gap, anchor the nearest cover edge at its actual
+    // viewport position. Clamping only the fraction shifts even an unchanged plane.
+    const inside = Math.max(0, Math.min(box.coverHeight, point))
+    best = { id: id, fraction: inside / box.coverHeight, y: y + (inside - point) }
   })
   return best
 }

@@ -1491,3 +1491,83 @@ test('R134 thumbnail grid split pose matches settled rest layout exactly at targ
     }
   }
 })
+
+test('a caption or gutter under the focus cannot move an unchanged plane',()=>{
+  const {c}=fixture('waterfall')
+  const box=c.plane.boxes.get('4417407')
+  for(const x of [box.x+box.width/2,box.x+box.width+2]){
+    const y=box.y+box.coverHeight+14-c.scrollY
+    const anchor=GalleryFeedPlane.feedAnchor(c.current(),c.scrollY,x,y)
+    close(c.plane.offset(anchor,c.scrollY,c.viewportHeight),c.scrollY)
+  }
+})
+
+test('fling maintains native ownership through caption batches and a page append',async()=>{
+  const {c,runtime,feed,settle}=fixture('waterfall')
+  const writes=[]
+  c.scroller.scrollTo=o=>{writes.push(o.yOffset);runtime.y=o.yOffset}
+  c.scrolling=true
+  for(let i=0;i<8;i++){
+    runtime.y+=246
+    c.scroll(2)
+    for(const cell of c.cells) c.record(cell.measureKey,112+Number(cell.id)%24)
+    await Promise.resolve()
+    if(i===4){
+      feed.replace([...feed.rows.values(),{...feed.rows.get('1'),gid:'401'}])
+      c.reloaded()
+    }
+  }
+  assert.deepEqual(writes,[])
+  c.scrollStopped()
+  await Promise.resolve()
+  settle()
+  assert.equal(c.pendingMeasure,false)
+  for(const id of c.plane.window(runtime.y,c.viewportHeight)){
+    const box=c.plane.boxes.get(id)
+    close(box.height-box.textY,112+Number(id)%24)
+  }
+})
+
+test('fast scrolling during a pinch does not keep restarting its clock or starve range updates',()=>{
+  const {c,runtime,step,settle}=fixture('waterfall')
+  const ranges=[]
+  c.onScrollIndex=(first,last)=>ranges.push([first,last])
+  c.beginPinch(165,400)
+  c.updatePinch(1.6);c.changed()
+  assert.ok(c.moving)
+  step()
+  const original=new Set(c.cells.map(cell=>cell.id))
+  const beyond=Math.max(...c.cells.map(cell=>c.plane.boxes.get(cell.id).y+c.plane.boxes.get(cell.id).height))
+  for(let i=0;i<80;i++){
+    runtime.y=i===1?beyond:runtime.y+65
+    c.scroll(2)
+    if(i===1){
+      assert.ok(ranges.length,'cover prefetch follows the fling before the spring ends')
+      const entering=c.plane.window(runtime.y,c.viewportHeight).filter(id=>!original.has(id))
+      assert.ok(entering.length)
+      for(const id of entering) close(c.livePose(id).y,c.plane.boxes.get(id).y)
+    }
+    step()
+  }
+  assert.equal(c.moving,false)
+  assert.ok(ranges.length)
+  settle()
+})
+
+test('reversing after a fling releases distant cards without losing either visible endpoint',()=>{
+  const {c,runtime,step,settle}=fixture('waterfallCompact')
+  for(let i=0;i<60;i++){
+    const visible=c.plane.window(c.scrollY,c.viewportHeight)
+    const retained=c.cells.filter(cell=>visible.includes(cell.id))
+    c.beginPinch(170,360)
+    c.updatePinch(c.columns < 3 ? 0.64 : 1.6)
+    c.changed()
+    for(const cell of retained) assert.ok(c.cells.includes(cell))
+    step()
+    runtime.y=Math.min(c.plane.height-c.viewportHeight,runtime.y+700)
+    c.scroll(2)
+    for(const id of c.plane.window(runtime.y,c.viewportHeight)) assert.ok(c.livePose(id))
+    step()
+  }
+  settle()
+})
