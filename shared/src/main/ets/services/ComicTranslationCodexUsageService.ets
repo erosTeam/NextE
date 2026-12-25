@@ -65,6 +65,15 @@ export class CodexUsageSnapshot {
   fetchedAtMs: number = 0
 }
 
+export class CodexUsageHttpError extends Error {
+  readonly statusCode: number
+
+  constructor(statusCode: number) {
+    super('Codex usage query failed (HTTP ' + statusCode + ')')
+    this.statusCode = statusCode
+  }
+}
+
 export interface CodexUsageHttpTransport {
   requestText(
     url: string,
@@ -131,7 +140,7 @@ export class ComicTranslationCodexUsageService {
       response = await ComicTranslationCodexUsageService.request(tokens, transport)
     }
     if (response.statusCode !== 200) {
-      throw new Error('Codex usage query failed (HTTP ' + response.statusCode + ')')
+      throw new CodexUsageHttpError(response.statusCode)
     }
     return ComicTranslationCodexUsageService.parse(response.body)
   }

@@ -3,12 +3,14 @@ import {
   HdsListItemCard,
   PrefixCustomBuilder,
   PrefixImage,
+  SuffixButton,
   SuffixCustomBuilder,
+  SuffixIcon,
   SuffixSwitch,
   SuffixText,
   SuffixTextAndArrow,
 } from '@kit.UIDesignKit'
-import { ImageModifier, TextModifier } from '@kit.ArkUI'
+import { ImageModifier, SymbolGlyphModifier, TextModifier } from '@kit.ArkUI'
 import { ThemeConstants } from '../theme/ThemeConstants'
 
 /**
@@ -22,9 +24,16 @@ import { ThemeConstants } from '../theme/ThemeConstants'
 @ComponentV2
 export struct ConciseListRow {
   @Param title: ResourceStr = '';
+  @Param wrapTitle: boolean = false;
   @Param subtitle: ResourceStr = '';
   @Param subtitleMaxLines: number = 2;
   @Param trailingText: ResourceStr = '';
+  @Param trailingIcon: Resource | undefined = undefined;
+  @Param trailingIconColor: ResourceColor | undefined = undefined;
+  @Event trailingIconAction?: () => void;
+  @Param actionButtonText: ResourceStr = '';
+  @Param actionButtonEnabled: boolean = true;
+  @Event actionButtonAction?: () => void;
   @Param leadingImageUrl: string = '';
   // Leading SymbolGlyph icon (e.g. $r('sys.symbol.person')) — eros_fe-style icon-led settings rows.
   @Param leadingIcon: Resource | undefined = undefined;
@@ -47,9 +56,12 @@ export struct ConciseListRow {
   @Param primaryColor: ResourceColor | undefined = undefined;
   @Param secondaryColor: ResourceColor | undefined = undefined;
   @Param suffixPaddingRight: Length = ThemeConstants.SPACE_MD;
+  @Param prefixActsAsLeading: boolean = false;
+  @Param prefixPaddingLeft: Length = ThemeConstants.SPACE_SM;
   @Event action?: () => void;
   @BuilderParam suffixBuilderParam?: () => void;
   @BuilderParam prefixBuilderParam?: () => void;
+  @BuilderParam titlePreviewBuilder?: () => void;
   @BuilderParam dropdownMenuBuilder: (select: (action: () => void) => void) => void =
     this.EmptyDropdownMenu;
   @Event dropdownMenuOpenAction?: (openMenu: () => void) => void;
@@ -59,7 +71,8 @@ export struct ConciseListRow {
 
   // A leading icon or image supplies the leading inset, so the title needs no extra text-indent.
   private hasLeading(): boolean {
-    return this.leadingImageUrl.length > 0 || this.leadingIcon !== undefined
+    return this.leadingImageUrl.length > 0 || this.leadingIcon !== undefined ||
+      this.prefixActsAsLeading
   }
 
   private primaryTextModifier(): TextModifier {
@@ -68,8 +81,9 @@ export struct ConciseListRow {
       .fontSize(ThemeConstants.FONT_SIZE_LIST_ITEM)
       .fontWeight(FontWeight.Regular)
       .fontColor(this.primaryColor ?? (this.destructive ? Color.Red : $r('sys.color.font_primary')))
-      .maxLines(1)
-      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .maxLines(this.wrapTitle ? 20 : 1)
+      .wordBreak(this.wrapTitle ? WordBreak.BREAK_ALL : WordBreak.BREAK_WORD)
+      .textOverflow({ overflow: this.wrapTitle ? TextOverflow.Clip : TextOverflow.Ellipsis })
   }
 
   private secondaryTextModifier(): TextModifier {
@@ -133,18 +147,49 @@ export struct ConciseListRow {
         this.prefixBuilderParam()
       }
     }
-    .padding({ left: ThemeConstants.SPACE_SM, right: ThemeConstants.SPACE_SM })
+    .padding({ left: this.prefixPaddingLeft, right: ThemeConstants.SPACE_SM })
   }
 
   private suffixItem():
     | SuffixTextAndArrow
     | SuffixText
+    | SuffixIcon
     | SuffixCustomBuilder
     | SuffixSwitch
+    | SuffixButton
     | undefined {
     if (this.suffixBuilderParam) {
       return new SuffixCustomBuilder(() => {
         this.WrappedSuffixBuilder()
+      })
+    }
+
+    if (this.trailingIcon !== undefined) {
+      return new SuffixIcon({
+        iconValue: {
+          symbol: this.trailingIconColor === undefined
+            ? this.trailingIcon
+            : new SymbolGlyphModifier(this.trailingIcon).fontColor([this.trailingIconColor]),
+        },
+        enable: this.isEnabled,
+        onClick: () => {
+          if (this.isEnabled && this.trailingIconAction) {
+            this.trailingIconAction()
+          }
+        },
+      })
+    }
+
+    if (this.actionButtonText !== '') {
+      return new SuffixButton({
+        text: this.actionButtonText,
+        textColor: ThemeConstants.BRAND_PRIMARY,
+        enable: this.isEnabled && this.actionButtonEnabled,
+        onClick: () => {
+          if (this.isEnabled && this.actionButtonEnabled && this.actionButtonAction) {
+            this.actionButtonAction()
+          }
+        },
       })
     }
 
@@ -330,10 +375,29 @@ export struct ConciseListRow {
   }
 
   @Builder
+  private TitlePreviewContent() {
+    Row({ space: ThemeConstants.SPACE_SM }) {
+      Text(this.title)
+        .attributeModifier(this.primaryTextModifier())
+        .layoutWeight(1)
+      if (this.titlePreviewBuilder) {
+        this.titlePreviewBuilder()
+      }
+    }
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+  }
+
+  @Builder
   private RowContent() {
     HdsListItemCard({
       textItem: {
-        primaryText: {
+        customBuilder: this.titlePreviewBuilder
+          ? () => {
+              this.TitlePreviewContent()
+            }
+          : undefined,
+        primaryText: this.titlePreviewBuilder ? undefined : {
           text: this.title,
           modifier: this.primaryTextModifier(),
         },

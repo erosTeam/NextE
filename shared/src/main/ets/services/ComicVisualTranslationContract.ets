@@ -21,7 +21,8 @@ const MAX_COMIC_VISUAL_TEXT_CHARS: number = 8192
 const MAX_COMIC_VISUAL_BLOCKS: number = 512
 const MAX_COMIC_VISUAL_POLYGON_POINTS: number = 64
 const MAX_COMIC_ADAPTER_TEMPLATE_BYTES: number = 4 * 1024 * 1024
-const MAX_COMIC_RENDERED_PAGE_BYTES: number = 80 * 1024 * 1024
+export const COMIC_RENDERED_PAGE_CACHE_DIRECTORY_NAME: string = 'comic-translated-pages'
+export const MAX_COMIC_RENDERED_PAGE_BYTES: number = 80 * 1024 * 1024
 
 export class ComicVisualTranslationContract {
   static validateSource(source: ComicVisualPageSource): void {

@@ -53,6 +53,10 @@ export class SafeModeGate {
       name === 'CommentTranslationSettings' ||
       name === 'ComicTranslationSettings' ||
       name === 'MangaRenderingServiceSettings' ||
+      name === 'LlmSourceManager' ||
+      name === 'LlmSourceDetail' ||
+      name === 'LlmSourceModels' ||
+      name === 'LlmModelPicker' ||
       name === 'SyncSettings' ||
       name === 'WebDavSyncSettings' ||
       name === 'SecuritySettings') {

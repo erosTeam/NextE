@@ -18,6 +18,9 @@ const VALID_KEY = /^[A-Za-z0-9_]{1,255}$/
 const STRING_CONSTANT = /(?:export\s+)?const\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*:\s*string\s*=\s*(['"])([^'"\r\n]*)\2/g
 const CONNECT_CALL = /AppStorageV2\.connect\s*\(/g
 const CONNECT_KEY_ARGUMENT = /AppStorageV2\.connect\s*\(\s*[^,]+,\s*(?:(['"])([^'"\r\n]+)\1|([A-Za-z_$][A-Za-z0-9_$]*))/g
+// API 12 also accepts connect(Type, () => value): the type name is the key.
+// Keep that existing identity; requiring an explicit alias would change application state.
+const CONNECT_DEFAULT_CREATOR = /AppStorageV2\.connect\s*\(\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*,\s*\(\s*\)\s*=>/g
 
 const etsFiles = []
 const visit = (path) => {
@@ -52,13 +55,14 @@ for (const path of etsFiles) {
 
   const connectCount = Array.from(source.matchAll(CONNECT_CALL)).length
   const connectKeys = Array.from(source.matchAll(CONNECT_KEY_ARGUMENT))
+  const defaultKeys = Array.from(source.matchAll(CONNECT_DEFAULT_CREATOR))
   assert.equal(
-    connectKeys.length,
+    connectKeys.length + defaultKeys.length,
     connectCount,
-    `${relativePath} must expose every AppStorageV2.connect key as a string constant or literal`,
+    `${relativePath} must expose each AppStorageV2.connect key as a string constant, literal or default type name`,
   )
 
-  for (const match of connectKeys) {
+  for (const match of [...connectKeys, ...defaultKeys.map(match => [match[0], undefined, match[1]])]) {
     const key = match[2] ?? constants.get(match[3])
     assert.ok(key, `${relativePath} cannot resolve AppStorageV2 key ${match[3] ?? '<literal>'}`)
     assert.match(
@@ -76,4 +80,4 @@ for (const path of etsFiles) {
 }
 
 assert.ok(checked > 0, 'expected to inspect explicit V2 storage aliases')
-console.log(`✓ AppStorageV2 key contract passed (${checked} explicit aliases)`)
+console.log(`✓ AppStorageV2 key contract passed (${checked} explicit aliases and type-name keys)`)

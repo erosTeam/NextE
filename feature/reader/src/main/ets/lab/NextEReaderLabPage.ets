@@ -482,8 +482,10 @@ export struct NextEReaderLabPage {
   }
 
   private translationConfiguration(_page: ReaderPage): NextEReaderTranslationConfiguration {
-    const targetLanguage = CommentTranslationService.targetLanguage()
-    const sourceLanguage = this.adapter?.sourceLanguage() ?? 'auto'
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+    const languages = ComicVisualProviderSettings.loadLanguagesSync(context)
+    const targetLanguage = languages.targetLanguage
+    const sourceLanguage = languages.sourceLanguage
     const site = this.entrySite.length > 0 ? this.entrySite : (connectSiteMode().isEx ? 'ex' : 'eh')
     return new NextEReaderTranslationConfiguration(
       this.request.preferencesReadWrite,

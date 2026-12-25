@@ -6,6 +6,7 @@ import { image } from '@kit.ImageKit'
 import { ComicRenderProfile } from '../model/ComicVisualTranslation'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import {
+  COMIC_VISUAL_ROUTE_KOHARU,
   COMIC_VISUAL_ROUTE_SELF_HOSTED,
   COMIC_VISUAL_ROUTE_TORII,
   ComicVisualProviderSettings,
@@ -13,9 +14,21 @@ import {
   ToriiFontCatalog,
 } from '../settings/ComicVisualProviderSettings'
 import {
+  KOHARU_RENDER_PROFILE_ID,
+  KoharuWholePageRenderBackend,
+} from './KoharuWholePageRenderBackend'
+import {
+  MANGA_TRANSLATOR_UI_WHOLE_PAGE_PROFILE,
+  MangaTranslatorUiWholePageBackend,
+} from './MangaTranslatorUiWholePageBackend'
+import {
   MangaRenderingServiceSettings,
   MangaRenderingServiceSettingsSnapshot,
 } from '../settings/MangaRenderingServiceSettings'
+import {
+  MangaTranslatorUiAccount,
+  MangaTranslatorUiAccountStore,
+} from '../settings/MangaTranslatorUiAccountStore'
 import { CacheStat } from './CacheStat'
 import {
   ComicWholePageTranslationOrchestrator,
@@ -46,20 +59,13 @@ import {
   ComicRegionRenderBackend,
   ComicTextTranslator,
   ComicVisualPageSource,
+  ComicWholePageRenderBackend,
 } from './ComicVisualTranslationBackend'
 import {
   ComicVisualTranslationOrchestrator,
   ComicVisualTranslationRequest,
   ComicVisualTranslationRunResult,
 } from './ComicVisualTranslationOrchestrator'
-import {
-  MangaTranslatorUiSidecarBackend,
-  MangaTranslatorUiSidecarConfig,
-} from './MangaTranslatorUiSidecarBackend'
-import {
-  MangaRenderingServiceCredential,
-  MangaRenderingServiceSecretStore,
-} from './MangaRenderingServiceSecretStore'
 import { ToriiWholePageContextStore } from './ToriiWholePageContextStore'
 import {
   TORII_WHOLE_PAGE_LAYOUT_PROFILE_ID,
@@ -78,12 +84,6 @@ const COMIC_READER_HASH_CHUNK_BYTES: number = 256 * 1024
 const COMIC_READER_RENDER_PROFILE_ID: string = 'reader-local-bubble-layout-v45'
 const COMIC_READER_SOURCE_TREATMENT_PROFILE_ID: string = 'local-ctd-aot-inpaint-v30'
 const COMIC_READER_LAYOUT_PROFILE_ID: string = 'local-bubble-typography-v39'
-const COMIC_READER_SELF_HOSTED_RENDER_PROFILE_ID: string =
-  'reader-manga-translator-ui-render-v2'
-const COMIC_READER_SELF_HOSTED_SOURCE_TREATMENT_PROFILE_ID: string =
-  'manga-translator-ui-v1.9.9-source-treatment-v2'
-const COMIC_READER_SELF_HOSTED_LAYOUT_PROFILE_ID: string =
-  'manga-translator-ui-v1.9.9-layout-v2'
 const MAX_RUNTIME_ORCHESTRATORS: number = 4
 const MAX_COMIC_READER_IDENTIFIER_CHARS: number = 160
 const MAX_COMIC_READER_IMAGE_PATH_CHARS: number = 4096
@@ -130,6 +130,17 @@ export class ComicTranslationRuntimeService {
     )
     const visualSettings: ComicVisualProviderSettingsSnapshot =
       await ComicVisualProviderSettings.load(context)
+    const expectedRevision: number = ComicVisualProviderSettings.runtimeRevision()
+    if (visualSettings.route === COMIC_VISUAL_ROUTE_KOHARU) {
+      return ComicTranslationRuntimeService.runKoharuWholePage(
+        context,
+        input,
+        metadata,
+        visualSettings,
+        forceRefresh,
+        expectedRevision,
+      )
+    }
     if (visualSettings.route === COMIC_VISUAL_ROUTE_TORII) {
       return ComicTranslationRuntimeService.runToriiWholePage(
         context,
@@ -144,8 +155,8 @@ export class ComicTranslationRuntimeService {
         context,
         input,
         metadata,
-        ComicTranslationRuntimeService.translationInputMode(visualSettings),
         forceRefresh,
+        expectedRevision,
       )
     }
     const backend: ComicRegionRenderBackend =
@@ -283,44 +294,77 @@ export class ComicTranslationRuntimeService {
     return orchestrator.run(request, forceRefresh)
   }
 
+  private static async runKoharuWholePage(
+    context: common.UIAbilityContext,
+    input: ComicTranslationReaderPageInput,
+    metadata: ComicTranslationReaderFileMetadata,
+    settings: ComicVisualProviderSettingsSnapshot,
+    forceRefresh: boolean,
+    expectedRevision: number,
+  ): Promise<ComicVisualTranslationRunResult> {
+    if (settings.koharuUrl.length === 0) {
+      throw new Error('Koharu server is not configured')
+    }
+    const token: string = await ComicVisualProviderSettings.readKoharuToken(context)
+    const backend: KoharuWholePageRenderBackend = new KoharuWholePageRenderBackend(
+      context,
+      settings.koharuUrl,
+      token,
+      expectedRevision,
+    )
+    const request: ComicWholePageTranslationRequest = new ComicWholePageTranslationRequest()
+    request.source = ComicTranslationRuntimeService.visualSource(input, metadata)
+    request.context.sourceLanguage = 'auto'
+    request.context.targetLanguage = input.targetLanguage
+    request.renderProfile.profileId = KOHARU_RENDER_PROFILE_ID
+    request.renderProfile.sourceTreatmentProfileId = KOHARU_RENDER_PROFILE_ID
+    request.renderProfile.layoutProfileId = KOHARU_RENDER_PROFILE_ID
+    request.renderProfile.targetMimeType = 'image/png'
+    request.renderProfile.revision = 1
+    return ComicTranslationRuntimeService.wholePageOrchestrator(
+      context,
+      backend,
+      expectedRevision,
+    ).run(request, forceRefresh)
+  }
+
   private static async runSelfHostedPage(
     context: common.UIAbilityContext,
     input: ComicTranslationReaderPageInput,
     metadata: ComicTranslationReaderFileMetadata,
-    translationInputMode: string,
     forceRefresh: boolean,
+    expectedRevision: number,
   ): Promise<ComicVisualTranslationRunResult> {
     const settings: MangaRenderingServiceSettingsSnapshot =
       await MangaRenderingServiceSettings.load(context)
     if (!settings.configured()) {
       throw new Error('Self-hosted manga translation service is not configured')
     }
-    const credential: MangaRenderingServiceCredential =
-      await MangaRenderingServiceSecretStore.read(context)
-    const config: MangaTranslatorUiSidecarConfig = new MangaTranslatorUiSidecarConfig()
-    config.baseUrl = settings.baseUrl
-    config.username = credential.username
-    config.password = credential.password
-    config.sessionToken = credential.legacySessionToken
-    config.applyProfile(
-      input.sourceLanguage,
-      settings.detectionProfile,
-      settings.inpaintingProfile,
-    )
-    config.validatedBaseUrl()
-    const backend: MangaTranslatorUiSidecarBackend =
-      new MangaTranslatorUiSidecarBackend(context, config)
-    return ComicTranslationRuntimeService.runRegionPage(
+    const account: MangaTranslatorUiAccount = await MangaTranslatorUiAccountStore.read(context)
+    if (!account.hasAccount()) {
+      throw new Error('Manga Translator UI account is not configured')
+    }
+    const backend: MangaTranslatorUiWholePageBackend = new MangaTranslatorUiWholePageBackend(
       context,
-      input,
-      metadata,
-      backend,
-      ComicTranslationRuntimeService.selfHostedRenderProfile(),
-      ComicTranslationRuntimeService.selfHostedRegionRevision(config),
-      ComicTranslationRuntimeService.credentialRuntimeFingerprint(credential),
-      translationInputMode,
-      forceRefresh,
+      settings.baseUrl,
+      account.username,
+      account.password,
+      expectedRevision,
     )
+    const request: ComicWholePageTranslationRequest = new ComicWholePageTranslationRequest()
+    request.source = ComicTranslationRuntimeService.visualSource(input, metadata)
+    request.context.sourceLanguage = 'auto'
+    request.context.targetLanguage = input.targetLanguage
+    request.renderProfile.profileId = MANGA_TRANSLATOR_UI_WHOLE_PAGE_PROFILE
+    request.renderProfile.sourceTreatmentProfileId = MANGA_TRANSLATOR_UI_WHOLE_PAGE_PROFILE
+    request.renderProfile.layoutProfileId = MANGA_TRANSLATOR_UI_WHOLE_PAGE_PROFILE
+    request.renderProfile.targetMimeType = 'image/png'
+    request.renderProfile.revision = 1
+    return ComicTranslationRuntimeService.wholePageOrchestrator(
+      context,
+      backend,
+      expectedRevision,
+    ).run(request, forceRefresh)
   }
 
   private static translationInputMode(
@@ -419,13 +463,15 @@ export class ComicTranslationRuntimeService {
 
   private static wholePageOrchestrator(
     context: common.UIAbilityContext,
-    backend: ToriiWholePageRenderBackend,
+    backend: ComicWholePageRenderBackend,
+    configurationRevision: number = -1,
   ): ComicWholePageTranslationOrchestrator {
     const runtimeKey: string = ComicTranslationRuntimeService.digest(JSON.stringify([
       backend.sourceProfileId(),
       `${backend.sourceRevision()}`,
       backend.modelId(),
       backend.promptVersion(),
+      `${configurationRevision}`,
     ]))
     const existing: ComicWholePageTranslationOrchestrator | undefined =
       ComicTranslationRuntimeService.wholePageOrchestrators.get(runtimeKey)
@@ -503,39 +549,6 @@ export class ComicTranslationRuntimeService {
     profile.targetMimeType = 'image/png'
     profile.revision = 1
     return profile
-  }
-
-  private static selfHostedRenderProfile(): ComicRenderProfile {
-    const profile: ComicRenderProfile = new ComicRenderProfile()
-    profile.profileId = COMIC_READER_SELF_HOSTED_RENDER_PROFILE_ID
-    profile.sourceTreatmentProfileId =
-      COMIC_READER_SELF_HOSTED_SOURCE_TREATMENT_PROFILE_ID
-    profile.layoutProfileId = COMIC_READER_SELF_HOSTED_LAYOUT_PROFILE_ID
-    profile.targetMimeType = 'image/png'
-    profile.revision = 2
-    return profile
-  }
-
-  private static selfHostedRegionRevision(
-    config: MangaTranslatorUiSidecarConfig,
-  ): number {
-    const fingerprint: string = ComicTranslationRuntimeService.digest(JSON.stringify([
-      config.validatedBaseUrl(),
-      config.translationConfigJson,
-      `${config.connectTimeoutMs}`,
-      `${config.readTimeoutMs}`,
-    ]))
-    return Math.max(1, Number.parseInt(fingerprint.substring(0, 12), 16))
-  }
-
-  private static credentialRuntimeFingerprint(
-    credential: MangaRenderingServiceCredential,
-  ): string {
-    return ComicTranslationRuntimeService.digest(JSON.stringify([
-      credential.username,
-      credential.password,
-      credential.legacySessionToken,
-    ]))
   }
 
   private static visualSource(

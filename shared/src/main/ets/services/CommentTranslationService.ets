@@ -1,4 +1,5 @@
 import { common } from '@kit.AbilityKit'
+import { util } from '@kit.ArkTS'
 import { relationalStore } from '@kit.ArkData'
 import { EhConstants } from '../constants/EhConstants'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
@@ -14,6 +15,7 @@ import {
   TextTranslationPromptProfile,
 } from '../model/TextTranslationPromptProfile'
 import { AxiosHttpClient, AxiosTextResponse } from '../network/AxiosHttpClient'
+import { applyOpenAiSessionHeader, resolveOpenAiEndpoint } from '../network/OpenAiEndpoint'
 import { connectLanguageState } from '../state/AppearanceState'
 import {
   CommentTranslationSettings,
@@ -1219,15 +1221,18 @@ export class CommentTranslationService {
       )
     }
     try {
+      const endpoint: string = resolveOpenAiEndpoint(runtime.baseUrl, '/chat/completions')
+      const headers: Record<string, string> = {
+        'User-Agent': EhConstants.USER_AGENT,
+        'Accept': 'application/json',
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${runtime.apiKey}`,
+      }
+      applyOpenAiSessionHeader(endpoint, headers, (): string => util.generateRandomUUID(true))
       const resp: AxiosTextResponse = await AxiosHttpClient.requestText(
-        `${CommentTranslationService.stripV1(runtime.baseUrl)}/v1/chat/completions`,
+        endpoint,
         'POST',
-        {
-          'User-Agent': EhConstants.USER_AGENT,
-          'Accept': 'application/json',
-          'Content-Type': 'application/json',
-          'Authorization': `Bearer ${runtime.apiKey}`,
-        },
+        headers,
         ChatCompletionRequestBuilder.build(
           runtime.modelId,
           instructions,
@@ -1538,14 +1543,6 @@ export class CommentTranslationService {
       hash = hash >>> 0
     }
     return `${text.length.toString(36)}_${hash.toString(36)}`
-  }
-
-  private static stripV1(url: string): string {
-    let out: string = url.trim()
-    while (out.endsWith('/')) {
-      out = out.substring(0, out.length - 1)
-    }
-    return out.endsWith('/v1') ? out.substring(0, out.length - 3) : out
   }
 
 }

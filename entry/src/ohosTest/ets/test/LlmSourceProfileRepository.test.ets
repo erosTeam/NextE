@@ -139,7 +139,7 @@ export default function llmSourceProfileRepositoryTest(): void {
       expect(selectedBinding.sourceProfileId).assertEqual(selected.sourceProfileId)
     })
 
-    it('requires an all-or-empty consumer binding', 0, () => {
+    it('allows a selected source without a model and rejects model-only bindings', 0, () => {
       const empty: LlmConsumerBinding = binding(LLM_CONSUMER_MANGA_TRANSLATION, '', '')
       LlmSourceProfileContract.validateBinding(empty)
       const missingModel: LlmConsumerBinding = binding(
@@ -147,12 +147,14 @@ export default function llmSourceProfileRepositoryTest(): void {
         'source-api',
         '',
       )
+      // Immediate save clears the model while keeping the selected source, so this partial
+      // binding is a valid persisted state until the user picks a model.
+      LlmSourceProfileContract.validateBinding(missingModel)
       const missingSource: LlmConsumerBinding = binding(
         LLM_CONSUMER_MANGA_TRANSLATION,
         '',
         'fixture-model',
       )
-      expect(rejected((): void => LlmSourceProfileContract.validateBinding(missingModel))).assertEqual(true)
       expect(rejected((): void => LlmSourceProfileContract.validateBinding(missingSource))).assertEqual(true)
     })
 

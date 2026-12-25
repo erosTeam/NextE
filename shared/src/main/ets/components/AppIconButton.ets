@@ -1,10 +1,29 @@
 import { ThemeConstants } from '../theme/ThemeConstants'
 
+class AccessibilityTextModifier implements AttributeModifier<ButtonAttribute> {
+  private readonly text: string
+  private readonly res: Resource
+
+  constructor(text: string, res: Resource) {
+    this.text = text
+    this.res = res
+  }
+
+  applyNormalAttribute(node: ButtonAttribute): void {
+    if (this.text.length > 0) {
+      node.accessibilityText(this.text)
+    } else {
+      node.accessibilityText(this.res)
+    }
+  }
+}
+
 /** Standard circular icon action with loading, enabled, tint, and accessibility states. */
 @ComponentV2
 export struct AppIconButton {
   @Param icon: Resource = $r('sys.symbol.circle');
   @Param label: Resource = $r('app.string.common_delete');
+  @Param labelText: string = '';
   @Param buttonSize: number = 44;
   @Param iconSize: number = ThemeConstants.FONT_SIZE_TITLE;
   @Param iconWeight: number = 400;
@@ -37,7 +56,7 @@ export struct AppIconButton {
     .backgroundColor(this.buttonBackgroundColor)
     .enabled(this.isEnabled && !this.loading)
     .opacity(this.buttonOpacity)
-    .accessibilityText(this.label)
+    .attributeModifier(new AccessibilityTextModifier(this.labelText, this.label))
     .onClick(() => {
       if (this.action) {
         this.action()

@@ -1,9 +1,12 @@
 import { common } from '@kit.AbilityKit'
 import { CodexOAuthTokenSet } from '../model/ComicTranslationProvider'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
+import { LlmModelRoutes } from '../model/LlmModelRoutes'
 import {
   LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL,
   LLM_SOURCE_TYPE_OPENAI_COMPATIBLE,
+  LlmSourceProfile,
+  allowsKeylessLlmSource,
 } from '../model/LlmSourceProfile'
 import {
   ComicTextTranslationRequest,
@@ -162,12 +165,18 @@ export class OpenAiApiComicTextTranslator implements ComicTextTranslator {
     sourceProfileId: string = 'openai-responses-api',
     sourceRevision: number = 1,
     inputMode: string = COMIC_TEXT_TRANSLATION_INPUT_MULTIMODAL,
+    reasoningEffort: string = '',
+    chat: boolean = false,
+    allowAnonymous: boolean = false,
   ) {
     this.config = new ComicResponsesCallConfig()
+    this.config.chat = chat
+    this.config.allowAnonymous = allowAnonymous
     this.config.providerId = sourceProfileId
     this.config.baseUrl = baseUrl
     this.config.accessToken = apiKey
     this.config.model = model
+    this.config.reasoningEffort = reasoningEffort
     this.revision = sourceRevision
     this.core = new ComicResponsesTextTranslatorCore(transport, inputMode)
   }
@@ -293,6 +302,11 @@ export class ComicTextTranslatorFactory {
       )
     }
     if (runtime.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
+      const profile: LlmSourceProfile = LlmSourceRuntimeResolver.profile(runtime.sourceProfileId)
+      if (inputMode === COMIC_TEXT_TRANSLATION_INPUT_MULTIMODAL &&
+        !LlmModelRoutes.acceptsImage(profile, runtime.modelId)) {
+        throw new Error('Image input unavailable for selected model')
+      }
       return new OpenAiApiComicTextTranslator(
         runtime.baseUrl,
         runtime.apiKey,
@@ -301,6 +315,9 @@ export class ComicTextTranslatorFactory {
         runtime.sourceProfileId,
         runtime.sourceRevision,
         inputMode,
+        runtime.reasoningEffort,
+        LlmModelRoutes.api(profile, runtime.modelId) === 'chat',
+        allowsKeylessLlmSource(profile),
       )
     }
     throw new Error('Selected LLM source type is unsupported')

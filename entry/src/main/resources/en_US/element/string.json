@@ -4678,19 +4678,19 @@
     },
     {
       "name": "comic_visual_route",
-      "value": "Image processing"
+      "value": "Translation method"
     },
     {
       "name": "comic_visual_route_local",
-      "value": "On-device"
+      "value": "Local OCR and typesetting"
     },
     {
       "name": "comic_visual_route_self_hosted",
-      "value": "Self-hosted"
+      "value": "Manga Translator UI"
     },
     {
       "name": "comic_visual_route_torii",
-      "value": "Torii cloud image"
+      "value": "Torii cloud translation"
     },
     {
       "name": "comic_translation_multimodal_assist",
@@ -4698,11 +4698,11 @@
     },
     {
       "name": "comic_translation_multimodal_assist_notice",
-      "value": "On sends the full page and text-region crops to the selected LLM. Off sends only OCR text and context."
+      "value": "When on, sends the original page and text crops. When off, sends only recognized text and context."
     },
     {
       "name": "comic_translation_multimodal_source_unsupported",
-      "value": "The selected LLM source does not support image input."
+      "value": "This connection does not support image input"
     },
     {
       "name": "comic_visual_route_self_hosted_confirm_title",
@@ -4746,7 +4746,7 @@
     },
     {
       "name": "comic_local_detector_install_message",
-      "value": "Downloads about 79.0 MB."
+      "value": "Downloads about 79.0 MB"
     },
     {
       "name": "comic_local_detector_install",
@@ -4766,7 +4766,7 @@
     },
     {
       "name": "comic_local_detector_remove_message",
-      "value": "On-device manga translation will fall back to system OCR."
+      "value": "On-device manga translation will fall back to system OCR"
     },
     {
       "name": "comic_local_detector_remove",
@@ -4806,7 +4806,7 @@
     },
     {
       "name": "comic_render_service_title",
-      "value": "Self-hosted"
+      "value": "Manga Translator UI"
     },
     {
       "name": "comic_render_service_configured",
@@ -4878,15 +4878,15 @@
     },
     {
       "name": "comic_render_service_check_hint",
-      "value": "Verify capabilities and sign-in without uploading a manga page"
+      "value": "Checks sign-in and the translation API"
     },
     {
       "name": "comic_render_service_check_running",
-      "value": "Checking capabilities and sign-in..."
+      "value": "Checking connection…"
     },
     {
       "name": "comic_render_service_check_success",
-      "value": "Required export and import capabilities are available"
+      "value": "Connected"
     },
     {
       "name": "comic_render_service_check_success_revision",
@@ -4894,7 +4894,7 @@
     },
     {
       "name": "comic_render_service_check_failed",
-      "value": "Connection failed: %s"
+      "value": "Could not connect. Check the server address and sign-in details."
     },
     {
       "name": "comic_render_service_session_expired",
@@ -4970,35 +4970,35 @@
     },
     {
       "name": "comic_translation_codex_experimental_hint",
-      "value": "This reproduces a third-party device-code flow and the private ChatGPT Codex backend, not the public Platform API. Endpoints, model access, and risk controls may change. OAuth credentials stay device-local and are excluded from backup and sync."
+      "value": "Codex sign-in is experimental and may stop working. Credentials stay on this device"
     },
     {
       "name": "comic_translation_live_evaluation_title",
-      "value": "Provider evaluation"
+      "value": "Test translation"
     },
     {
       "name": "comic_translation_live_evaluation_hint",
-      "value": "2 original sample pages · confirmation required"
+      "value": "Uses 2 built-in sample pages"
     },
     {
       "name": "comic_translation_live_evaluation_running",
-      "value": "Uploading the original samples and evaluating…"
+      "value": "Translating sample pages…"
     },
     {
       "name": "comic_translation_live_evaluation_confirm",
-      "value": "Evaluate 2 bundled original pages with the current provider? This may consume quota; no gallery pages are used."
+      "value": "Translate 2 built-in sample pages? This may use credits"
     },
     {
       "name": "comic_translation_live_evaluation_start",
-      "value": "Start evaluation"
+      "value": "Translate samples"
     },
     {
       "name": "comic_translation_live_evaluation_result",
-      "value": "%s pages valid · text %s · %s · %s"
+      "value": "Pages completed: %s · Text regions matched: %s · %s · %s"
     },
     {
       "name": "comic_translation_live_evaluation_failed",
-      "value": "%s · %s pages valid"
+      "value": "Sample translation stopped after %s pages"
     },
     {
       "name": "comic_translation_live_evaluation_passed",
@@ -5026,7 +5026,7 @@
     },
     {
       "name": "comic_torii_live_evaluation_result_title",
-      "value": "Torii test"
+      "value": "Torii sample results"
     },
     {
       "name": "comic_torii_live_evaluation_summary",
@@ -5042,7 +5042,7 @@
     },
     {
       "name": "comic_torii_live_evaluation_translated",
-      "value": "Translated"
+      "value": "Translated page"
     },
     {
       "name": "reader_comic_translation_action",
@@ -5098,15 +5098,15 @@
     },
     {
       "name": "llm_sources_title",
-      "value": "LLM Sources"
+      "value": "Model Providers"
     },
     {
       "name": "llm_sources_hint",
-      "value": "Manage reusable API and Codex OAuth connections"
+      "value": "Manage API and Codex connections"
     },
     {
       "name": "llm_sources_empty",
-      "value": "No LLM sources"
+      "value": "No connections yet"
     },
     {
       "name": "llm_sources_empty_hint",
@@ -5114,7 +5114,7 @@
     },
     {
       "name": "llm_source_add",
-      "value": "Add LLM source"
+      "value": "Add Connection"
     },
     {
       "name": "llm_source_add_hint",
@@ -5142,7 +5142,7 @@
     },
     {
       "name": "llm_source_detail_title",
-      "value": "LLM Source"
+      "value": "Edit Connection"
     },
     {
       "name": "llm_source_missing",
@@ -5150,7 +5150,7 @@
     },
     {
       "name": "llm_source_name",
-      "value": "Name"
+      "value": "Connection name"
     },
     {
       "name": "llm_source_name_hint",
@@ -5174,7 +5174,7 @@
     },
     {
       "name": "llm_source_support_manga",
-      "value": "Use for manga translation"
+      "value": "Supports image input"
     },
     {
       "name": "llm_source_support_manga_hint",
@@ -5214,11 +5214,11 @@
     },
     {
       "name": "llm_source_codex_logout_confirm",
-      "value": "Remove this source's Codex login from this device?"
+      "value": "Remove the Codex login for this connection from this device?"
     },
     {
       "name": "llm_source_delete",
-      "value": "Delete LLM source"
+      "value": "Delete Connection"
     },
     {
       "name": "llm_source_delete_hint",
@@ -5226,11 +5226,11 @@
     },
     {
       "name": "llm_source_delete_confirm",
-      "value": "Delete this LLM source?"
+      "value": "Delete this connection?"
     },
     {
       "name": "llm_source_delete_referenced",
-      "value": "This source is selected by %s. Deleting it will leave that feature unconfigured."
+      "value": "%s uses this connection. Choose another connection after deleting it."
     },
     {
       "name": "llm_source_delete_failed",
@@ -5238,7 +5238,7 @@
     },
     {
       "name": "llm_binding_source",
-      "value": "LLM source"
+      "value": "Connection"
     },
     {
       "name": "llm_binding_model",
@@ -5472,15 +5472,42 @@
       "name": "subtab_style_capsule",
       "value": "Capsule"
     },
-    {"name": "eh_app_profile_auto", "value": "Use a dedicated NextE profile"},
-    {"name": "eh_app_profile_auto_hint", "value": "Automatically select or create a NextE profile after login. Turn off to use another profile manually. The website default stays unchanged."},
-    {"name": "tag_info_copy", "value": "Copy tag"},
-    {"name": "tag_info_copied", "value": "Tag copied"},
-    {"name": "tag_info_copy_failed", "value": "Unable to copy tag"},
-    {"name": "detail_remote_favorite_remove", "value": "Remove EH favorite"},
-    {"name": "detail_remote_favorite_remove_confirm", "value": "Remove this EH favorite and its note?"},
-    {"name": "detail_remote_favorite_removed", "value": "Removed from EH favorites"},
-    {"name": "detail_remote_favorite_save_note", "value": "Save note"},
+    {
+      "name": "eh_app_profile_auto",
+      "value": "Use a dedicated NextE profile"
+    },
+    {
+      "name": "eh_app_profile_auto_hint",
+      "value": "Automatically select or create a NextE profile after login. Turn off to use another profile manually. The website default stays unchanged."
+    },
+    {
+      "name": "tag_info_copy",
+      "value": "Copy tag"
+    },
+    {
+      "name": "tag_info_copied",
+      "value": "Tag copied"
+    },
+    {
+      "name": "tag_info_copy_failed",
+      "value": "Unable to copy tag"
+    },
+    {
+      "name": "detail_remote_favorite_remove",
+      "value": "Remove EH favorite"
+    },
+    {
+      "name": "detail_remote_favorite_remove_confirm",
+      "value": "Remove this EH favorite and its note?"
+    },
+    {
+      "name": "detail_remote_favorite_removed",
+      "value": "Removed from EH favorites"
+    },
+    {
+      "name": "detail_remote_favorite_save_note",
+      "value": "Save note"
+    },
     {
       "name": "local_block_identity_member",
       "value": "Member ID %s"
@@ -5565,55 +5592,202 @@
       "name": "comment_word_panel_preview",
       "value": "Will block: %s"
     },
-    {"name": "reader_display_brightness_enabled", "value": "Custom brightness"},
-    {"name": "reader_display_brightness", "value": "Brightness"},
-    {"name": "reader_display_filter_enabled", "value": "Color filter"},
-    {"name": "reader_display_red", "value": "Red"},
-    {"name": "reader_display_green", "value": "Green"},
-    {"name": "reader_display_blue", "value": "Blue"},
-    {"name": "reader_display_alpha", "value": "Opacity"},
-    {"name": "reader_display_blend", "value": "Blend mode"},
-    {"name": "reader_display_blend_default", "value": "Default"},
-    {"name": "reader_display_blend_multiply", "value": "Multiply"},
-    {"name": "reader_display_blend_screen", "value": "Screen"},
-    {"name": "reader_display_blend_overlay", "value": "Overlay"},
-    {"name": "reader_display_blend_lighten", "value": "Lighten"},
-    {"name": "reader_display_blend_darken", "value": "Darken"},
-    {"name": "reader_display_grayscale", "value": "Grayscale"},
-    {"name": "reader_display_inverted", "value": "Invert colors"},
-    {"name": "reader_display_hdr", "value": "Auto HDR brightening"},
-    {"name": "reader_display_paper_texture", "value": "Paper texture"},
-    {"name": "reader_display_paper_fine", "value": "Fine paper"},
-    {"name": "reader_display_paper_fiber", "value": "Fiber paper"},
-    {"name": "reader_display_paper_newsprint", "value": "Newsprint"},
-    {"name": "reader_display_paper_cotton", "value": "Cool-white cotton"},
-    {"name": "reader_display_paper_bamboo", "value": "Bamboo paper"},
-    {"name": "reader_display_paper_aged", "value": "Aged book paper"},
-    {"name": "reader_display_paper_strength", "value": "Strength"},
-    {"name": "reader_settings_tab_mode", "value": "Reading mode"},
-    {"name": "reader_settings_tab_general", "value": "General"},
-    {"name": "reader_settings_tab_filters", "value": "Filters"},
-    {"name": "settings_reader_super_resolution_quicksrnet_speed", "value": "Fast 2× RGB upscaling"},
-    {"name": "settings_reader_super_resolution_comparison_2x", "value": "2× enlargement"},
-    {"name": "settings_reader_super_resolution_comparison_fast", "value": "Traits: Moderate denoising for low-resolution scans. Pros: Fast with sharper lettering. Cons: Fine screentones may still look coarse."},
-    {"name": "settings_reader_super_resolution_comparison_cunet2", "value": "Traits: Stronger denoising for dialogue and line art. Pros: Clean lettering and clear lines. Cons: Dense screentones may soften."},
-    {"name": "settings_reader_super_resolution_comparison_cugan_se", "value": "Traits: SE no-denoise model for scanned line art. Pros: Clarifies outlines. Cons: Fine screentones can fade."},
-    {"name": "settings_reader_super_resolution_comparison_cugan_pro", "value": "Traits: Pro no-denoise model for hatched artwork. Pros: Retained more background hatching than Nose in testing. Cons: Fine dots can still disappear."},
-    {"name": "settings_reader_super_resolution_comparison_cugan_nose", "value": "Traits: Nose no-denoise model with strong smoothing. Pros: Smooths busy backgrounds. Cons: Faint lines may disappear and dense screentones can turn flat gray."},
-    {"name": "settings_reader_super_resolution_comparison_mangajanai8", "value": "Traits: For monochrome manga on small screens. Requires Auto mode and NPU. Pros: Faster than the 12-block model. Cons: Fine dots soften, small letters can distort and color pages may lose color. Based on work by the-database · CC BY-NC-SA 4.0"},
-    {"name": "settings_reader_super_resolution_comparison_mangajanai12", "value": "Traits: For monochrome manga. Requires Auto mode and NPU. Pros: Rebuilds printed screentones. Cons: Color pages may lose color. Brushwork and paper grain can turn into dots. Based on work by the-database · CC BY-NC-SA 4.0"},
-    {"name": "settings_reader_super_resolution_quicksrnet_details", "value": "Traits: For dialogue and illustrated line art. Pros: Fast with clear outlines. Cons: Letter edges can look grainy and fine dots may disappear."},
-    {"name": "settings_reader_super_resolution_input_percent", "value": "Model input scale"},
-    {"name": "settings_reader_super_resolution_input_percent_hint", "value": "100% uses the original size. Auto scales down only images wider than the displayed page before enhancement. Smaller inputs are faster but can soften fine detail."},
-    {"name": "settings_reader_super_resolution_input_auto", "value": "Auto (fit screen)"},
-    {"name": "reader_series_override_reset", "value": "Follow global settings"},
-    {"name": "reader_settings_tab_favorites", "value": "Favorites"},
-    {"name": "reader_settings_favorites_empty", "value": "Touch and hold a setting to add it here"},
-    {"name": "reader_setting_favorite_added", "value": "Added to Favorites"},
-    {"name": "reader_setting_favorite_removed", "value": "Removed from Favorites"},
-    {"name": "reader_setting_favorite_save_failed", "value": "Could not save favorites"},
-    {"name": "reader_series_override_different", "value": "Clear this title’s custom settings and use the global defaults"},
-    {"name": "reader_series_override_inherited", "value": "This title uses the global defaults"},
+    {
+      "name": "reader_display_brightness_enabled",
+      "value": "Custom brightness"
+    },
+    {
+      "name": "reader_display_brightness",
+      "value": "Brightness"
+    },
+    {
+      "name": "reader_display_filter_enabled",
+      "value": "Color filter"
+    },
+    {
+      "name": "reader_display_red",
+      "value": "Red"
+    },
+    {
+      "name": "reader_display_green",
+      "value": "Green"
+    },
+    {
+      "name": "reader_display_blue",
+      "value": "Blue"
+    },
+    {
+      "name": "reader_display_alpha",
+      "value": "Opacity"
+    },
+    {
+      "name": "reader_display_blend",
+      "value": "Blend mode"
+    },
+    {
+      "name": "reader_display_blend_default",
+      "value": "Default"
+    },
+    {
+      "name": "reader_display_blend_multiply",
+      "value": "Multiply"
+    },
+    {
+      "name": "reader_display_blend_screen",
+      "value": "Screen"
+    },
+    {
+      "name": "reader_display_blend_overlay",
+      "value": "Overlay"
+    },
+    {
+      "name": "reader_display_blend_lighten",
+      "value": "Lighten"
+    },
+    {
+      "name": "reader_display_blend_darken",
+      "value": "Darken"
+    },
+    {
+      "name": "reader_display_grayscale",
+      "value": "Grayscale"
+    },
+    {
+      "name": "reader_display_inverted",
+      "value": "Invert colors"
+    },
+    {
+      "name": "reader_display_hdr",
+      "value": "Auto HDR brightening"
+    },
+    {
+      "name": "reader_display_paper_texture",
+      "value": "Paper texture"
+    },
+    {
+      "name": "reader_display_paper_fine",
+      "value": "Fine paper"
+    },
+    {
+      "name": "reader_display_paper_fiber",
+      "value": "Fiber paper"
+    },
+    {
+      "name": "reader_display_paper_newsprint",
+      "value": "Newsprint"
+    },
+    {
+      "name": "reader_display_paper_cotton",
+      "value": "Cool-white cotton"
+    },
+    {
+      "name": "reader_display_paper_bamboo",
+      "value": "Bamboo paper"
+    },
+    {
+      "name": "reader_display_paper_aged",
+      "value": "Aged book paper"
+    },
+    {
+      "name": "reader_display_paper_strength",
+      "value": "Strength"
+    },
+    {
+      "name": "reader_settings_tab_mode",
+      "value": "Reading mode"
+    },
+    {
+      "name": "reader_settings_tab_general",
+      "value": "General"
+    },
+    {
+      "name": "reader_settings_tab_filters",
+      "value": "Filters"
+    },
+    {
+      "name": "settings_reader_super_resolution_quicksrnet_speed",
+      "value": "Fast 2× RGB upscaling"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_2x",
+      "value": "2× enlargement"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_fast",
+      "value": "Traits: Moderate denoising for low-resolution scans. Pros: Fast with sharper lettering. Cons: Fine screentones may still look coarse."
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cunet2",
+      "value": "Traits: Stronger denoising for dialogue and line art. Pros: Clean lettering and clear lines. Cons: Dense screentones may soften."
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cugan_se",
+      "value": "Traits: SE no-denoise model for scanned line art. Pros: Clarifies outlines. Cons: Fine screentones can fade."
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cugan_pro",
+      "value": "Traits: Pro no-denoise model for hatched artwork. Pros: Retained more background hatching than Nose in testing. Cons: Fine dots can still disappear."
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cugan_nose",
+      "value": "Traits: Nose no-denoise model with strong smoothing. Pros: Smooths busy backgrounds. Cons: Faint lines may disappear and dense screentones can turn flat gray."
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_mangajanai8",
+      "value": "Traits: For monochrome manga on small screens. Requires Auto mode and NPU. Pros: Faster than the 12-block model. Cons: Fine dots soften, small letters can distort and color pages may lose color. Based on work by the-database · CC BY-NC-SA 4.0"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_mangajanai12",
+      "value": "Traits: For monochrome manga. Requires Auto mode and NPU. Pros: Rebuilds printed screentones. Cons: Color pages may lose color. Brushwork and paper grain can turn into dots. Based on work by the-database · CC BY-NC-SA 4.0"
+    },
+    {
+      "name": "settings_reader_super_resolution_quicksrnet_details",
+      "value": "Traits: For dialogue and illustrated line art. Pros: Fast with clear outlines. Cons: Letter edges can look grainy and fine dots may disappear."
+    },
+    {
+      "name": "settings_reader_super_resolution_input_percent",
+      "value": "Model input scale"
+    },
+    {
+      "name": "settings_reader_super_resolution_input_percent_hint",
+      "value": "100% uses the original size. Auto scales down only images wider than the displayed page before enhancement. Smaller inputs are faster but can soften fine detail."
+    },
+    {
+      "name": "settings_reader_super_resolution_input_auto",
+      "value": "Auto (fit screen)"
+    },
+    {
+      "name": "reader_series_override_reset",
+      "value": "Follow global settings"
+    },
+    {
+      "name": "reader_settings_tab_favorites",
+      "value": "Favorites"
+    },
+    {
+      "name": "reader_settings_favorites_empty",
+      "value": "Touch and hold a setting to add it here"
+    },
+    {
+      "name": "reader_setting_favorite_added",
+      "value": "Added to Favorites"
+    },
+    {
+      "name": "reader_setting_favorite_removed",
+      "value": "Removed from Favorites"
+    },
+    {
+      "name": "reader_setting_favorite_save_failed",
+      "value": "Could not save favorites"
+    },
+    {
+      "name": "reader_series_override_different",
+      "value": "Clear this title’s custom settings and use the global defaults"
+    },
+    {
+      "name": "reader_series_override_inherited",
+      "value": "This title uses the global defaults"
+    },
     {
       "name": "settings_reader_tap_zone_menu_only",
       "value": "Menu only"
@@ -5657,6 +5831,518 @@
     {
       "name": "reader_continuation_unavailable",
       "value": "This gallery could not be opened on this device."
+    },
+    {
+      "name": "comic_koharu_token",
+      "value": "Bearer token (optional, HTTPS)"
+    },
+    {
+      "name": "comic_visual_route_koharu",
+      "value": "Koharu"
+    },
+    {
+      "name": "common_close",
+      "value": "Close"
+    },
+    {
+      "name": "llm_check_account",
+      "value": "Sign-in verified"
+    },
+    {
+      "name": "llm_check_action",
+      "value": "Test connection"
+    },
+    {
+      "name": "llm_check_again",
+      "value": "Check again"
+    },
+    {
+      "name": "llm_check_auth",
+      "value": "Authentication failed. Check the key and provider."
+    },
+    {
+      "name": "llm_check_balance",
+      "value": "Insufficient credit"
+    },
+    {
+      "name": "llm_check_catalog",
+      "value": "Model list loaded"
+    },
+    {
+      "name": "llm_check_denied",
+      "value": "Access denied. Check permissions."
+    },
+    {
+      "name": "llm_check_directory",
+      "value": "Load model list"
+    },
+    {
+      "name": "llm_check_empty",
+      "value": "No valid text response from the model"
+    },
+    {
+      "name": "llm_check_invalid",
+      "value": "Check the URL, protocol and model ID"
+    },
+    {
+      "name": "llm_check_key",
+      "value": "Verify API key"
+    },
+    {
+      "name": "llm_check_last",
+      "value": "Last test"
+    },
+    {
+      "name": "llm_check_login",
+      "value": "Could not verify sign-in"
+    },
+    {
+      "name": "llm_check_low",
+      "value": "Valid key. Insufficient balance."
+    },
+    {
+      "name": "llm_check_manual",
+      "value": "Test a model in Available models"
+    },
+    {
+      "name": "llm_check_missing",
+      "value": "Enter an API key first"
+    },
+    {
+      "name": "llm_check_model",
+      "value": "Model responded"
+    },
+    {
+      "name": "llm_check_network",
+      "value": "Connection failed or timed out. Check the network and URL."
+    },
+    {
+      "name": "llm_check_pending",
+      "value": "Not tested"
+    },
+    {
+      "name": "llm_check_prompt",
+      "value": "Send “Reply only with OK.” once to %s. Charges may apply. No comic content is sent."
+    },
+    {
+      "name": "llm_check_public",
+      "value": "Model list loaded. Key not verified"
+    },
+    {
+      "name": "llm_check_rate",
+      "value": "Request limited. Retry later or check quota."
+    },
+    {
+      "name": "llm_check_rejected",
+      "value": "Request rejected. Check API settings."
+    },
+    {
+      "name": "llm_check_route",
+      "value": "Endpoint or model unavailable. Check the URL and model ID."
+    },
+    {
+      "name": "llm_check_server",
+      "value": "Service unavailable. Try again later."
+    },
+    {
+      "name": "llm_check_trial",
+      "value": "Test model"
+    },
+    {
+      "name": "llm_check_unexpected",
+      "value": "Unexpected response. Key not verified."
+    },
+    {
+      "name": "llm_check_verified",
+      "value": "API key verified"
+    },
+    {
+      "name": "llm_manual_id",
+      "value": "Enter a model ID to continue"
+    },
+    {
+      "name": "llm_model_available",
+      "value": "Available models"
+    },
+    {
+      "name": "llm_model_blocked",
+      "value": "Model disabled"
+    },
+    {
+      "name": "llm_model_disable_id",
+      "value": "Disable this ID"
+    },
+    {
+      "name": "llm_model_search",
+      "value": "Search or enter model ID"
+    },
+    {
+      "name": "llm_no_model_api",
+      "value": "No compatible API"
+    },
+    {
+      "name": "llm_no_vision_models",
+      "value": "Choose a vision model or turn off image assistance"
+    },
+    {
+      "name": "llm_provider_choose",
+      "value": "Select provider"
+    },
+    {
+      "name": "llm_provider_direct",
+      "value": "Model providers"
+    },
+    {
+      "name": "llm_provider_gateways",
+      "value": "Gateways"
+    },
+    {
+      "name": "llm_provider_glm_cn",
+      "value": "Zhipu GLM"
+    },
+    {
+      "name": "llm_provider_label",
+      "value": "Provider"
+    },
+    {
+      "name": "llm_provider_search",
+      "value": "Search providers"
+    },
+    {
+      "name": "llm_provider_zai",
+      "value": "Z.ai"
+    },
+    {
+      "name": "llm_quota_5h",
+      "value": "5 hours"
+    },
+    {
+      "name": "llm_quota_action",
+      "value": "Balance and usage"
+    },
+    {
+      "name": "llm_quota_balance",
+      "value": "Balance"
+    },
+    {
+      "name": "llm_quota_cached",
+      "value": "Last known value from %s"
+    },
+    {
+      "name": "llm_quota_cash",
+      "value": "Cash"
+    },
+    {
+      "name": "llm_quota_days",
+      "value": "%sd"
+    },
+    {
+      "name": "llm_quota_due",
+      "value": "Reset due, awaiting update"
+    },
+    {
+      "name": "llm_quota_free",
+      "value": "Free credits"
+    },
+    {
+      "name": "llm_quota_gift",
+      "value": "Bonus"
+    },
+    {
+      "name": "llm_quota_hours",
+      "value": "%sh"
+    },
+    {
+      "name": "llm_quota_key",
+      "value": "Key remaining"
+    },
+    {
+      "name": "llm_quota_mcp",
+      "value": "MCP"
+    },
+    {
+      "name": "llm_quota_minutes",
+      "value": "%sm"
+    },
+    {
+      "name": "llm_quota_month",
+      "value": "This month"
+    },
+    {
+      "name": "llm_quota_monthly",
+      "value": "Monthly credits"
+    },
+    {
+      "name": "llm_quota_plan",
+      "value": "Plan"
+    },
+    {
+      "name": "llm_quota_purchased",
+      "value": "Purchased credits"
+    },
+    {
+      "name": "llm_quota_refresh",
+      "value": "Refresh"
+    },
+    {
+      "name": "llm_quota_refreshing",
+      "value": "Refreshing…"
+    },
+    {
+      "name": "llm_quota_reset",
+      "value": "Resets in %s"
+    },
+    {
+      "name": "llm_quota_soon",
+      "value": "Resets in under a minute"
+    },
+    {
+      "name": "llm_quota_spent",
+      "value": "Key spend"
+    },
+    {
+      "name": "llm_quota_unavailable",
+      "value": "No balance or usage information available"
+    },
+    {
+      "name": "llm_quota_updated",
+      "value": "Updated %s"
+    },
+    {
+      "name": "llm_quota_used",
+      "value": "Used %s"
+    },
+    {
+      "name": "llm_quota_voucher",
+      "value": "Vouchers"
+    },
+    {
+      "name": "llm_quota_week",
+      "value": "This week"
+    },
+    {
+      "name": "llm_source_custom",
+      "value": "Custom"
+    },
+    {
+      "name": "llm_supported_apis",
+      "value": "Supported APIs"
+    },
+    {
+      "name": "reader_translation_model_catalog_failed",
+      "value": "Could not fetch models"
+    },
+    {
+      "name": "comic_koharu_url",
+      "value": "Server URL"
+    },
+    {
+      "name": "comic_koharu_token_hint",
+      "value": "Optional Bearer token (HTTPS required)"
+    },
+    {
+      "name": "comic_translation_configurations",
+      "value": "Translation profiles"
+    },
+    {
+      "name": "comic_translation_configuration_use",
+      "value": "Current configuration"
+    },
+    {
+      "name": "comic_translation_configuration_use_hint",
+      "value": "Changes apply immediately"
+    },
+    {
+      "name": "comic_translation_configuration_default",
+      "value": "Default profile"
+    },
+    {
+      "name": "comic_translation_configuration_add",
+      "value": "New profile"
+    },
+    {
+      "name": "comic_translation_configuration_rename",
+      "value": "Rename"
+    },
+    {
+      "name": "comic_translation_configuration_delete",
+      "value": "Delete this profile"
+    },
+    {
+      "name": "comic_translation_configuration_delete_message",
+      "value": "Delete profile \"%s\"?"
+    },
+    {
+      "name": "comic_translation_configuration_name",
+      "value": "Profile name"
+    },
+    {
+      "name": "llm_disabled_test",
+      "value": "Model disabled for this connection"
+    },
+    {
+      "name": "llm_quota_cached_error_prefix",
+      "value": "%s · Last updated"
+    },
+    {
+      "name": "llm_quota_error_unavailable",
+      "value": "Refresh failed"
+    },
+    {
+      "name": "llm_quota_error_auth",
+      "value": "Auth failed"
+    },
+    {
+      "name": "llm_quota_error_rate",
+      "value": "Rate limited"
+    },
+    {
+      "name": "llm_quota_error_denied",
+      "value": "No access"
+    },
+    {
+      "name": "reader_translation_language_auto",
+      "value": "Detect automatically"
+    },
+    {
+      "name": "reader_translation_language_de",
+      "value": "Deutsch"
+    },
+    {
+      "name": "reader_translation_language_en",
+      "value": "English"
+    },
+    {
+      "name": "reader_translation_language_es",
+      "value": "Español"
+    },
+    {
+      "name": "reader_translation_language_fr",
+      "value": "Français"
+    },
+    {
+      "name": "reader_translation_language_ja",
+      "value": "日本語"
+    },
+    {
+      "name": "reader_translation_language_ko",
+      "value": "한국어"
+    },
+    {
+      "name": "reader_translation_language_pt",
+      "value": "Português"
+    },
+    {
+      "name": "reader_translation_language_ru",
+      "value": "Русский"
+    },
+    {
+      "name": "reader_translation_language_zh_CN",
+      "value": "Simplified Chinese"
+    },
+    {
+      "name": "reader_translation_language_zh_TW",
+      "value": "Traditional Chinese"
+    },
+    {
+      "name": "reader_translation_model_download_failed",
+      "value": "Unable to download local manga models"
+    },
+    {
+      "name": "reader_translation_settings_load_failed",
+      "value": "Unable to load translation settings"
+    },
+    {
+      "name": "reader_translation_settings_save_failed",
+      "value": "Unable to save translation settings"
+    },
+    {
+      "name": "reader_translation_source_language",
+      "value": "Source language"
+    },
+    {
+      "name": "reader_translation_target_language",
+      "value": "Target language"
+    },
+    {
+      "name": "comic_translation_group_language",
+      "value": "Translation and languages"
+    },
+    {
+      "name": "comic_translation_configuration_saving",
+      "value": "Saving translation configuration…"
+    },
+    {
+      "name": "comic_translation_evaluation_save_and_run",
+      "value": "Save and test"
+    },
+    {
+      "name": "comic_translation_configurations_changed",
+      "value": "Profiles changed in another settings view. Reopen settings to load them."
+    },
+    {
+      "name": "comic_render_service_guide_title",
+      "value": "Setup guide"
+    },
+    {
+      "name": "comic_render_service_guide_online",
+      "value": "Read online"
+    },
+    {
+      "name": "comic_koharu_guide",
+      "value": "Setup guide"
+    },
+    {
+      "name": "comic_koharu_guide_hint",
+      "value": "Choose the model on the server"
+    },
+    {
+      "name": "comic_koharu_check_hint",
+      "value": "Checks the translation API"
+    },
+    {
+      "name": "comic_koharu_checking",
+      "value": "Checking connection…"
+    },
+    {
+      "name": "comic_koharu_check_success",
+      "value": "Connected"
+    },
+    {
+      "name": "comic_render_service_guide",
+      "value": "Setup guide"
+    },
+    {
+      "name": "comic_render_service_guide_hint",
+      "value": "Set the model on the server"
+    },
+    {
+      "name": "comic_render_service_guide_failed",
+      "value": "Could not open the setup guide"
+    },
+    {
+      "name": "comic_torii_credits_failed",
+      "value": "Failed to refresh credits"
+    },
+    {
+      "name": "llm_binding_select_source",
+      "value": "Select Connection"
+    },
+    {
+      "name": "llm_binding_manage_sources",
+      "value": "Manage Connections"
+    },
+    {
+      "name": "llm_translation_model",
+      "value": "Translation Model"
+    },
+    {
+      "name": "llm_pick_model",
+      "value": "Select model"
+    },
+    {
+      "name": "llm_pick_connection_first",
+      "value": "Select a connection first"
     }
   ]
 }

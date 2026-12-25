@@ -148,6 +148,8 @@ import {
   MangaRenderingServiceSettingsPage,
   LlmSourceManagerPage,
   LlmSourceDetailPage,
+  LlmSourceModelsPage,
+  LlmModelPickerPage,
   TextTranslationPromptProfilesPage,
   TextTranslationPromptProfileDetailPage,
   SyncSettingsPage,
@@ -626,6 +628,16 @@ function IndexLlmSourceManagerRoute() {
 @Builder
 function IndexLlmSourceDetailRoute() {
   LlmSourceDetailPage()
+}
+
+@Builder
+function IndexLlmSourceModelsRoute() {
+  LlmSourceModelsPage()
+}
+
+@Builder
+function IndexLlmModelPickerRoute() {
+  LlmModelPickerPage()
 }
 
 @Builder
@@ -1357,6 +1369,8 @@ struct Index {
     'mangaRenderingServiceSettings': wrapBuilder<[]>(IndexMangaRenderingServiceSettingsRoute),
     'llmSourceManager': wrapBuilder<[]>(IndexLlmSourceManagerRoute),
     'llmSourceDetail': wrapBuilder<[]>(IndexLlmSourceDetailRoute),
+    'llmSourceModels': wrapBuilder<[]>(IndexLlmSourceModelsRoute),
+    'llmModelPicker': wrapBuilder<[]>(IndexLlmModelPickerRoute),
     'textTranslationPromptProfiles': wrapBuilder<[]>(IndexTextTranslationPromptProfilesRoute),
     'textTranslationPromptProfileDetail': wrapBuilder<[]>(IndexTextTranslationPromptProfileDetailRoute),
     'syncSettings': wrapBuilder<[]>(IndexSyncSettingsRoute),

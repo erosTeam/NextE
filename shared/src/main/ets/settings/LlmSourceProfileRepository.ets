@@ -150,22 +150,31 @@ export class LlmSourceProfileRepository {
     context: common.UIAbilityContext,
     binding: LlmConsumerBinding,
   ): Promise<void> {
-    const isolated: LlmConsumerBinding = binding.copy()
-    LlmSourceProfileContract.validateBinding(isolated)
+    let isolated: LlmConsumerBinding
+    try {
+      isolated = binding.copy()
+      LlmSourceProfileContract.validateBinding(isolated)
+    } catch (error) {
+      return Promise.reject(error as Error)
+    }
     return LlmSourceProfileRepository.scheduler.enqueue(async (): Promise<void> => {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
         StorageKeys.STORE_SETTINGS,
       )
       const profiles: LlmSourceProfile[] = LlmSourceProfileRepository.readProfiles(store)
-      if (isolated.configured() &&
+      if (isolated.sourceProfileId.length > 0 &&
         LlmSourceProfileRepository.indexOfProfile(profiles, isolated.sourceProfileId) < 0) {
         throw new Error('LLM source binding references a missing profile')
       }
       const keys: string[] = LlmSourceProfileRepository.bindingKeys(isolated.consumerId)
-      if (isolated.configured()) {
+      if (isolated.sourceProfileId.length > 0) {
         store.putSync(keys[0], isolated.sourceProfileId)
-        store.putSync(keys[1], isolated.modelId)
+        if (isolated.modelId.length === 0) {
+          store.deleteSync(keys[1])
+        } else {
+          store.putSync(keys[1], isolated.modelId)
+        }
         if (isolated.reasoningEffort.length === 0) {
           store.deleteSync(keys[2])
         } else {

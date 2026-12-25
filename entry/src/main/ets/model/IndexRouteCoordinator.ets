@@ -37,6 +37,8 @@ export type IndexDestinationFamily =
   'mangaRenderingServiceSettings' |
   'llmSourceManager' |
   'llmSourceDetail' |
+  'llmSourceModels' |
+  'llmModelPicker' |
   'textTranslationPromptProfiles' |
   'textTranslationPromptProfileDetail' |
   'syncSettings' |
@@ -89,6 +91,8 @@ export class IndexRouteCoordinator {
     'MangaRenderingServiceSettings': 'mangaRenderingServiceSettings',
     'LlmSourceManager': 'llmSourceManager',
     'LlmSourceDetail': 'llmSourceDetail',
+    'LlmSourceModels': 'llmSourceModels',
+    'LlmModelPicker': 'llmModelPicker',
     'TextTranslationPromptProfiles': 'textTranslationPromptProfiles',
     'TextTranslationPromptProfileDetail': 'textTranslationPromptProfileDetail',
     'SyncSettings': 'syncSettings',

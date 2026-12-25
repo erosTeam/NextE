@@ -8,6 +8,7 @@ import {
   LlmConsumerBinding,
   LlmSourceProfile,
 } from '../model/LlmSourceProfile'
+import { findLlmProviderPreset } from '../model/LlmProviderPresets'
 
 export const MAX_LLM_SOURCE_PROFILES: number = 16
 export const MAX_LLM_SOURCE_PROFILE_STORE_CHARS: number = 256 * 1024
@@ -30,13 +31,23 @@ export class LlmSourceProfileContract {
       !LlmSourceProfileContract.hasRequestCapability(profile)) {
       throw new Error('LLM source profile is invalid')
     }
+    if (!Array.isArray(profile.disabledModelIds) ||
+      profile.disabledModelIds.some((id: string): boolean => typeof id !== 'string' ||
+        !LlmSourceProfileContract.identifier(id, MAX_LLM_MODEL_ID_CHARS)) ||
+      new Set<string>(profile.disabledModelIds).size !== profile.disabledModelIds.length) {
+      throw new Error('Invalid disabled model IDs')
+    }
     if (profile.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
       if (!LlmSourceProfileContract.httpUrl(profile.baseUrl)) {
         throw new Error('LLM API source URL is invalid')
       }
+      if (profile.providerPresetId !== '' &&
+        findLlmProviderPreset(profile.providerPresetId)?.baseUrl !== profile.baseUrl) {
+        throw new Error('LLM preset source URL is invalid')
+      }
       return
     }
-    if (profile.baseUrl.length > 0) {
+    if (profile.baseUrl.length > 0 || profile.providerPresetId !== '') {
       throw new Error('LLM Codex source must not persist an override URL')
     }
   }
@@ -61,15 +72,16 @@ export class LlmSourceProfileContract {
     }
     const emptySource: boolean = binding.sourceProfileId.length === 0
     const emptyModel: boolean = binding.modelId.length === 0
-    if (emptySource && emptyModel) {
-      if (binding.reasoningEffort.length === 0) {
-        return
+    if (emptySource) {
+      if (!emptyModel || binding.reasoningEffort.length > 0) {
+        throw new Error('LLM consumer binding is incomplete')
       }
-      throw new Error('LLM consumer binding is incomplete')
+      return
     }
-    if (emptySource || emptyModel ||
-      !LlmSourceProfileContract.identifier(binding.sourceProfileId, MAX_LLM_SOURCE_ID_CHARS) ||
-      !LlmSourceProfileContract.identifier(binding.modelId, MAX_LLM_MODEL_ID_CHARS) ||
+    // Switching connection clears the old model and saves immediately, so a binding may hold a
+    // source profile without a model until the user picks one from the model row.
+    if (!LlmSourceProfileContract.identifier(binding.sourceProfileId, MAX_LLM_SOURCE_ID_CHARS) ||
+      (!emptyModel && !LlmSourceProfileContract.identifier(binding.modelId, MAX_LLM_MODEL_ID_CHARS)) ||
       !isLlmReasoningEffort(binding.reasoningEffort)) {
       throw new Error('LLM consumer binding is incomplete')
     }

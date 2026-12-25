@@ -57,6 +57,9 @@ export class BackupPreferencesAdapter {
     StorageKeys.LLM_SOURCE_CODEX_OAUTH_TOKENS,
     StorageKeys.LLM_SOURCE_MODEL_CATALOG_CACHE,
     StorageKeys.LLM_SOURCE_USAGE_CACHE,
+    StorageKeys.LLM_SOURCE_QUOTA_CACHE,
+    StorageKeys.LLM_PUBLIC_MODEL_ROUTES_CACHE,
+    StorageKeys.LLM_SOURCE_CHECK_HISTORY,
     StorageKeys.COMIC_TRANSLATION_TORII_CREDITS_CACHE,
     // Clipboard consent and its deduplication cursor are device-local. Restoring either on another
     // device could bypass that device's explicit opt-in flow or suppress a fresh clipboard value.

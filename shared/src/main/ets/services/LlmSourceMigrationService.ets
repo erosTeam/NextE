@@ -723,9 +723,9 @@ export class LlmSourceMigrationService {
       modelKey = StorageKeys.COMIC_TRANSLATION_LLM_MODEL
       reasoningEffortKey = StorageKeys.COMIC_TRANSLATION_LLM_REASONING_EFFORT
     }
-    if (binding.configured()) {
+    if (binding.sourceProfileId.length > 0) {
       store.putSync(sourceKey, binding.sourceProfileId)
-      store.putSync(modelKey, binding.modelId)
+      LlmSourceMigrationService.putOrDelete(store, modelKey, binding.modelId)
       LlmSourceMigrationService.putOrDelete(store, reasoningEffortKey, binding.reasoningEffort)
       return
     }

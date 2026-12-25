@@ -156,7 +156,9 @@ export class ReaderDisplayState {
 }
 
 export function connectReaderDisplay(): ReaderDisplayState {
-  return AppStorageV2.connect(ReaderDisplayState, 'nexte_settings:readerDisplay',
+  // Process-local ArkUI identity follows the valid-alias contract (68a4494d).
+  // Persisted preferences remain STORE_NAME / KEY_DISPLAY_SETTINGS above.
+  return AppStorageV2.connect(ReaderDisplayState, 'nexte_settings_readerDisplay',
     (): ReaderDisplayState => new ReaderDisplayState())!
 }
 

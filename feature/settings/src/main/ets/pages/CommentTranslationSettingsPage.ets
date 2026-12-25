@@ -8,7 +8,6 @@ import {
   CommentTranslationSettings,
   CommentTranslationSettingsSnapshot,
   CommentTranslationSettingsState,
-  ComicTranslationModelCatalogService,
   ConciseListRow,
   DiagnosticLogger,
   GroupedListSection,
@@ -20,40 +19,36 @@ import {
   LLM_REASONING_EFFORT_MINIMAL,
   LLM_REASONING_EFFORT_NONE,
   LLM_REASONING_EFFORT_XHIGH,
+  ListRowDivider,
   LlmConsumerBinding,
+  LlmModelRoutes,
   LlmSourceProfile,
   LlmSourceProfileRepository,
   LlmSourceProfilesState,
   SecondaryListScaffold,
   SettingsCheckedMenuItem,
+  TextTranslationPromptProfilesState,
   ThemeConstants,
-  ListRowDivider,
   connectCommentTranslationSettings,
-  connectTextTranslationPromptProfiles,
   connectLlmSourceProfiles,
   connectNavStack,
+  connectTextTranslationPromptProfiles,
   immersiveTitleBar,
-  TextTranslationPromptProfilesState,
   supportsCommentTranslation,
 } from 'shared'
+import { LlmModelPickerRouteParams } from './LlmProviderUiHelper'
 
 @ComponentV2
 export struct CommentTranslationSettingsPage {
   @Local private settings: CommentTranslationSettingsState = connectCommentTranslationSettings();
   @Local private llmSources: LlmSourceProfilesState = connectLlmSourceProfiles();
   @Local private promptProfiles: TextTranslationPromptProfilesState = connectTextTranslationPromptProfiles();
-  @Local private fetchingModels: boolean = false;
-  @Local private modelOptions: string[] = [];
-  @Local private selectedSourceId: string = '';
-  @Local private selectedModelId: string = '';
-  @Local private selectedReasoningEffort: string = '';
   @Local private cacheCount: number = 0;
   @Local private clearingCache: boolean = false;
   private scroller: Scroller = new Scroller();
   private stack: NavPathStack = connectNavStack().stack;
 
   aboutToAppear(): void {
-    this.restoreBinding()
     this.refreshCacheCount()
   }
 
@@ -107,6 +102,14 @@ export struct CommentTranslationSettingsPage {
       : $r('app.string.comment_translation_display_replace')
   }
 
+  private currentBinding(): LlmConsumerBinding {
+    return this.llmSources.commentBinding
+  }
+
+  private currentProfile(): LlmSourceProfile | null {
+    return this.llmSources.findById(this.currentBinding().sourceProfileId)
+  }
+
   private compatibleSources(): LlmSourceProfile[] {
     const profiles: LlmSourceProfile[] = []
     for (let index: number = 0; index < this.llmSources.profiles.length; index++) {
@@ -118,30 +121,32 @@ export struct CommentTranslationSettingsPage {
     return profiles
   }
 
-  private restoreBinding(): void {
-    const binding: LlmConsumerBinding = this.llmSources.commentBinding
-    const profile: LlmSourceProfile | null = this.llmSources.findById(binding.sourceProfileId)
-    if (profile === null || !supportsCommentTranslation(profile) || !binding.configured()) {
-      this.selectedSourceId = ''
-      this.selectedModelId = ''
-      this.selectedReasoningEffort = ''
-      return
-    }
-    this.selectedSourceId = binding.sourceProfileId
-    this.selectedModelId = binding.modelId
-    this.selectedReasoningEffort = binding.reasoningEffort
-  }
-
   private selectedSourceText(): ResourceStr {
-    const profile: LlmSourceProfile | null = this.llmSources.findById(this.selectedSourceId)
+    const profile: LlmSourceProfile | null = this.currentProfile()
     return profile === null
       ? $r('app.string.llm_binding_not_configured')
       : profile.displayName
   }
 
+  private bindingHint(): ResourceStr {
+    const binding: LlmConsumerBinding = this.currentBinding()
+    const profile: LlmSourceProfile | null = this.currentProfile()
+    if (profile === null) {
+      return $r('app.string.llm_pick_connection_first')
+    }
+    if (binding.modelId.length > 0 && profile.modelDisabled(binding.modelId)) {
+      return $r('app.string.llm_model_blocked')
+    }
+    if (!supportsCommentTranslation(profile, binding.modelId)) {
+      return $r('app.string.llm_no_model_api')
+    }
+    return ''
+  }
+
   private selectedModelText(): ResourceStr {
-    return this.selectedModelId.length > 0
-      ? this.selectedModelId
+    const modelId: string = this.currentBinding().modelId
+    return modelId.length > 0
+      ? modelId
       : $r('app.string.llm_binding_not_configured')
   }
 
@@ -158,83 +163,87 @@ export struct CommentTranslationSettingsPage {
     ]
   }
 
-  private reasoningEffortText(reasoningEffort: string = this.selectedReasoningEffort): ResourceStr {
+  private reasoningEffortText(reasoningEffort: string = this.currentBinding().reasoningEffort): ResourceStr {
     return reasoningEffort.length === 0
       ? $r('app.string.llm_reasoning_effort_model_default')
       : reasoningEffort
   }
 
-  private openSourceSelector(): void {
-    if (this.compatibleSources().length === 0) {
-      this.stack.pushPathByName('LlmSourceManager', null)
-      return
-    }
-  }
-
   private selectSource(sourceProfileId: string): void {
-    if (sourceProfileId === this.selectedSourceId) {
+    const current: LlmConsumerBinding = this.currentBinding()
+    if (sourceProfileId === current.sourceProfileId) {
       return
     }
-    this.selectedSourceId = sourceProfileId
-    this.selectedModelId = ''
-    this.modelOptions = []
-    // Publish source and model together only after the user picks a model.
-    this.fetchModels()
-  }
-
-  private fetchModels(openMenu?: () => void): void {
-    if (this.fetchingModels || this.selectedSourceId.length === 0) {
+    const next: LlmConsumerBinding = new LlmConsumerBinding()
+    next.consumerId = LLM_CONSUMER_COMMENT_TRANSLATION
+    next.sourceProfileId = sourceProfileId
+    next.modelId = ''
+    next.reasoningEffort = sourceProfileId.length > 0 ? current.reasoningEffort : ''
+    // Immediate save: clear model when switching connection (User Decision 2).
+    if (sourceProfileId.length === 0) {
+      LlmSourceProfileRepository.saveBinding(this.ctx(), next)
+        .catch((error: Error) => {
+          this.toast($r('app.string.llm_binding_save_failed', error.message))
+        })
       return
     }
-    this.fetchingModels = true
-    ComicTranslationModelCatalogService.fetchSource(this.ctx(), this.selectedSourceId)
-      .then((models: string[]) => {
-        this.modelOptions = models
-        if (models.length === 0) {
-          this.toast($r('app.string.comment_translation_models_empty'))
-          return
-        }
-        if (openMenu) {
-          openMenu()
-        }
-      })
-      .catch((error: Error) => {
-        DiagnosticLogger.warn('comment-translation', 'model_catalog_failed', error.message)
-        this.toast($r('app.string.comment_translation_models_failed', error.message))
-      })
-      .finally(() => {
-        this.fetchingModels = false
-      })
-  }
-
-  private selectModel(modelId: string): void {
-    const binding: LlmConsumerBinding = new LlmConsumerBinding()
-    binding.consumerId = LLM_CONSUMER_COMMENT_TRANSLATION
-    binding.sourceProfileId = this.selectedSourceId
-    binding.modelId = modelId
-    binding.reasoningEffort = this.selectedReasoningEffort
-    LlmSourceProfileRepository.saveBinding(this.ctx(), binding)
-      .then(() => {
-        this.selectedModelId = modelId
-      })
+    const profile: LlmSourceProfile | null = this.llmSources.findById(sourceProfileId)
+    if (profile === null) {
+      return
+    }
+    LlmSourceProfileRepository.saveBinding(this.ctx(), next)
       .catch((error: Error) => {
         this.toast($r('app.string.llm_binding_save_failed', error.message))
       })
+    this.openModelPickerFor(sourceProfileId, '')
+  }
+
+  private openModelPicker(): void {
+    const binding: LlmConsumerBinding = this.currentBinding()
+    if (binding.sourceProfileId.length === 0) {
+      this.stack.pushPathByName('LlmSourceManager', null)
+      return
+    }
+    this.openModelPickerFor(binding.sourceProfileId, binding.modelId)
+  }
+
+  private openModelPickerFor(sourceProfileId: string, selectedModelId: string): void {
+    const params: LlmModelPickerRouteParams = new LlmModelPickerRouteParams()
+    params.sourceProfileId = sourceProfileId
+    params.selectedModelId = selectedModelId
+    params.requireImage = false
+    params.commentMode = true
+    params.onSelect = (modelId: string) => {
+      const profile: LlmSourceProfile | null = this.llmSources.findById(sourceProfileId)
+      if (profile === null || !supportsCommentTranslation(profile, modelId)) {
+        this.toast($r('app.string.llm_no_model_api'))
+        return
+      }
+      if (!profile.providerPresetId && LlmModelRoutes.api(profile, modelId) !== 'chat') {
+        this.toast($r('app.string.llm_no_model_api'))
+        return
+      }
+      const next: LlmConsumerBinding = new LlmConsumerBinding()
+      next.consumerId = LLM_CONSUMER_COMMENT_TRANSLATION
+      next.sourceProfileId = sourceProfileId
+      next.modelId = modelId
+      next.reasoningEffort = this.currentBinding().reasoningEffort
+      LlmSourceProfileRepository.saveBinding(this.ctx(), next)
+        .catch((error: Error) => {
+          this.toast($r('app.string.llm_binding_save_failed', error.message))
+        })
+    }
+    this.stack.pushPathByName('LlmModelPicker', params)
   }
 
   private selectReasoningEffort(reasoningEffort: string): void {
-    if (this.selectedSourceId.length === 0 || this.selectedModelId.length === 0) {
+    const current: LlmConsumerBinding = this.currentBinding()
+    if (current.sourceProfileId.length === 0 || current.modelId.length === 0) {
       return
     }
-    const binding: LlmConsumerBinding = new LlmConsumerBinding()
-    binding.consumerId = LLM_CONSUMER_COMMENT_TRANSLATION
-    binding.sourceProfileId = this.selectedSourceId
-    binding.modelId = this.selectedModelId
-    binding.reasoningEffort = reasoningEffort
-    LlmSourceProfileRepository.saveBinding(this.ctx(), binding)
-      .then(() => {
-        this.selectedReasoningEffort = reasoningEffort
-      })
+    const next: LlmConsumerBinding = current.copy()
+    next.reasoningEffort = reasoningEffort
+    LlmSourceProfileRepository.saveBinding(this.ctx(), next)
       .catch((error: Error) => {
         this.toast($r('app.string.llm_binding_save_failed', error.message))
       })
@@ -257,10 +266,7 @@ export struct CommentTranslationSettingsPage {
     this.getUIContext().showAlertDialog({
       title: $r('app.string.comment_translation_clear_cache'),
       message: $r('app.string.comment_translation_clear_cache_confirm'),
-      primaryButton: {
-        value: $r('app.string.common_cancel'),
-        action: () => {},
-      },
+      primaryButton: { value: $r('app.string.common_cancel'), action: () => {} },
       secondaryButton: {
         value: $r('app.string.common_delete'),
         action: () => {
@@ -318,7 +324,7 @@ export struct CommentTranslationSettingsPage {
         (profile: LlmSourceProfile) => {
           SettingsCheckedMenuItem({
             label: profile.displayName,
-            selected: this.selectedSourceId === profile.sourceProfileId,
+            selected: this.currentBinding().sourceProfileId === profile.sourceProfileId,
             selectAction: () => {
               select(() => {
                 this.selectSource(profile.sourceProfileId)
@@ -332,27 +338,6 @@ export struct CommentTranslationSettingsPage {
   }
 
   @Builder
-  private ModelMenu(select: (action: () => void) => void) {
-    Menu() {
-      ForEach(
-        this.modelOptions,
-        (model: string) => {
-          SettingsCheckedMenuItem({
-            label: model,
-            selected: this.selectedModelId === model,
-            selectAction: () => {
-              select(() => {
-                this.selectModel(model)
-              })
-            },
-          })
-        },
-        (model: string) => model,
-      )
-    }
-  }
-
-  @Builder
   private ReasoningEffortMenu(select: (action: () => void) => void) {
     Menu() {
       ForEach(
@@ -360,7 +345,7 @@ export struct CommentTranslationSettingsPage {
         (reasoningEffort: string) => {
           SettingsCheckedMenuItem({
             label: this.reasoningEffortText(reasoningEffort),
-            selected: this.selectedReasoningEffort === reasoningEffort,
+            selected: this.currentBinding().reasoningEffort === reasoningEffort,
             selectAction: () => {
               select(() => {
                 this.selectReasoningEffort(reasoningEffort)
@@ -432,57 +417,76 @@ export struct CommentTranslationSettingsPage {
               },
             })
             ListRowDivider()
+            if (this.compatibleSources().length > 0) {
+              ConciseListRow({
+                title: $r('app.string.llm_binding_select_source'),
+                leadingIcon: $r('sys.symbol.link'),
+                trailingText: this.selectedSourceText(),
+                trailingDropdown: true,
+                dropdownMenuEnabled: true,
+                dropdownMenuBuilder: (select: (action: () => void) => void) => {
+                  this.SourceMenu(select)
+                },
+                isEnabled: this.settings.enabled && !this.settings.useGoogleOnly,
+              })
+            } else {
+              ConciseListRow({
+                title: $r('app.string.llm_binding_select_source'),
+                subtitle: this.llmSources.profiles.length > 0
+                  ? $r('app.string.llm_no_model_api')
+                  : $r('app.string.llm_sources_empty'),
+                leadingIcon: $r('sys.symbol.link'),
+                showChevron: true,
+                isEnabled: this.settings.enabled && !this.settings.useGoogleOnly,
+                action: () => {
+                  this.stack.pushPathByName('LlmSourceManager', null)
+                },
+              })
+            }
+            ListRowDivider()
+            if (this.currentProfile() !== null) {
+              ConciseListRow({
+                title: $r('app.string.llm_pick_model'),
+                subtitle: this.bindingHint(),
+                subtitleMaxLines: 2147483647,
+                leadingIcon: $r('sys.symbol.archivebox'),
+                trailingText: this.selectedModelText(),
+                showChevron: true,
+                isEnabled: this.settings.enabled && !this.settings.useGoogleOnly,
+                action: () => {
+                  this.openModelPicker()
+                },
+              })
+              ListRowDivider()
+              ConciseListRow({
+                title: $r('app.string.llm_reasoning_effort'),
+                leadingIcon: $r('sys.symbol.slider_horizontal_2_square'),
+                trailingText: this.reasoningEffortText(),
+                trailingDropdown: true,
+                dropdownMenuEnabled: true,
+                dropdownMenuBuilder: (select: (action: () => void) => void) => {
+                  this.ReasoningEffortMenu(select)
+                },
+                isEnabled: this.settings.enabled && !this.settings.useGoogleOnly &&
+                  this.currentBinding().modelId.length > 0,
+              })
+            } else {
+              ConciseListRow({
+                title: $r('app.string.llm_pick_model'),
+                leadingIcon: $r('sys.symbol.archivebox'),
+                trailingText: $r('app.string.llm_pick_connection_first'),
+                showChevron: false,
+                isEnabled: this.settings.enabled && !this.settings.useGoogleOnly,
+              })
+            }
+            ListRowDivider()
             ConciseListRow({
-              title: $r('app.string.llm_binding_source'),
-              subtitle: this.compatibleSources().length === 0
-                ? $r('app.string.llm_binding_no_compatible_source')
-                : $r('app.string.llm_binding_source_hint'),
-              leadingIcon: $r('sys.symbol.externaldrive'),
-              trailingText: this.selectedSourceText(),
-              trailingDropdown: this.compatibleSources().length > 0,
-              showChevron: this.compatibleSources().length === 0,
-              dropdownMenuEnabled: this.compatibleSources().length > 0,
-              dropdownMenuBuilder: (select: (action: () => void) => void) => {
-                this.SourceMenu(select)
-              },
-              isEnabled: this.settings.enabled && !this.settings.useGoogleOnly,
+              title: $r('app.string.llm_binding_manage_sources'),
+              leadingIcon: $r('sys.symbol.gearshape'),
+              showChevron: true,
               action: () => {
-                this.openSourceSelector()
+                this.stack.pushPathByName('LlmSourceManager', null)
               },
-            })
-            ListRowDivider()
-            ConciseListRow({
-              title: $r('app.string.llm_binding_model'),
-              subtitle: this.fetchingModels
-                ? $r('app.string.comment_translation_fetch_models_loading')
-                : $r('app.string.llm_binding_model_hint'),
-              leadingIcon: $r('sys.symbol.arrow_down_circle'),
-              trailingText: this.selectedModelText(),
-              trailingDropdown: true,
-              dropdownMenuEnabled: true,
-              dropdownMenuBuilder: (select: (action: () => void) => void) => {
-                this.ModelMenu(select)
-              },
-              dropdownMenuDeferredOpen: true,
-              dropdownMenuOpenAction: (openMenu: () => void) => {
-                this.fetchModels(openMenu)
-              },
-              isEnabled: this.settings.enabled && !this.settings.useGoogleOnly &&
-                this.selectedSourceId.length > 0 && !this.fetchingModels,
-            })
-            ListRowDivider()
-            ConciseListRow({
-              title: $r('app.string.llm_reasoning_effort'),
-              subtitle: $r('app.string.llm_reasoning_effort_hint'),
-              leadingIcon: $r('sys.symbol.textformat'),
-              trailingText: this.reasoningEffortText(),
-              trailingDropdown: true,
-              dropdownMenuEnabled: true,
-              dropdownMenuBuilder: (select: (action: () => void) => void) => {
-                this.ReasoningEffortMenu(select)
-              },
-              isEnabled: this.settings.enabled && !this.settings.useGoogleOnly &&
-                this.selectedSourceId.length > 0 && this.selectedModelId.length > 0,
             })
             ListRowDivider()
             ConciseListRow({

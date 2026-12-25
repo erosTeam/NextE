@@ -48,6 +48,26 @@ export class AppStrings {
     return locale
   }
 
+  static effectiveLocale(): string {
+    return connectLanguageState().effectiveLocale
+  }
+
+  static format(name: string, ...args: Object[]): string {
+    let text: string = AppStrings.get(name)
+    for (let i: number = 0; i < args.length; i++) {
+      const value: string = String(args[i])
+      text = text.replace(`{${i}}`, value)
+    }
+    let idx: number = 0
+    text = text.replace(/%[sd]/g, (): string => {
+      if (idx < args.length) {
+        return String(args[idx++])
+      }
+      return ''
+    })
+    return text
+  }
+
   static get(name: string): string {
     // Read the locale signal so labels assembled in a build() repaint on a language switch. The compare is
     // always false (length >= 0); it exists only to register the @Trace dependency.

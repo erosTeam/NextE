@@ -4678,19 +4678,19 @@
     },
     {
       "name": "comic_visual_route",
-      "value": "画像処理方式"
+      "value": "翻訳方法"
     },
     {
       "name": "comic_visual_route_local",
-      "value": "端末内処理"
+      "value": "端末で文字認識と写植"
     },
     {
       "name": "comic_visual_route_self_hosted",
-      "value": "セルフホスト"
+      "value": "Manga Translator UI"
     },
     {
       "name": "comic_visual_route_torii",
-      "value": "Torii クラウド画像"
+      "value": "Torii クラウド翻訳"
     },
     {
       "name": "comic_translation_multimodal_assist",
@@ -4698,11 +4698,11 @@
     },
     {
       "name": "comic_translation_multimodal_assist_notice",
-      "value": "オンではページ全体と文字領域の切り抜きを選択した LLM に送信し、オフでは OCR テキストとコンテキストのみを送信します。"
+      "value": "オンにすると元画像と文字部分の切り抜きを送信します。オフの場合は認識した文字と文脈だけを送信します。"
     },
     {
       "name": "comic_translation_multimodal_source_unsupported",
-      "value": "選択した LLM ソースは画像入力に対応していません。"
+      "value": "この接続は画像入力に対応していません"
     },
     {
       "name": "comic_visual_route_self_hosted_confirm_title",
@@ -4746,7 +4746,7 @@
     },
     {
       "name": "comic_local_detector_install_message",
-      "value": "約 79.0 MB をダウンロードします。"
+      "value": "約 79.0 MB をダウンロードします"
     },
     {
       "name": "comic_local_detector_install",
@@ -4766,7 +4766,7 @@
     },
     {
       "name": "comic_local_detector_remove_message",
-      "value": "端末内漫画翻訳はシステム OCR に戻ります。"
+      "value": "端末内漫画翻訳はシステム OCR に戻ります"
     },
     {
       "name": "comic_local_detector_remove",
@@ -4794,7 +4794,7 @@
     },
     {
       "name": "comic_torii_available_credits",
-      "value": "利用可能な Credits"
+      "value": "残りクレジット"
     },
     {
       "name": "comic_torii_notice_managed",
@@ -4806,7 +4806,7 @@
     },
     {
       "name": "comic_render_service_title",
-      "value": "セルフホスト"
+      "value": "Manga Translator UI"
     },
     {
       "name": "comic_render_service_configured",
@@ -4878,15 +4878,15 @@
     },
     {
       "name": "comic_render_service_check_hint",
-      "value": "漫画画像を送信せずに機能とログインを確認"
+      "value": "ログインと翻訳 API を確認"
     },
     {
       "name": "comic_render_service_check_running",
-      "value": "サービス機能とログインを確認中…"
+      "value": "接続を確認中…"
     },
     {
       "name": "comic_render_service_check_success",
-      "value": "必要なエクスポート・インポート機能を利用できます"
+      "value": "接続しました"
     },
     {
       "name": "comic_render_service_check_success_revision",
@@ -4894,7 +4894,7 @@
     },
     {
       "name": "comic_render_service_check_failed",
-      "value": "接続失敗: %s"
+      "value": "接続できません。サーバーのアドレスとログイン情報を確認してください"
     },
     {
       "name": "comic_render_service_session_expired",
@@ -4970,35 +4970,35 @@
     },
     {
       "name": "comic_translation_codex_experimental_hint",
-      "value": "これは第三者クライアントのデバイスコード方式と非公開 ChatGPT Codex バックエンドを再現するもので、公開 Platform API ではありません。エンドポイント、モデル権限、リスク制御は変更される可能性があります。OAuth 認証情報は端末内だけに保存され、バックアップや同期から除外されます。"
+      "value": "Codex ログインは試験機能です。認証情報は端末内にのみ保存されます"
     },
     {
       "name": "comic_translation_live_evaluation_title",
-      "value": "プロバイダー評価"
+      "value": "サンプル翻訳"
     },
     {
       "name": "comic_translation_live_evaluation_hint",
-      "value": "オリジナルサンプル 2 ページ · 実行前に確認"
+      "value": "内蔵サンプル 2 ページで試す"
     },
     {
       "name": "comic_translation_live_evaluation_running",
-      "value": "オリジナルサンプルを送信して評価中…"
+      "value": "サンプルを翻訳中…"
     },
     {
       "name": "comic_translation_live_evaluation_confirm",
-      "value": "内蔵のオリジナル 2 ページを現在のプロバイダーで評価しますか？利用枠を消費する場合があります。ギャラリーページは使用しません。"
+      "value": "内蔵サンプル 2 ページを翻訳しますか？クレジットを消費する場合があります"
     },
     {
       "name": "comic_translation_live_evaluation_start",
-      "value": "評価を開始"
+      "value": "サンプルを翻訳"
     },
     {
       "name": "comic_translation_live_evaluation_result",
-      "value": "%s ページ有効 · テキスト %s · %s · %s"
+      "value": "完了 %s ページ · 一致したテキスト領域 %s · %s · %s"
     },
     {
       "name": "comic_translation_live_evaluation_failed",
-      "value": "%s · %s ページ有効"
+      "value": "サンプル翻訳を中断しました（完了 %s ページ）"
     },
     {
       "name": "comic_translation_live_evaluation_passed",
@@ -5026,7 +5026,7 @@
     },
     {
       "name": "comic_torii_live_evaluation_result_title",
-      "value": "Torii 実測"
+      "value": "Torii のサンプル翻訳結果"
     },
     {
       "name": "comic_torii_live_evaluation_summary",
@@ -5042,7 +5042,7 @@
     },
     {
       "name": "comic_torii_live_evaluation_translated",
-      "value": "翻訳画像"
+      "value": "翻訳済みページ"
     },
     {
       "name": "reader_comic_translation_action",
@@ -5098,15 +5098,15 @@
     },
     {
       "name": "llm_sources_title",
-      "value": "LLM ソース"
+      "value": "モデル提供元"
     },
     {
       "name": "llm_sources_hint",
-      "value": "再利用できる API と Codex OAuth 接続を管理します"
+      "value": "API と Codex の接続を管理"
     },
     {
       "name": "llm_sources_empty",
-      "value": "LLM ソースがありません"
+      "value": "接続がありません"
     },
     {
       "name": "llm_sources_empty_hint",
@@ -5114,7 +5114,7 @@
     },
     {
       "name": "llm_source_add",
-      "value": "LLM ソースを追加"
+      "value": "接続を追加"
     },
     {
       "name": "llm_source_add_hint",
@@ -5142,7 +5142,7 @@
     },
     {
       "name": "llm_source_detail_title",
-      "value": "LLM ソース"
+      "value": "接続を編集"
     },
     {
       "name": "llm_source_missing",
@@ -5150,7 +5150,7 @@
     },
     {
       "name": "llm_source_name",
-      "value": "名前"
+      "value": "接続名"
     },
     {
       "name": "llm_source_name_hint",
@@ -5174,7 +5174,7 @@
     },
     {
       "name": "llm_source_support_manga",
-      "value": "漫画翻訳に使用"
+      "value": "画像入力に対応"
     },
     {
       "name": "llm_source_support_manga_hint",
@@ -5214,11 +5214,11 @@
     },
     {
       "name": "llm_source_codex_logout_confirm",
-      "value": "このソースの Codex ログインを端末から削除しますか？"
+      "value": "この接続の Codex ログイン情報を端末から削除しますか？"
     },
     {
       "name": "llm_source_delete",
-      "value": "LLM ソースを削除"
+      "value": "接続を削除"
     },
     {
       "name": "llm_source_delete_hint",
@@ -5226,11 +5226,11 @@
     },
     {
       "name": "llm_source_delete_confirm",
-      "value": "この LLM ソースを削除しますか？"
+      "value": "この接続を削除しますか？"
     },
     {
       "name": "llm_source_delete_referenced",
-      "value": "%s がこのソースを使用中です。削除後、その機能は未設定のままになります。"
+      "value": "%s はこの接続を使用しています。削除後に別の接続を選んでください。"
     },
     {
       "name": "llm_source_delete_failed",
@@ -5238,7 +5238,7 @@
     },
     {
       "name": "llm_binding_source",
-      "value": "LLM ソース"
+      "value": "接続"
     },
     {
       "name": "llm_binding_model",
@@ -5472,15 +5472,42 @@
       "name": "subtab_style_capsule",
       "value": "カプセル"
     },
-    {"name": "eh_app_profile_auto", "value": "NextE 専用設定を自動使用"},
-    {"name": "eh_app_profile_auto_hint", "value": "ログイン後、NextE 設定を選択または作成します。オフにすると他の設定を手動で使用できます。サイトの既定設定は変更しません。"},
-    {"name": "tag_info_copy", "value": "タグをコピー"},
-    {"name": "tag_info_copied", "value": "タグをコピーしました"},
-    {"name": "tag_info_copy_failed", "value": "タグをコピーできませんでした"},
-    {"name": "detail_remote_favorite_remove", "value": "リモートお気に入りを解除"},
-    {"name": "detail_remote_favorite_remove_confirm", "value": "このリモートお気に入りとメモを削除しますか？"},
-    {"name": "detail_remote_favorite_removed", "value": "リモートお気に入りを解除しました"},
-    {"name": "detail_remote_favorite_save_note", "value": "メモを保存"},
+    {
+      "name": "eh_app_profile_auto",
+      "value": "NextE 専用設定を自動使用"
+    },
+    {
+      "name": "eh_app_profile_auto_hint",
+      "value": "ログイン後、NextE 設定を選択または作成します。オフにすると他の設定を手動で使用できます。サイトの既定設定は変更しません。"
+    },
+    {
+      "name": "tag_info_copy",
+      "value": "タグをコピー"
+    },
+    {
+      "name": "tag_info_copied",
+      "value": "タグをコピーしました"
+    },
+    {
+      "name": "tag_info_copy_failed",
+      "value": "タグをコピーできませんでした"
+    },
+    {
+      "name": "detail_remote_favorite_remove",
+      "value": "リモートお気に入りを解除"
+    },
+    {
+      "name": "detail_remote_favorite_remove_confirm",
+      "value": "このリモートお気に入りとメモを削除しますか？"
+    },
+    {
+      "name": "detail_remote_favorite_removed",
+      "value": "リモートお気に入りを解除しました"
+    },
+    {
+      "name": "detail_remote_favorite_save_note",
+      "value": "メモを保存"
+    },
     {
       "name": "local_block_identity_member",
       "value": "ユーザー ID %s"
@@ -5565,55 +5592,202 @@
       "name": "comment_word_panel_preview",
       "value": "ブロック対象：%s"
     },
-    {"name": "reader_display_brightness_enabled", "value": "明るさを個別に調整"},
-    {"name": "reader_display_brightness", "value": "明るさ"},
-    {"name": "reader_display_filter_enabled", "value": "カラーフィルター"},
-    {"name": "reader_display_red", "value": "赤"},
-    {"name": "reader_display_green", "value": "緑"},
-    {"name": "reader_display_blue", "value": "青"},
-    {"name": "reader_display_alpha", "value": "不透明度"},
-    {"name": "reader_display_blend", "value": "合成モード"},
-    {"name": "reader_display_blend_default", "value": "標準"},
-    {"name": "reader_display_blend_multiply", "value": "乗算"},
-    {"name": "reader_display_blend_screen", "value": "スクリーン"},
-    {"name": "reader_display_blend_overlay", "value": "オーバーレイ"},
-    {"name": "reader_display_blend_lighten", "value": "比較（明）"},
-    {"name": "reader_display_blend_darken", "value": "比較（暗）"},
-    {"name": "reader_display_grayscale", "value": "グレースケール"},
-    {"name": "reader_display_inverted", "value": "色反転"},
-    {"name": "reader_display_hdr", "value": "自動HDR輝度"},
-    {"name": "reader_display_paper_texture", "value": "紙の質感"},
-    {"name": "reader_display_paper_fine", "value": "細かな紙目"},
-    {"name": "reader_display_paper_fiber", "value": "繊維紙"},
-    {"name": "reader_display_paper_newsprint", "value": "新聞紙"},
-    {"name": "reader_display_paper_cotton", "value": "白いコットン紙"},
-    {"name": "reader_display_paper_bamboo", "value": "竹パルプ紙"},
-    {"name": "reader_display_paper_aged", "value": "古書風の紙"},
-    {"name": "reader_display_paper_strength", "value": "強さ"},
-    {"name": "reader_settings_tab_mode", "value": "閲覧モード"},
-    {"name": "reader_settings_tab_general", "value": "一般"},
-    {"name": "reader_settings_tab_filters", "value": "フィルター"},
-    {"name": "settings_reader_super_resolution_quicksrnet_speed", "value": "高速 RGB 2 倍超解像"},
-    {"name": "settings_reader_super_resolution_comparison_2x", "value": "2倍拡大"},
-    {"name": "settings_reader_super_resolution_comparison_fast", "value": "特徴：低解像度のスキャン向けの中程度のノイズ除去。メリット：処理が速く、文字の縁が明瞭。デメリット：拡大後も網点が粗く見えることがあります。"},
-    {"name": "settings_reader_super_resolution_comparison_cunet2", "value": "特徴：セリフや線画向けの強めのノイズ除去。メリット：文字の縁や線がくっきりする。デメリット：密な網点がぼやけることがあります。"},
-    {"name": "settings_reader_super_resolution_comparison_cugan_se", "value": "特徴：スキャン線画向けのSEノイズ除去なし版。メリット：輪郭が見やすい。デメリット：細かい網点が薄くなることがあります。"},
-    {"name": "settings_reader_super_resolution_comparison_cugan_pro", "value": "特徴：ハッチングのある漫画向けのProノイズ除去なし版。メリット：比較したページではNoseより背景の斜線が残る。デメリット：細かい網点は消えることがあります。"},
-    {"name": "settings_reader_super_resolution_comparison_cugan_nose", "value": "特徴：平滑化が強めのNoseノイズ除去なし版。メリット：背景のざらつきを抑える。デメリット：細い背景線が消え、密な網点が均一な灰色になることがあります。"},
-    {"name": "settings_reader_super_resolution_comparison_mangajanai8", "value": "特徴：小画面での白黒漫画向け。自動モードとNPUが必要。メリット：12ブロック版より高速。デメリット：細かい網点がぼやけ、小さい文字が崩れたりカラーが失われたりすることがあります。 原作 the-database · CC BY-NC-SA 4.0"},
-    {"name": "settings_reader_super_resolution_comparison_mangajanai12", "value": "特徴：白黒漫画向け。自動モードとNPUが必要。メリット：印刷の網点を再現。デメリット：カラーが失われたり、筆跡や紙目が網点に変わったりすることがあります。 原作 the-database · CC BY-NC-SA 4.0"},
-    {"name": "settings_reader_super_resolution_quicksrnet_details", "value": "特徴：セリフやイラストの線画向け。メリット：拡大が速く、文字の輪郭が明瞭。デメリット：文字の縁がざらつき、細かい網点が消えることがあります。"},
-    {"name": "settings_reader_super_resolution_input_percent", "value": "モデル入力の縮小率"},
-    {"name": "settings_reader_super_resolution_input_percent_hint", "value": "100% は原寸です。自動では、表示中の1ページの幅を超える画像だけを入力前に縮小します。縮小すると処理は速くなりますが、細線や網点がぼやける場合があります。"},
-    {"name": "settings_reader_super_resolution_input_auto", "value": "自動（画面に合わせる）"},
-    {"name": "reader_series_override_reset", "value": "全体設定に従う"},
-    {"name": "reader_settings_tab_favorites", "value": "よく使う項目"},
-    {"name": "reader_settings_favorites_empty", "value": "設定項目を長押しして追加できます"},
-    {"name": "reader_setting_favorite_added", "value": "よく使う項目に追加しました"},
-    {"name": "reader_setting_favorite_removed", "value": "よく使う項目から外しました"},
-    {"name": "reader_setting_favorite_save_failed", "value": "よく使う項目を保存できませんでした"},
-    {"name": "reader_series_override_different", "value": "この作品の個別設定を解除し、全体の既定値を使用します"},
-    {"name": "reader_series_override_inherited", "value": "この作品は全体の既定値を使用しています"},
+    {
+      "name": "reader_display_brightness_enabled",
+      "value": "明るさを個別に調整"
+    },
+    {
+      "name": "reader_display_brightness",
+      "value": "明るさ"
+    },
+    {
+      "name": "reader_display_filter_enabled",
+      "value": "カラーフィルター"
+    },
+    {
+      "name": "reader_display_red",
+      "value": "赤"
+    },
+    {
+      "name": "reader_display_green",
+      "value": "緑"
+    },
+    {
+      "name": "reader_display_blue",
+      "value": "青"
+    },
+    {
+      "name": "reader_display_alpha",
+      "value": "不透明度"
+    },
+    {
+      "name": "reader_display_blend",
+      "value": "合成モード"
+    },
+    {
+      "name": "reader_display_blend_default",
+      "value": "標準"
+    },
+    {
+      "name": "reader_display_blend_multiply",
+      "value": "乗算"
+    },
+    {
+      "name": "reader_display_blend_screen",
+      "value": "スクリーン"
+    },
+    {
+      "name": "reader_display_blend_overlay",
+      "value": "オーバーレイ"
+    },
+    {
+      "name": "reader_display_blend_lighten",
+      "value": "比較（明）"
+    },
+    {
+      "name": "reader_display_blend_darken",
+      "value": "比較（暗）"
+    },
+    {
+      "name": "reader_display_grayscale",
+      "value": "グレースケール"
+    },
+    {
+      "name": "reader_display_inverted",
+      "value": "色反転"
+    },
+    {
+      "name": "reader_display_hdr",
+      "value": "自動HDR輝度"
+    },
+    {
+      "name": "reader_display_paper_texture",
+      "value": "紙の質感"
+    },
+    {
+      "name": "reader_display_paper_fine",
+      "value": "細かな紙目"
+    },
+    {
+      "name": "reader_display_paper_fiber",
+      "value": "繊維紙"
+    },
+    {
+      "name": "reader_display_paper_newsprint",
+      "value": "新聞紙"
+    },
+    {
+      "name": "reader_display_paper_cotton",
+      "value": "白いコットン紙"
+    },
+    {
+      "name": "reader_display_paper_bamboo",
+      "value": "竹パルプ紙"
+    },
+    {
+      "name": "reader_display_paper_aged",
+      "value": "古書風の紙"
+    },
+    {
+      "name": "reader_display_paper_strength",
+      "value": "強さ"
+    },
+    {
+      "name": "reader_settings_tab_mode",
+      "value": "閲覧モード"
+    },
+    {
+      "name": "reader_settings_tab_general",
+      "value": "一般"
+    },
+    {
+      "name": "reader_settings_tab_filters",
+      "value": "フィルター"
+    },
+    {
+      "name": "settings_reader_super_resolution_quicksrnet_speed",
+      "value": "高速 RGB 2 倍超解像"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_2x",
+      "value": "2倍拡大"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_fast",
+      "value": "特徴：低解像度のスキャン向けの中程度のノイズ除去。メリット：処理が速く、文字の縁が明瞭。デメリット：拡大後も網点が粗く見えることがあります。"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cunet2",
+      "value": "特徴：セリフや線画向けの強めのノイズ除去。メリット：文字の縁や線がくっきりする。デメリット：密な網点がぼやけることがあります。"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cugan_se",
+      "value": "特徴：スキャン線画向けのSEノイズ除去なし版。メリット：輪郭が見やすい。デメリット：細かい網点が薄くなることがあります。"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cugan_pro",
+      "value": "特徴：ハッチングのある漫画向けのProノイズ除去なし版。メリット：比較したページではNoseより背景の斜線が残る。デメリット：細かい網点は消えることがあります。"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cugan_nose",
+      "value": "特徴：平滑化が強めのNoseノイズ除去なし版。メリット：背景のざらつきを抑える。デメリット：細い背景線が消え、密な網点が均一な灰色になることがあります。"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_mangajanai8",
+      "value": "特徴：小画面での白黒漫画向け。自動モードとNPUが必要。メリット：12ブロック版より高速。デメリット：細かい網点がぼやけ、小さい文字が崩れたりカラーが失われたりすることがあります。 原作 the-database · CC BY-NC-SA 4.0"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_mangajanai12",
+      "value": "特徴：白黒漫画向け。自動モードとNPUが必要。メリット：印刷の網点を再現。デメリット：カラーが失われたり、筆跡や紙目が網点に変わったりすることがあります。 原作 the-database · CC BY-NC-SA 4.0"
+    },
+    {
+      "name": "settings_reader_super_resolution_quicksrnet_details",
+      "value": "特徴：セリフやイラストの線画向け。メリット：拡大が速く、文字の輪郭が明瞭。デメリット：文字の縁がざらつき、細かい網点が消えることがあります。"
+    },
+    {
+      "name": "settings_reader_super_resolution_input_percent",
+      "value": "モデル入力の縮小率"
+    },
+    {
+      "name": "settings_reader_super_resolution_input_percent_hint",
+      "value": "100% は原寸です。自動では、表示中の1ページの幅を超える画像だけを入力前に縮小します。縮小すると処理は速くなりますが、細線や網点がぼやける場合があります。"
+    },
+    {
+      "name": "settings_reader_super_resolution_input_auto",
+      "value": "自動（画面に合わせる）"
+    },
+    {
+      "name": "reader_series_override_reset",
+      "value": "全体設定に従う"
+    },
+    {
+      "name": "reader_settings_tab_favorites",
+      "value": "よく使う項目"
+    },
+    {
+      "name": "reader_settings_favorites_empty",
+      "value": "設定項目を長押しして追加できます"
+    },
+    {
+      "name": "reader_setting_favorite_added",
+      "value": "よく使う項目に追加しました"
+    },
+    {
+      "name": "reader_setting_favorite_removed",
+      "value": "よく使う項目から外しました"
+    },
+    {
+      "name": "reader_setting_favorite_save_failed",
+      "value": "よく使う項目を保存できませんでした"
+    },
+    {
+      "name": "reader_series_override_different",
+      "value": "この作品の個別設定を解除し、全体の既定値を使用します"
+    },
+    {
+      "name": "reader_series_override_inherited",
+      "value": "この作品は全体の既定値を使用しています"
+    },
     {
       "name": "settings_reader_tap_zone_menu_only",
       "value": "メニューのみ"
@@ -5657,6 +5831,518 @@
     {
       "name": "reader_continuation_unavailable",
       "value": "このデバイスではギャラリーを開けませんでした。"
+    },
+    {
+      "name": "comic_koharu_token",
+      "value": "Bearer トークン（任意、HTTPS 必須）"
+    },
+    {
+      "name": "comic_visual_route_koharu",
+      "value": "Koharu"
+    },
+    {
+      "name": "common_close",
+      "value": "閉じる"
+    },
+    {
+      "name": "llm_check_account",
+      "value": "ログイン状態を確認しました"
+    },
+    {
+      "name": "llm_check_action",
+      "value": "接続テスト"
+    },
+    {
+      "name": "llm_check_again",
+      "value": "再確認"
+    },
+    {
+      "name": "llm_check_auth",
+      "value": "認証失敗。キーとプロバイダーを確認してください"
+    },
+    {
+      "name": "llm_check_balance",
+      "value": "利用枠が不足しています"
+    },
+    {
+      "name": "llm_check_catalog",
+      "value": "モデル一覧を取得しました"
+    },
+    {
+      "name": "llm_check_denied",
+      "value": "アクセス拒否。権限を確認してください"
+    },
+    {
+      "name": "llm_check_directory",
+      "value": "モデル一覧を取得"
+    },
+    {
+      "name": "llm_check_empty",
+      "value": "有効なテキスト応答がありません"
+    },
+    {
+      "name": "llm_check_invalid",
+      "value": "URL、プロトコル、モデル ID を確認してください"
+    },
+    {
+      "name": "llm_check_key",
+      "value": "API キーを確認"
+    },
+    {
+      "name": "llm_check_last",
+      "value": "前回のテスト"
+    },
+    {
+      "name": "llm_check_login",
+      "value": "ログイン状態を確認できませんでした"
+    },
+    {
+      "name": "llm_check_low",
+      "value": "キーは有効です。残高不足です"
+    },
+    {
+      "name": "llm_check_manual",
+      "value": "「利用可能なモデル」でテストしてください"
+    },
+    {
+      "name": "llm_check_missing",
+      "value": "API キーを入力してください"
+    },
+    {
+      "name": "llm_check_model",
+      "value": "モデル応答あり"
+    },
+    {
+      "name": "llm_check_network",
+      "value": "接続失敗またはタイムアウト。ネットワークと URL を確認してください"
+    },
+    {
+      "name": "llm_check_pending",
+      "value": "未テスト"
+    },
+    {
+      "name": "llm_check_prompt",
+      "value": "%s に「Reply only with OK.」を 1 回送信します。料金が発生する場合があります。漫画の内容は送信しません。"
+    },
+    {
+      "name": "llm_check_public",
+      "value": "モデル一覧を取得しました。キーは未確認です"
+    },
+    {
+      "name": "llm_check_rate",
+      "value": "利用制限中。時間を置くか利用枠を確認してください"
+    },
+    {
+      "name": "llm_check_rejected",
+      "value": "リクエスト拒否。API 設定を確認してください"
+    },
+    {
+      "name": "llm_check_route",
+      "value": "接続先またはモデルが無効です。URL とモデル ID を確認してください"
+    },
+    {
+      "name": "llm_check_server",
+      "value": "サービスを利用できません。後でお試しください"
+    },
+    {
+      "name": "llm_check_trial",
+      "value": "モデルをテスト"
+    },
+    {
+      "name": "llm_check_unexpected",
+      "value": "応答形式が不正です。キーは未確認です"
+    },
+    {
+      "name": "llm_check_verified",
+      "value": "API キーを確認しました"
+    },
+    {
+      "name": "llm_manual_id",
+      "value": "モデル ID を入力してください"
+    },
+    {
+      "name": "llm_model_available",
+      "value": "利用可能なモデル"
+    },
+    {
+      "name": "llm_model_blocked",
+      "value": "モデルは無効です"
+    },
+    {
+      "name": "llm_model_disable_id",
+      "value": "この ID を無効化"
+    },
+    {
+      "name": "llm_model_search",
+      "value": "モデル ID を検索または入力"
+    },
+    {
+      "name": "llm_no_model_api",
+      "value": "対応する API がありません"
+    },
+    {
+      "name": "llm_no_vision_models",
+      "value": "画像対応モデルを選ぶか、画像補助をオフにしてください"
+    },
+    {
+      "name": "llm_provider_choose",
+      "value": "プロバイダーを選択"
+    },
+    {
+      "name": "llm_provider_direct",
+      "value": "モデル提供元"
+    },
+    {
+      "name": "llm_provider_gateways",
+      "value": "ゲートウェイ"
+    },
+    {
+      "name": "llm_provider_glm_cn",
+      "value": "智譜 GLM"
+    },
+    {
+      "name": "llm_provider_label",
+      "value": "プロバイダー"
+    },
+    {
+      "name": "llm_provider_search",
+      "value": "プロバイダーを検索"
+    },
+    {
+      "name": "llm_provider_zai",
+      "value": "Z.ai"
+    },
+    {
+      "name": "llm_quota_5h",
+      "value": "5 時間"
+    },
+    {
+      "name": "llm_quota_action",
+      "value": "残高と使用量"
+    },
+    {
+      "name": "llm_quota_balance",
+      "value": "利用可能残高"
+    },
+    {
+      "name": "llm_quota_cached",
+      "value": "前回取得した値 · %s"
+    },
+    {
+      "name": "llm_quota_cash",
+      "value": "現金残高"
+    },
+    {
+      "name": "llm_quota_days",
+      "value": "%s 日"
+    },
+    {
+      "name": "llm_quota_due",
+      "value": "リセット時刻を過ぎました。更新待ち"
+    },
+    {
+      "name": "llm_quota_free",
+      "value": "無料クレジット"
+    },
+    {
+      "name": "llm_quota_gift",
+      "value": "ボーナス"
+    },
+    {
+      "name": "llm_quota_hours",
+      "value": "%s 時間"
+    },
+    {
+      "name": "llm_quota_key",
+      "value": "キー残高"
+    },
+    {
+      "name": "llm_quota_mcp",
+      "value": "MCP"
+    },
+    {
+      "name": "llm_quota_minutes",
+      "value": "%s 分"
+    },
+    {
+      "name": "llm_quota_month",
+      "value": "今月"
+    },
+    {
+      "name": "llm_quota_monthly",
+      "value": "月間クレジット"
+    },
+    {
+      "name": "llm_quota_plan",
+      "value": "プラン"
+    },
+    {
+      "name": "llm_quota_purchased",
+      "value": "購入クレジット"
+    },
+    {
+      "name": "llm_quota_refresh",
+      "value": "更新"
+    },
+    {
+      "name": "llm_quota_refreshing",
+      "value": "更新中"
+    },
+    {
+      "name": "llm_quota_reset",
+      "value": "%s後にリセット"
+    },
+    {
+      "name": "llm_quota_soon",
+      "value": "1 分以内にリセット"
+    },
+    {
+      "name": "llm_quota_spent",
+      "value": "キー使用額"
+    },
+    {
+      "name": "llm_quota_unavailable",
+      "value": "残高や使用量を取得できません"
+    },
+    {
+      "name": "llm_quota_updated",
+      "value": "更新日時 %s"
+    },
+    {
+      "name": "llm_quota_used",
+      "value": "使用済み %s"
+    },
+    {
+      "name": "llm_quota_voucher",
+      "value": "クーポン"
+    },
+    {
+      "name": "llm_quota_week",
+      "value": "今週"
+    },
+    {
+      "name": "llm_source_custom",
+      "value": "カスタム"
+    },
+    {
+      "name": "llm_supported_apis",
+      "value": "対応 API"
+    },
+    {
+      "name": "reader_translation_model_catalog_failed",
+      "value": "モデルの取得に失敗しました"
+    },
+    {
+      "name": "comic_koharu_url",
+      "value": "サーバー URL"
+    },
+    {
+      "name": "comic_koharu_token_hint",
+      "value": "任意の Bearer トークン（HTTPS 必須）"
+    },
+    {
+      "name": "comic_translation_configurations",
+      "value": "翻訳プロファイル"
+    },
+    {
+      "name": "comic_translation_configuration_use",
+      "value": "現在の設定"
+    },
+    {
+      "name": "comic_translation_configuration_use_hint",
+      "value": "変更はすぐに反映されます"
+    },
+    {
+      "name": "comic_translation_configuration_default",
+      "value": "既定のプロファイル"
+    },
+    {
+      "name": "comic_translation_configuration_add",
+      "value": "新規プロファイル"
+    },
+    {
+      "name": "comic_translation_configuration_rename",
+      "value": "名前を変更"
+    },
+    {
+      "name": "comic_translation_configuration_delete",
+      "value": "このプロファイルを削除"
+    },
+    {
+      "name": "comic_translation_configuration_delete_message",
+      "value": "「%s」を削除しますか？"
+    },
+    {
+      "name": "comic_translation_configuration_name",
+      "value": "プロファイル名"
+    },
+    {
+      "name": "llm_disabled_test",
+      "value": "この接続では無効です"
+    },
+    {
+      "name": "llm_quota_cached_error_prefix",
+      "value": "%s · 前回更新"
+    },
+    {
+      "name": "llm_quota_error_unavailable",
+      "value": "更新失敗"
+    },
+    {
+      "name": "llm_quota_error_auth",
+      "value": "認証失敗"
+    },
+    {
+      "name": "llm_quota_error_rate",
+      "value": "レート制限"
+    },
+    {
+      "name": "llm_quota_error_denied",
+      "value": "権限なし"
+    },
+    {
+      "name": "reader_translation_language_auto",
+      "value": "自動で検出"
+    },
+    {
+      "name": "reader_translation_language_de",
+      "value": "Deutsch"
+    },
+    {
+      "name": "reader_translation_language_en",
+      "value": "English"
+    },
+    {
+      "name": "reader_translation_language_es",
+      "value": "Español"
+    },
+    {
+      "name": "reader_translation_language_fr",
+      "value": "Français"
+    },
+    {
+      "name": "reader_translation_language_ja",
+      "value": "日本語"
+    },
+    {
+      "name": "reader_translation_language_ko",
+      "value": "한국어"
+    },
+    {
+      "name": "reader_translation_language_pt",
+      "value": "Português"
+    },
+    {
+      "name": "reader_translation_language_ru",
+      "value": "Русский"
+    },
+    {
+      "name": "reader_translation_language_zh_CN",
+      "value": "簡体中文"
+    },
+    {
+      "name": "reader_translation_language_zh_TW",
+      "value": "繁體中文"
+    },
+    {
+      "name": "reader_translation_model_download_failed",
+      "value": "マジックモデルのダウンロードに失敗しました"
+    },
+    {
+      "name": "reader_translation_settings_load_failed",
+      "value": "翻訳設定の読み込みに失敗しました"
+    },
+    {
+      "name": "reader_translation_settings_save_failed",
+      "value": "翻訳設定の保存に失敗しました"
+    },
+    {
+      "name": "reader_translation_source_language",
+      "value": "元言語"
+    },
+    {
+      "name": "reader_translation_target_language",
+      "value": "対象言語"
+    },
+    {
+      "name": "comic_translation_group_language",
+      "value": "翻訳と言語"
+    },
+    {
+      "name": "comic_translation_configuration_saving",
+      "value": "翻訳設定を保存中…"
+    },
+    {
+      "name": "comic_translation_evaluation_save_and_run",
+      "value": "保存して試訳"
+    },
+    {
+      "name": "comic_translation_configurations_changed",
+      "value": "別の設定画面で変更されました。設定を開き直してください"
+    },
+    {
+      "name": "comic_render_service_guide_title",
+      "value": "導入ガイド"
+    },
+    {
+      "name": "comic_render_service_guide_online",
+      "value": "オンライン版を開く"
+    },
+    {
+      "name": "comic_koharu_guide",
+      "value": "導入ガイド"
+    },
+    {
+      "name": "comic_koharu_guide_hint",
+      "value": "モデルはサーバー側で設定"
+    },
+    {
+      "name": "comic_koharu_check_hint",
+      "value": "翻訳 API を確認"
+    },
+    {
+      "name": "comic_koharu_checking",
+      "value": "接続を確認中…"
+    },
+    {
+      "name": "comic_koharu_check_success",
+      "value": "接続しました"
+    },
+    {
+      "name": "comic_render_service_guide",
+      "value": "導入ガイド"
+    },
+    {
+      "name": "comic_render_service_guide_hint",
+      "value": "モデルはサーバー側で設定"
+    },
+    {
+      "name": "comic_render_service_guide_failed",
+      "value": "導入ガイドを開けませんでした"
+    },
+    {
+      "name": "comic_torii_credits_failed",
+      "value": "クレジットの再取得に失敗しました"
+    },
+    {
+      "name": "llm_binding_select_source",
+      "value": "接続を選択"
+    },
+    {
+      "name": "llm_binding_manage_sources",
+      "value": "接続を管理"
+    },
+    {
+      "name": "llm_translation_model",
+      "value": "翻訳モデル"
+    },
+    {
+      "name": "llm_pick_model",
+      "value": "モデルを選択"
+    },
+    {
+      "name": "llm_pick_connection_first",
+      "value": "先に接続を選択"
     }
   ]
 }
