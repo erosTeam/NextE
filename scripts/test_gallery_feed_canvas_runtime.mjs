@@ -1502,6 +1502,90 @@ test('a caption or gutter under the focus cannot move an unchanged plane',()=>{
   }
 })
 
+test('adaptive list reserves the full caption before settling and during a fling',async()=>{
+  const {c,feed,list,runtime,step,settle}=fixture('list')
+  // 201 Non-H R134p, layout_cand_list: four consecutive measured captions.
+  // 4426022 has a 154px title and 360px of chips in a 1192px wide card.
+  const heights=new Map([['4426134',560],['4426116',648],['4426022',828],['4425755',648]])
+  feed.replace([...heights.keys()].map(gid=>({gid,title:()=>'',simpleTags:[],favNote:''})))
+  c.scrollY=runtime.y=0
+  c.reloaded()
+  runtime.natural=(input,bounds)=>{
+    assert.equal(input.mode,'list')
+    close(bounds.minSize.width,1192*2/3)
+    return {width:bounds.minSize.width,height:heights.get(input.gallery.gid)}
+  }
+  const tall=()=>c.plane.boxes.get('4426022')
+  const check=(height)=>{
+    close(tall().height*3.5,height)
+    close(tall().coverHeight*3.5,height)
+    close((c.plane.boxes.get('4425755').y-tall().y)*3.5,height+28)
+  }
+  check(714)
+  list.fixedHeight=false
+  c.changed()
+  const row=c.cells.find(v=>v.id==='4426022')
+  assert.ok(row.rig.maxCoverH*3.5>=828-1e-6,'cover reserve at launch: '+row.rig.maxCoverH*3.5)
+  step()
+  check(828)
+  settle()
+  const writes=[]
+  c.scroller.scrollTo=o=>writes.push(o.yOffset)
+  c.scrolling=true
+  for(const h of [648,828]){
+    heights.set('4426022',h)
+    c.recordLive(row.measureKey,h/3.5)
+    await Promise.resolve()
+    check(h)
+    close(row.box.height*3.5,h)
+  }
+  c.scrollStopped()
+  await Promise.resolve()
+  check(828)
+  assert.deepEqual(writes,[])
+  // A page append can make the row visible before any live callback.
+  const rows=[...feed.rows.values()]
+  feed.replace([])
+  c.reloaded()
+  feed.replace(rows.slice(0,2))
+  c.reloaded()
+  c.scrolling=true
+  feed.replace(rows)
+  c.reloaded()
+  check(828)
+  close(c.plane.boxes.get('4426134').height*3.5,560)
+  c.scrollStopped()
+  assert.deepEqual(writes,[])
+  // On 201 the live Row of a prefetched item reported the parent's
+  // 560px ceiling, even with its footer 420px below the card (4429116).
+  feed.replace([])
+  c.reloaded()
+  c.viewportHeight=1450/3.5
+  heights.set('4429116',1008)
+  feed.replace([...rows.slice(0,2),{...rows[2],gid:'4429116'},rows[3]])
+  c.reloaded()
+  settle()
+  const prefetched=c.cells.find(v=>v.id==='4429116')
+  assert.ok(prefetched.box.y>c.viewportHeight)
+  c.scrolling=true
+  c.recordLive(prefetched.measureKey,159.89268275669642)
+  await Promise.resolve()
+  close(prefetched.box.height*3.5,1008)
+  close((c.plane.boxes.get('4425755').y-prefetched.box.y)*3.5,1036)
+  // A delayed, pixel-rounded callback from the old parent must not shrink it.
+  c.recordLive(prefetched.measureKey,559/3.5)
+  await Promise.resolve()
+  close(prefetched.box.height*3.5,1008)
+  // Same id and same constrained height after the tag text changes.
+  feed.rows.get('4429116').simpleTags=[{text:'LoveLive!Days'}]
+  heights.set('4429116',828)
+  c.recordLive(prefetched.measureKey,1008/3.5)
+  await Promise.resolve()
+  close(prefetched.box.height*3.5,828)
+  assert.deepEqual(writes,[])
+  c.scrollStopped()
+})
+
 test('fling maintains native ownership through caption batches and a page append',async()=>{
   const {c,runtime,feed,settle}=fixture('waterfall')
   const writes=[]

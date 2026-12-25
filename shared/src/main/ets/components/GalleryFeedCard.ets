@@ -139,15 +139,15 @@ function captionPositions(node: FrameNode, x: number, y: number, parts: Map<stri
   }
 }
 
-export function measureFeedCaption(ui: UIContext, cell: FeedCell, gallery: EhGallery,
+export function measureFeedCaption(ui: UIContext, box: FeedBox, gallery: EhGallery,
   tagSig: UserTagSignal, tagTranslation: TagTranslationSettingsState,
   parts?: Map<string, CaptionField>): number {
-  const width = ui.vp2px(cell.measureWidth)
-  const input: CaptionInput = { key: parts ? 'feed-probe' : '', gallery: gallery, width: cell.targetWidth,
+  const width = ui.vp2px(box.width - box.textX)
+  const input: CaptionInput = { key: parts ? 'feed-probe' : '', gallery: gallery, width: box.width,
     tagSig: tagSig, tagTranslation: tagTranslation }
   const node = new BuilderNode<[CaptionInput]>(ui)
   try {
-    if ((parts ? cell.mode : cell.incoming) === ListMode.LIST) {
+    if (box.mode === ListMode.LIST) {
       node.build(wrapBuilder<[CaptionInput]>(detachedListCaption), input)
     } else {
       node.build(wrapBuilder<[CaptionInput]>(detachedWaterfallCaption), input)
