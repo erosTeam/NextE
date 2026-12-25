@@ -7,6 +7,7 @@ import {
   LlmConsumerBinding,
   LlmSourceProfile,
   LlmSourceResolution,
+  allowsKeylessLlmSource,
   supportsCommentTranslation,
   supportsMangaTranslation,
 } from '../model/LlmSourceProfile'
@@ -47,7 +48,10 @@ export class LlmSourceRuntimeResolver {
       LLM_CONSUMER_COMMENT_TRANSLATION,
     )
     const profile: LlmSourceProfile = LlmSourceRuntimeResolver.profile(config.sourceProfileId)
-    if (!supportsCommentTranslation(profile)) {
+    if (profile.modelDisabled(config.modelId)) {
+      throw new Error('Selected LLM model is disabled')
+    }
+    if (!supportsCommentTranslation(profile, config.modelId)) {
       throw new Error('Selected LLM source does not support comment translation')
     }
     return config
@@ -62,7 +66,10 @@ export class LlmSourceRuntimeResolver {
       LLM_CONSUMER_MANGA_TRANSLATION,
     )
     const profile: LlmSourceProfile = LlmSourceRuntimeResolver.profile(config.sourceProfileId)
-    if (!supportsMangaTranslation(profile, requireImageInput)) {
+    if (profile.modelDisabled(config.modelId)) {
+      throw new Error('Selected LLM model is disabled')
+    }
+    if (!supportsMangaTranslation(profile, requireImageInput, config.modelId)) {
       throw new Error('Selected LLM source does not support manga translation')
     }
     return config
@@ -125,7 +132,7 @@ export class LlmSourceRuntimeResolver {
     config.reasoningEffort = reasoningEffort
     if (profile.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
       config.apiKey = await LlmSourceSecretStore.readApiKey(context, profile.sourceProfileId)
-      if (config.apiKey.length === 0) {
+      if (config.apiKey.length === 0 && !allowsKeylessLlmSource(profile)) {
         throw new Error('Selected LLM source API key is missing')
       }
     } else if (profile.sourceType !== LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL) {

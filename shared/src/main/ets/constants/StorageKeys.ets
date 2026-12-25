@@ -147,6 +147,8 @@ export class StorageKeys {
   static readonly COMIC_TRANSLATION_LLM_REASONING_EFFORT: string =
     'comicTranslation.llmReasoningEffort'
   static readonly COMIC_TRANSLATION_VISUAL_ROUTE: string = 'comicTranslation.visualRoute'
+  static readonly COMIC_TRANSLATION_SOURCE_LANGUAGE: string = 'comicTranslation.sourceLanguage'
+  static readonly COMIC_TRANSLATION_TARGET_LANGUAGE: string = 'comicTranslation.targetLanguage'
   static readonly COMIC_TRANSLATION_MULTIMODAL_ASSIST: string =
     'comicTranslation.multimodalAssist'
   static readonly COMIC_TRANSLATION_TORII_MODEL: string = 'comicTranslation.torii.model'
@@ -168,13 +170,23 @@ export class StorageKeys {
     'comicTranslation.torii.credential'
   static readonly COMIC_TRANSLATION_RENDER_SERVICE_URL: string =
     'comicTranslation.renderService.url'
-  static readonly COMIC_TRANSLATION_RENDER_SERVICE_DETECTION: string =
-    'comicTranslation.renderService.detection'
-  static readonly COMIC_TRANSLATION_RENDER_SERVICE_INPAINTER: string =
-    'comicTranslation.renderService.inpainter'
-  // Sidecar login credentials; legacy session tokens remain readable. Encrypted backup only; never sync.
+  // Manga Translator UI web account credentials. Encrypted backup only; never sync.
   static readonly COMIC_TRANSLATION_RENDER_SERVICE_CREDENTIAL: string =
     'comicTranslation.renderService.credential'
+  // Koharu self-hosted whole-page server root URL.
+  static readonly COMIC_TRANSLATION_KOHARU_URL: string =
+    'comicTranslation.koharu.url'
+  // Koharu bearer token. Encrypted backup only; never sync.
+  static readonly COMIC_TRANSLATION_KOHARU_TOKEN: string =
+    'comicTranslation.koharu.token'
+  // Named comic translation configurations (non-secret fields). Active config mirrors live flat keys.
+  static readonly COMIC_TRANSLATION_CONFIGURATIONS: string =
+    'comicTranslation.configurations'
+  static readonly COMIC_TRANSLATION_ACTIVE_CONFIGURATION_ID: string =
+    'comicTranslation.activeConfigurationId'
+  // Per-configuration credentials (Torii key, Koharu token, MTU account). Encrypted backup only.
+  static readonly COMIC_TRANSLATION_CONFIGURATION_SECRETS: string =
+    'comicTranslation.configurationSecrets'
   static readonly LLM_SOURCE_PROFILES: string = 'llmSources.profiles'
   // Source-scoped API credentials. Included only in encrypted backup; never sync.
   static readonly LLM_SOURCE_API_KEYS: string = 'llmSources.apiKeys'
@@ -182,6 +194,12 @@ export class StorageKeys {
   static readonly LLM_SOURCE_CODEX_OAUTH_TOKENS: string = 'llmSources.codexOAuthTokens'
   static readonly LLM_SOURCE_MODEL_CATALOG_CACHE: string = 'llmSources.modelCatalogCache'
   static readonly LLM_SOURCE_USAGE_CACHE: string = 'llmSources.usageCache'
+  // API-provider balance/quota snapshots (key-scoped SHA-256 identity). Device-local volatile cache.
+  static readonly LLM_SOURCE_QUOTA_CACHE: string = 'llmSources.quotaCache'
+  // Public preset model route hints (protocol/image restrictions). Device-local volatile cache.
+  static readonly LLM_PUBLIC_MODEL_ROUTES_CACHE: string = 'llmSources.publicModelRoutes'
+  // Connection-scoped credential/capability check history. Device-local volatile cache.
+  static readonly LLM_SOURCE_CHECK_HISTORY: string = 'llmSources.checkHistory'
   static readonly LLM_SOURCE_MIGRATION_VERSION: string = 'llmSources.migrationVersion'
   static readonly SYNC_WEBDAV_URL: string = 'sync.webdav.url'
   static readonly SYNC_WEBDAV_USERNAME: string = 'sync.webdav.username'

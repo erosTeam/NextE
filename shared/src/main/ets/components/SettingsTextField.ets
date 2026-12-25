@@ -8,7 +8,11 @@ export struct SettingsTextField {
   @Param placeholder: ResourceStr = '';
   @Param inputType: InputType = InputType.Normal;
   @Param isEnabled: boolean = true;
+  @Param hidePadding: boolean = false;
+  @Param automaticInputFill: boolean = true;
   @Event onChange: (value: string) => void = () => {};
+  @Event onSubmit?: () => void;
+  @Event onInputBlur?: () => void;
   @Local private fieldText: string = '';
 
   aboutToAppear(): void {
@@ -24,12 +28,15 @@ export struct SettingsTextField {
 
   build() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      Text(this.label)
-        .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-        .fontColor($r('sys.color.font_secondary'))
-        .width('100%')
+      if (this.label !== '') {
+        Text(this.label)
+          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .fontColor($r('sys.color.font_secondary'))
+          .width('100%')
+      }
       TextInput({ text: this.fieldText, placeholder: this.placeholder })
         .type(this.inputType)
+        .enableAutoFill(this.automaticInputFill)
         .width('100%')
         .height(48)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
@@ -40,9 +47,19 @@ export struct SettingsTextField {
           this.fieldText = value
           this.onChange(value)
         })
+        .onSubmit(() => {
+          if (this.onSubmit) {
+            this.onSubmit()
+          }
+        })
+        .onBlur(() => {
+          if (this.onInputBlur) {
+            this.onInputBlur()
+          }
+        })
     }
     .width('100%')
-    .padding({
+    .padding(this.hidePadding ? 0 : {
       left: ThemeConstants.SPACE_MD,
       right: ThemeConstants.SPACE_MD,
       top: ThemeConstants.SPACE_SM,

@@ -1,12 +1,17 @@
 import { common } from '@kit.AbilityKit'
+import { util } from '@kit.ArkTS'
 import { EhConstants } from '../constants/EhConstants'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import { CodexOAuthTokenSet } from '../model/ComicTranslationProvider'
+import { LlmModelRoutes } from '../model/LlmModelRoutes'
 import {
   LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL,
   LLM_SOURCE_TYPE_OPENAI_COMPATIBLE,
+  LlmSourceProfile,
+  allowsKeylessLlmSource,
 } from '../model/LlmSourceProfile'
 import { AxiosHttpClient, AxiosTextResponse } from '../network/AxiosHttpClient'
+import { applyOpenAiSessionHeader, resolveOpenAiEndpoint } from '../network/OpenAiEndpoint'
 import { ComicPageAnalysisParser } from './ComicPageAnalysisParser'
 import {
   ComicPageAnalysisRequest,
@@ -48,6 +53,30 @@ class ResponsesInputMessage {
 export class ComicResponsesLabeledImage {
   label: string = ''
   imageDataUrl: string = ''
+}
+
+interface ChatImageUrl {
+  url: string
+  detail: string
+}
+
+interface ChatPart {
+  type: string
+  text?: string
+  image_url?: ChatImageUrl
+}
+
+interface ChatMessage {
+  role: string
+  content: string | ChatPart[]
+}
+
+interface ChatRequest {
+  model: string
+  messages: ChatMessage[]
+  stream: boolean
+  max_tokens: number
+  reasoning_effort?: string
 }
 
 class PublicResponsesRequestBody {
@@ -94,6 +123,7 @@ export class ComicResponsesRequestBuilder {
     codexCompatibility: boolean,
     additionalImages: ComicResponsesLabeledImage[] = [],
     reasoningEffort: string = '',
+    chat: boolean = false,
   ): string {
     const message: ResponsesInputMessage = new ResponsesInputMessage()
     const promptItem: ResponsesInputText = {
@@ -127,6 +157,37 @@ export class ComicResponsesRequestBuilder {
         image_url: additional.imageDataUrl,
         detail: 'high',
       })
+    }
+    // Keep prompt, crops and their labels in exactly the same order. Only
+    // encode the wire format selected for this model. Never replay on failure.
+    if (chat && !codexCompatibility) {
+      const parts: ChatPart[] = []
+      for (let index: number = 0; index < message.content.length; index++) {
+        const item: ResponsesInputContent = message.content[index]
+        if (item.type === 'input_text') {
+          parts.push({ type: 'text', text: (item as ResponsesInputText).text })
+        } else {
+          const image: ResponsesInputImage = item as ResponsesInputImage
+          parts.push({
+            type: 'image_url',
+            image_url: { url: image.image_url, detail: image.detail },
+          })
+        }
+      }
+      const chatMessage: ChatMessage = {
+        role: 'user',
+        content: imageDataUrl.length > 0 ? parts : prompt,
+      }
+      const chatBody: ChatRequest = {
+        model: model,
+        messages: [chatMessage],
+        stream: false,
+        max_tokens: 8192,
+      }
+      if (reasoningEffort.length > 0) {
+        chatBody.reasoning_effort = reasoningEffort
+      }
+      return JSON.stringify(chatBody)
     }
     if (codexCompatibility) {
       if (reasoningEffort.length === 0) {
@@ -252,6 +313,7 @@ export class ComicProviderStageError extends Error {
 }
 
 export class ComicResponsesCallConfig {
+  chat: boolean = false
   providerId: string = ''
   baseUrl: string = ''
   model: string = ''
@@ -259,6 +321,7 @@ export class ComicResponsesCallConfig {
   accountId: string = ''
   eventStream: boolean = false
   codexCompatibility: boolean = false
+  allowAnonymous: boolean = false
   reasoningEffort: string = ''
 }
 
@@ -279,9 +342,7 @@ export class ComicResponsesProviderCore {
       config.model,
       COMIC_RESPONSES_PROMPT_VERSION,
     )
-    if (config.accessToken.length === 0) {
-      throw new Error('Comic translation provider credential is missing')
-    }
+    ComicResponsesProviderCore.requireCredential(config)
     if (config.model.length === 0) {
       throw new Error('Comic translation provider model is missing')
     }
@@ -311,9 +372,7 @@ export class ComicResponsesProviderCore {
     config: ComicResponsesCallConfig,
     additionalImages: ComicResponsesLabeledImage[] = [],
   ): Promise<string> {
-    if (config.accessToken.length === 0) {
-      throw new Error('Comic translation provider credential is missing')
-    }
+    ComicResponsesProviderCore.requireCredential(config)
     if (config.model.length === 0) {
       throw new Error('Comic translation provider model is missing')
     }
@@ -325,13 +384,19 @@ export class ComicResponsesProviderCore {
       config.codexCompatibility,
       additionalImages,
       config.reasoningEffort,
+      config.chat,
     )
     let response: AxiosTextResponse
     try {
+      const endpoint: string = config.codexCompatibility
+        ? resolveOpenAiEndpoint(config.baseUrl, '/responses')
+        : resolveOpenAiEndpoint(config.baseUrl, config.chat ? '/chat/completions' : '/responses')
+      const headers: Record<string, string> = ComicResponsesProviderCore.headers(config)
+      applyOpenAiSessionHeader(endpoint, headers, (): string => util.generateRandomUUID(true))
       response = await this.transport.requestText(
-        ComicResponsesProviderCore.responsesUrl(config.baseUrl),
+        endpoint,
         'POST',
-        ComicResponsesProviderCore.headers(config),
+        headers,
         requestBody,
         COMIC_RESPONSES_CONNECT_TIMEOUT_MS,
         COMIC_RESPONSES_READ_TIMEOUT_MS,
@@ -349,6 +414,9 @@ export class ComicResponsesProviderCore {
       throw new ComicProviderHttpError(response.statusCode, response.body)
     }
     try {
+      if (config.chat && !config.codexCompatibility) {
+        return ComicResponsesProtocol.extractChatJson(response.body)
+      }
       return ComicResponsesProtocol.extractAssistantJson(
         response.body,
         config.eventStream,
@@ -369,49 +437,37 @@ export class ComicResponsesProviderCore {
     return capabilities
   }
 
-  private static headers(config: ComicResponsesCallConfig): Record<string, string> {
-    if (config.codexCompatibility) {
-      if (config.accountId.length > 0) {
-        return {
-          'User-Agent': CODEX_RESPONSES_USER_AGENT,
-          'Accept': 'text/event-stream',
-          'Content-Type': 'application/json',
-          'Authorization': 'Bearer ' + config.accessToken,
-          'originator': CODEX_RESPONSES_ORIGINATOR,
-          'ChatGPT-Account-ID': config.accountId,
-        }
-      }
-      return {
-        'User-Agent': CODEX_RESPONSES_USER_AGENT,
-        'Accept': 'text/event-stream',
-        'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + config.accessToken,
-        'originator': CODEX_RESPONSES_ORIGINATOR,
-      }
-    }
-    return {
-      'User-Agent': EhConstants.USER_AGENT,
-      'Accept': 'application/json',
-      'Content-Type': 'application/json',
-      'Authorization': 'Bearer ' + config.accessToken,
+  private static requireCredential(config: ComicResponsesCallConfig): void {
+    if ((config.codexCompatibility || !config.allowAnonymous) &&
+      config.accessToken.trim().length === 0) {
+      throw new Error('Comic translation provider credential is missing')
     }
   }
 
-  private static responsesUrl(baseUrl: string): string {
-    const normalized: string = baseUrl.trim().replace(/\/+$/, '')
-    if (normalized.length === 0) {
-      throw new Error('Comic provider base URL is missing')
+  private static headers(config: ComicResponsesCallConfig): Record<string, string> {
+    const token: string = config.accessToken.trim()
+    if (config.codexCompatibility) {
+      const headers: Record<string, string> = {
+        'User-Agent': CODEX_RESPONSES_USER_AGENT,
+        'Accept': 'text/event-stream',
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + token,
+        'originator': CODEX_RESPONSES_ORIGINATOR,
+      }
+      if (config.accountId.length > 0) {
+        headers['ChatGPT-Account-ID'] = config.accountId
+      }
+      return headers
     }
-    if (!normalized.toLowerCase().startsWith('https://')) {
-      throw new Error('Comic provider base URL must use HTTPS')
+    const headers: Record<string, string> = {
+      'User-Agent': EhConstants.USER_AGENT,
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
     }
-    if (normalized.endsWith('/responses')) {
-      return normalized
+    if (token.length > 0) {
+      headers['Authorization'] = 'Bearer ' + token
     }
-    if (normalized.endsWith('/v1') || normalized.endsWith('/codex')) {
-      return normalized + '/responses'
-    }
-    return normalized + '/v1/responses'
+    return headers
   }
 
   static stageError(stageCode: string, error: Error): ComicProviderStageError {
@@ -508,8 +564,12 @@ export class OpenAiApiComicPageAnalyzer implements ComicPageAnalyzer {
     transport: ComicResponsesHttpTransport = new DefaultComicResponsesHttpTransport(),
     providerId: string = 'openai-responses-api',
     reasoningEffort: string = '',
+    chat: boolean = false,
+    allowAnonymous: boolean = false,
   ) {
     this.config = new ComicResponsesCallConfig()
+    this.config.chat = chat
+    this.config.allowAnonymous = allowAnonymous
     this.config.providerId = providerId
     this.config.baseUrl = baseUrl
     this.config.accessToken = apiKey
@@ -644,6 +704,10 @@ export class ComicPageAnalyzerFactory {
       )
     }
     if (runtime.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
+      const profile: LlmSourceProfile = LlmSourceRuntimeResolver.profile(runtime.sourceProfileId)
+      if (!LlmModelRoutes.acceptsImage(profile, runtime.modelId)) {
+        throw new Error('Comic page evaluation requires image input')
+      }
       return new OpenAiApiComicPageAnalyzer(
         runtime.baseUrl,
         runtime.apiKey,
@@ -651,6 +715,8 @@ export class ComicPageAnalyzerFactory {
         transport,
         runtime.providerId(),
         runtime.reasoningEffort,
+        LlmModelRoutes.api(profile, runtime.modelId) === 'chat',
+        allowsKeylessLlmSource(profile),
       )
     }
     throw new Error('Selected LLM source type is unsupported')

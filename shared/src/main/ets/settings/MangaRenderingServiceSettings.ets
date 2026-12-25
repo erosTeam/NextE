@@ -1,19 +1,12 @@
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { StorageKeys } from '../constants/StorageKeys'
-import { MangaTranslatorUiSidecarConfig } from '../services/MangaTranslatorUiSidecarBackend'
-import {
-  MANGA_TRANSLATOR_UI_DETECTION_BALANCED,
-  MANGA_TRANSLATOR_UI_DETECTION_HIGH_RECALL,
-  MANGA_TRANSLATOR_UI_INPAINTER_FAST,
-  MANGA_TRANSLATOR_UI_INPAINTER_QUALITY,
-  MangaTranslatorUiSidecarProfileCatalog,
-} from '../services/MangaTranslatorUiSidecarProtocol'
+
+const RENDER_SERVICE_URL_MAX_CHARS: number = 2048
+const RENDER_SERVICE_URL_PATTERN: RegExp = /^https?:\/\/[^\s/@?#\\]+(?:\/[^\s?#\\]*)?$/
 
 export class MangaRenderingServiceSettingsSnapshot {
   baseUrl: string = ''
-  detectionProfile: string = MANGA_TRANSLATOR_UI_DETECTION_HIGH_RECALL
-  inpaintingProfile: string = MANGA_TRANSLATOR_UI_INPAINTER_QUALITY
 
   configured(): boolean {
     return this.baseUrl.length > 0
@@ -23,20 +16,18 @@ export class MangaRenderingServiceSettingsSnapshot {
     const value: MangaRenderingServiceSettingsSnapshot =
       new MangaRenderingServiceSettingsSnapshot()
     value.baseUrl = this.baseUrl
-    value.detectionProfile = this.detectionProfile
-    value.inpaintingProfile = this.inpaintingProfile
     return value
   }
 
   assertValid(): void {
-    MangaTranslatorUiSidecarProfileCatalog.assertOptions(
-      this.detectionProfile,
-      this.inpaintingProfile,
-    )
+    if (this.baseUrl.length > RENDER_SERVICE_URL_MAX_CHARS ||
+      (this.baseUrl.length > 0 && !RENDER_SERVICE_URL_PATTERN.test(this.baseUrl))) {
+      throw new Error('Manga Translator UI address is invalid')
+    }
   }
 }
 
-/** Persists non-secret manga rendering service configuration. */
+/** Persists the official Manga Translator UI service address (server picks default translator/model). */
 export class MangaRenderingServiceSettings {
   static async load(
     context: common.UIAbilityContext,
@@ -50,22 +41,6 @@ export class MangaRenderingServiceSettings {
     snapshot.baseUrl = MangaRenderingServiceSettings.normalizeBaseUrl(
       store.getSync(StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_URL, '') as string,
     )
-    snapshot.detectionProfile = store.getSync(
-      StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_DETECTION,
-      MANGA_TRANSLATOR_UI_DETECTION_HIGH_RECALL,
-    ) as string
-    snapshot.inpaintingProfile = store.getSync(
-      StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_INPAINTER,
-      MANGA_TRANSLATOR_UI_INPAINTER_QUALITY,
-    ) as string
-    if (snapshot.detectionProfile !== MANGA_TRANSLATOR_UI_DETECTION_HIGH_RECALL &&
-      snapshot.detectionProfile !== MANGA_TRANSLATOR_UI_DETECTION_BALANCED) {
-      snapshot.detectionProfile = MANGA_TRANSLATOR_UI_DETECTION_HIGH_RECALL
-    }
-    if (snapshot.inpaintingProfile !== MANGA_TRANSLATOR_UI_INPAINTER_QUALITY &&
-      snapshot.inpaintingProfile !== MANGA_TRANSLATOR_UI_INPAINTER_FAST) {
-      snapshot.inpaintingProfile = MANGA_TRANSLATOR_UI_INPAINTER_QUALITY
-    }
     return snapshot
   }
 
@@ -75,11 +50,10 @@ export class MangaRenderingServiceSettings {
   ): Promise<void> {
     snapshot.assertValid()
     const baseUrl: string = MangaRenderingServiceSettings.normalizeBaseUrl(snapshot.baseUrl)
-    if (baseUrl.length > 0) {
-      const config: MangaTranslatorUiSidecarConfig = new MangaTranslatorUiSidecarConfig()
-      config.baseUrl = baseUrl
-      config.validatedBaseUrl()
-    }
+    const stored: MangaRenderingServiceSettingsSnapshot =
+      new MangaRenderingServiceSettingsSnapshot()
+    stored.baseUrl = baseUrl
+    stored.assertValid()
     const store: preferences.Preferences = await preferences.getPreferences(
       context,
       StorageKeys.STORE_SETTINGS,
@@ -89,14 +63,6 @@ export class MangaRenderingServiceSettings {
     } else {
       store.putSync(StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_URL, baseUrl)
     }
-    store.putSync(
-      StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_DETECTION,
-      snapshot.detectionProfile,
-    )
-    store.putSync(
-      StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_INPAINTER,
-      snapshot.inpaintingProfile,
-    )
     store.flushSync()
   }
 

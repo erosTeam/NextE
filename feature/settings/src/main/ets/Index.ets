@@ -23,9 +23,13 @@ export {
 export { MangaRenderingServiceSettingsPage } from './pages/MangaRenderingServiceSettingsPage'
 export {
   LlmSourceDetailRouteParams,
-  LlmSourceManagerPage,
-} from './pages/LlmSourceManagerPage'
+  LlmSourceModelsRouteParams,
+  LlmModelPickerRouteParams,
+} from './pages/LlmProviderUiHelper'
+export { LlmSourceManagerPage } from './pages/LlmSourceManagerPage'
 export { LlmSourceDetailPage } from './pages/LlmSourceDetailPage'
+export { LlmSourceModelsPage } from './pages/LlmSourceModelsPage'
+export { LlmModelPickerPage } from './pages/LlmModelPickerPage'
 export { TextTranslationPromptProfilesPage } from './pages/TextTranslationPromptProfilesPage'
 export {
   TextTranslationPromptProfileDetailPage,

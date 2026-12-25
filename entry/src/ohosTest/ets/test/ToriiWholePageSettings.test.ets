@@ -3,8 +3,6 @@ import {
   AxiosTextResponse,
   COMIC_VISUAL_ROUTE_SELF_HOSTED,
   ComicVisualProviderSettingsSnapshot,
-  MANGA_TRANSLATOR_UI_DETECTION_BALANCED,
-  MANGA_TRANSLATOR_UI_INPAINTER_FAST,
   MangaRenderingServiceSettingsSnapshot,
   TORII_FONT_MA_SHAN_ZHENG,
   TORII_FONT_NOTO,
@@ -48,7 +46,7 @@ class FakeToriiCreditsTransport implements ToriiCreditsHttpTransport {
 
 export default function toriiWholePageSettingsTest(): void {
   describe('ToriiWholePageSettings', () => {
-    it('accepts self-hosted as a parallel visual route with finite profiles', 0, () => {
+    it('accepts self-hosted as a parallel visual route with a valid MTU address', 0, () => {
       const visual: ComicVisualProviderSettingsSnapshot =
         new ComicVisualProviderSettingsSnapshot()
       visual.route = COMIC_VISUAL_ROUTE_SELF_HOSTED
@@ -59,12 +57,10 @@ export default function toriiWholePageSettingsTest(): void {
       const rendering: MangaRenderingServiceSettingsSnapshot =
         new MangaRenderingServiceSettingsSnapshot()
       rendering.baseUrl = 'https://manga.example.test'
-      rendering.detectionProfile = MANGA_TRANSLATOR_UI_DETECTION_BALANCED
-      rendering.inpaintingProfile = MANGA_TRANSLATOR_UI_INPAINTER_FAST
       rendering.assertValid()
       expect(rendering.copy().configured()).assertEqual(true)
 
-      rendering.inpaintingProfile = 'arbitrary'
+      rendering.baseUrl = 'ftp://manga.example.test'
       let invalidRejected: boolean = false
       try {
         rendering.assertValid()

@@ -1,8 +1,14 @@
 import { common } from '@kit.AbilityKit'
 import { EhConstants } from '../constants/EhConstants'
 import { CodexOAuthTokenSet } from '../model/ComicTranslationProvider'
-import { LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL } from '../model/LlmSourceProfile'
+import { LlmModelRoutes, LlmRouteEntry } from '../model/LlmModelRoutes'
+import {
+  LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL,
+  LlmSourceConnection,
+  LlmSourceProfile,
+} from '../model/LlmSourceProfile'
 import { AxiosHttpClient, AxiosTextResponse } from '../network/AxiosHttpClient'
+import { resolveOpenAiEndpoint } from '../network/OpenAiEndpoint'
 import { ExperimentalCodexOAuthService } from './ExperimentalCodexOAuthService'
 import { LlmSourceRuntimeConfig, LlmSourceRuntimeResolver } from './LlmSourceRuntimeResolver'
 
@@ -11,15 +17,12 @@ const CODEX_MODELS_URL: string =
 const MODEL_CATALOG_CONNECT_TIMEOUT_MS: number = 15000
 const MODEL_CATALOG_READ_TIMEOUT_MS: number = 20000
 const MODEL_CATALOG_MAX_BODY_CHARS: number = 2 * 1024 * 1024
-const MODEL_CATALOG_MAX_ENTRIES: number = 512
+// Some gateways already return nearly 500 entries. Keep the payload cap as well.
+const MODEL_CATALOG_MAX_ENTRIES: number = 2048
 const MODEL_IDENTIFIER_MAX_CHARS: number = 160
 
-class ApiModelEntry {
-  id: string = ''
-}
-
 class ApiModelsEnvelope {
-  data: ApiModelEntry[] = []
+  data: LlmRouteEntry[] = []
 }
 
 class CodexModelEntry {
@@ -104,10 +107,35 @@ export class ComicTranslationModelCatalogService {
         transport,
       )
     }
-    return ComicTranslationModelCatalogService.fetchApi(runtime, transport)
+    return ComicTranslationModelCatalogService.fetchApi(
+      runtime.baseUrl,
+      runtime.apiKey,
+      LlmModelRoutes.scope(LlmSourceRuntimeResolver.profile(runtime.sourceProfileId)),
+      transport,
+      context,
+    )
   }
 
-  static parseApiModels(rawText: string): string[] {
+  static fetchDraftApi(
+    connection: LlmSourceConnection,
+    transport: ComicModelCatalogHttpTransport = new DefaultComicModelCatalogHttpTransport(),
+    context?: common.Context,
+  ): Promise<string[]> {
+    const profile: LlmSourceProfile = connection.profile
+    return ComicTranslationModelCatalogService.fetchApi(
+      profile.baseUrl,
+      connection.apiKey,
+      LlmModelRoutes.scope(profile),
+      transport,
+      context,
+    )
+  }
+
+  static parseApiModels(
+    rawText: string,
+    preset: string = '',
+    context?: common.Context,
+  ): string[] {
     ComicTranslationModelCatalogService.requireBoundedBody(rawText)
     const envelope: ApiModelsEnvelope = JSON.parse(rawText) as ApiModelsEnvelope
     if (!Array.isArray(envelope.data)) {
@@ -115,14 +143,19 @@ export class ComicTranslationModelCatalogService {
     }
     ComicTranslationModelCatalogService.requireBoundedEntries(envelope.data.length)
     const models: string[] = []
+    const seen: Set<string> = new Set<string>()
     for (let index: number = 0; index < envelope.data.length; index++) {
-      const item: ApiModelEntry | null = envelope.data[index]
+      const item: LlmRouteEntry | null = envelope.data[index]
       const id: string = item === null
         ? ''
         : ComicTranslationModelCatalogService.normalizeModelId(item.id)
-      if (id.length > 0 && models.indexOf(id) < 0) {
+      if (id.length > 0 && !seen.has(id)) {
+        seen.add(id)
         models.push(id)
       }
+    }
+    if (preset.length > 0) {
+      LlmModelRoutes.observe(preset, envelope.data, context)
     }
     models.sort()
     return models
@@ -170,18 +203,25 @@ export class ComicTranslationModelCatalogService {
     return models
   }
 
-  private static async fetchApi(
-    runtime: LlmSourceRuntimeConfig,
+  static async fetchApi(
+    baseUrl: string,
+    apiKey: string,
+    scope: string,
     transport: ComicModelCatalogHttpTransport,
+    context?: common.Context,
   ): Promise<string[]> {
+    // Public catalogs can reject an empty Bearer header as invalid credentials.
+    const headers: Record<string, string> = {
+      'User-Agent': EhConstants.USER_AGENT,
+      'Accept': 'application/json',
+    }
+    if (apiKey.trim().length > 0) {
+      headers['Authorization'] = 'Bearer ' + apiKey.trim()
+    }
     const response: AxiosTextResponse = await transport.requestText(
-      ComicTranslationModelCatalogService.apiModelsUrl(runtime.baseUrl),
+      resolveOpenAiEndpoint(baseUrl, '/models'),
       'GET',
-      {
-        'User-Agent': EhConstants.USER_AGENT,
-        'Accept': 'application/json',
-        'Authorization': 'Bearer ' + runtime.apiKey,
-      },
+      headers,
       '',
       MODEL_CATALOG_CONNECT_TIMEOUT_MS,
       MODEL_CATALOG_READ_TIMEOUT_MS,
@@ -189,7 +229,7 @@ export class ComicTranslationModelCatalogService {
     if (response.statusCode !== 200) {
       throw new Error('OpenAI model catalog failed (HTTP ' + response.statusCode + ')')
     }
-    return ComicTranslationModelCatalogService.parseApiModels(response.body)
+    return ComicTranslationModelCatalogService.parseApiModels(response.body, scope, context)
   }
 
   private static async fetchCodex(
@@ -240,23 +280,6 @@ export class ComicTranslationModelCatalogService {
       MODEL_CATALOG_CONNECT_TIMEOUT_MS,
       MODEL_CATALOG_READ_TIMEOUT_MS,
     )
-  }
-
-  private static apiModelsUrl(baseUrl: string): string {
-    let normalized: string = baseUrl.trim().replace(/\/+$/, '')
-    if (!normalized.toLowerCase().startsWith('https://')) {
-      throw new Error('Comic provider base URL must use HTTPS')
-    }
-    if (normalized.endsWith('/responses')) {
-      normalized = normalized.substring(0, normalized.length - '/responses'.length)
-    }
-    if (normalized.endsWith('/models')) {
-      return normalized
-    }
-    if (normalized.endsWith('/v1')) {
-      return normalized + '/models'
-    }
-    return normalized + '/v1/models'
   }
 
   private static requireBoundedBody(rawText: string): void {

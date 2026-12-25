@@ -109,13 +109,63 @@ export {
   LLM_SOURCE_TYPE_OPENAI_COMPATIBLE,
   LlmConsumerBinding,
   LlmSourceCapabilities,
+  LlmSourceConnection,
   LlmSourceProfile,
   LlmSourceResolution,
+  allowsKeylessLlmSource,
   generateLlmSourceProfileId,
   isLlmReasoningEffort,
   supportsCommentTranslation,
   supportsMangaTranslation,
 } from './model/LlmSourceProfile'
+export {
+  LLM_PROVIDER_PRESETS,
+  LlmProviderPreset,
+  findLlmProviderPreset,
+} from './model/LlmProviderPresets'
+export {
+  LlmModelRoutes,
+  LlmRouteEntry,
+  RouteEntry,
+  RouteHint,
+} from './model/LlmModelRoutes'
+export {
+  COMMAND_CODE_BASE_URL,
+  OPENAI_DEFAULT_BASE_URL,
+  OPENCODE_GO_BASE_URL,
+  applyOpenAiSessionHeader,
+  resolveOpenAiEndpoint,
+  useResponses,
+} from './network/OpenAiEndpoint'
+export {
+  NetworkProbe,
+  ProbeRequest,
+  ProbeResponse,
+  ProbeTransport,
+  probeHttpError,
+} from './services/LlmProbeTransport'
+export {
+  AccountStatus,
+  LlmQuota,
+  QuotaLine,
+  accountError,
+  credentialPath,
+  parseQuota,
+  quotaUsedPercent,
+} from './services/LlmQuota'
+export { LlmQuotaCache, QuotaSnapshot } from './services/LlmQuotaCache'
+export { CheckReceipt, LlmCheckHistory } from './services/LlmCheckHistory'
+export { LlmConnectionCheck } from './services/LlmConnectionCheck'
+export { ModelProviderUsage } from './components/ModelProviderUsage'
+export {
+  normalizeQuotaErrorCode,
+  quotaCachedErrorPrefix,
+  quotaErrorFullKey,
+  quotaResetText,
+  quotaTimestampText,
+} from './components/ModelProviderTime'
+export { appDateTime, appTime } from './i18n/AppDateTime'
+export { digestHex, sha256Hex } from './utils/Sha256'
 export {
   TEXT_TRANSLATION_CONTENT_COMMENT,
   TEXT_TRANSLATION_CONTENT_GALLERY_TITLE,
@@ -464,57 +514,38 @@ export {
   ToriiCreditsSnapshot,
 } from './services/ToriiCreditsService'
 export {
-  MANGA_TRANSLATOR_UI_BACKEND_ID,
-  MANGA_TRANSLATOR_UI_AUTH_CHECK_PATH,
-  MANGA_TRANSLATOR_UI_AUTH_LOGIN_PATH,
-  MANGA_TRANSLATOR_UI_DETECTION_BALANCED,
-  MANGA_TRANSLATOR_UI_DETECTION_HIGH_RECALL,
-  MANGA_TRANSLATOR_UI_EXPORT_JSON_ENTRY,
-  MANGA_TRANSLATOR_UI_EXPORT_PATH,
-  MANGA_TRANSLATOR_UI_EXPORT_TEXT_ENTRY,
-  MANGA_TRANSLATOR_UI_IMPORT_PATH,
-  MANGA_TRANSLATOR_UI_INPAINTER_FAST,
-  MANGA_TRANSLATOR_UI_INPAINTER_QUALITY,
-  MANGA_TRANSLATOR_UI_NON_JAPANESE_CONFIG_JSON,
-  MANGA_TRANSLATOR_UI_NON_JAPANESE_PROFILE_ID,
-  MANGA_TRANSLATOR_UI_PROFILE_ID,
-  MANGA_TRANSLATOR_UI_PROTOCOL_REVISION,
-  MANGA_TRANSLATOR_UI_UPSTREAM_COMMIT,
-  MANGA_TRANSLATOR_UI_UPSTREAM_TAG,
-  MANGA_TRANSLATOR_UI_VISUAL_ONLY_CONFIG_JSON,
-  MangaTranslatorUiSidecarProfileCatalog,
-  MangaTranslatorUiSidecarProtocol,
-} from './services/MangaTranslatorUiSidecarProtocol'
+  COMIC_VISUAL_ROUTE_KOHARU,
+  KoharuServerEndpoint,
+} from './settings/KoharuServerEndpoint'
 export {
-  MangaTranslatorUiExportFiles,
-  MangaTranslatorUiSidecarArchive,
-} from './services/MangaTranslatorUiSidecarArchive'
+  ComicTranslationConfiguration,
+  ComicTranslationConfigurationSecrets,
+  ComicTranslationConfigurations,
+  ComicTranslationConfigurationsSnapshot,
+  DEFAULT_COMIC_CONFIGURATION_ID,
+  MAX_COMIC_TRANSLATION_CONFIGURATION_NAME,
+  MAX_COMIC_TRANSLATION_CONFIGURATIONS,
+} from './settings/ComicTranslationConfigurations'
 export {
-  DefaultMangaTranslatorUiSidecarTransport,
-  MangaTranslatorUiSidecarBackend,
-  MangaTranslatorUiSidecarConfig,
-  MangaTranslatorUiSidecarTransport,
-  MangaTranslatorUiSidecarTransportRequest,
-  MangaTranslatorUiSidecarTransportResponse,
-} from './services/MangaTranslatorUiSidecarBackend'
+  KOHARU_RENDER_PROFILE_ID,
+  KoharuWholePageRenderBackend,
+} from './services/KoharuWholePageRenderBackend'
 export {
-  DefaultMangaTranslatorUiSidecarConnectionTransport,
-  MangaTranslatorUiSidecarConnectionResult,
-  MangaTranslatorUiSidecarConnectionService,
-  MangaTranslatorUiSidecarConnectionTransport,
-} from './services/MangaTranslatorUiSidecarConnectionService'
+  MANGA_TRANSLATOR_UI_WHOLE_PAGE_PROFILE,
+  MangaTranslatorUiWholePageBackend,
+} from './services/MangaTranslatorUiWholePageBackend'
 export {
-  DefaultMangaTranslatorUiSidecarSessionProvider,
-  DefaultMangaTranslatorUiSidecarSessionTransport,
+  DefaultMangaTranslatorUiSessionProvider,
+  DefaultMangaTranslatorUiSessionTransport,
   MangaTranslatorUiSessionRequest,
-  MangaTranslatorUiSidecarSessionProvider,
-  MangaTranslatorUiSidecarSessionService,
-  MangaTranslatorUiSidecarSessionTransport,
-} from './services/MangaTranslatorUiSidecarSessionService'
+  MangaTranslatorUiSessionProvider,
+  MangaTranslatorUiSessionService,
+  MangaTranslatorUiSessionTransport,
+} from './services/MangaTranslatorUiSessionService'
 export {
-  MangaRenderingServiceCredential,
-  MangaRenderingServiceSecretStore,
-} from './services/MangaRenderingServiceSecretStore'
+  MangaTranslatorUiAccount,
+  MangaTranslatorUiAccountStore,
+} from './settings/MangaTranslatorUiAccountStore'
 export {
   CodexOAuthHttpTransport,
   DefaultCodexOAuthHttpTransport,
@@ -535,6 +566,7 @@ export {
   CodexUsageHttpTransport,
   CodexUsageSnapshot,
   CodexUsageWindow,
+  CodexUsageHttpError,
   ComicTranslationCodexUsageService,
   DefaultCodexUsageHttpTransport,
 } from './services/ComicTranslationCodexUsageService'
@@ -808,6 +840,11 @@ export {
   MangaRenderingServiceSettingsSnapshot,
 } from './settings/MangaRenderingServiceSettings'
 export {
+  COMIC_TRANSLATION_DEFAULT_SOURCE_LANGUAGE,
+  COMIC_TRANSLATION_DEFAULT_TARGET_LANGUAGE,
+  COMIC_TRANSLATION_LANGUAGE_AUTO,
+  COMIC_TRANSLATION_SOURCE_LANGUAGES,
+  COMIC_TRANSLATION_TARGET_LANGUAGES,
   COMIC_VISUAL_ROUTE_LOCAL,
   COMIC_VISUAL_ROUTE_SELF_HOSTED,
   COMIC_VISUAL_ROUTE_TORII,
@@ -816,6 +853,8 @@ export {
   TORII_FONT_NOTO,
   TORII_FONT_WILDWORDS,
   TORII_MODEL_CATALOG_REVIEWED_AT,
+  ComicTranslationLanguageSettings,
+  ComicTranslationLanguages,
   ComicVisualProviderSettings,
   ComicVisualProviderSettingsSnapshot,
   ToriiFontCatalog,

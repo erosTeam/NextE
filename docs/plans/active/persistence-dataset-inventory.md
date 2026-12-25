@@ -154,6 +154,8 @@ Allowed `Sync` values:
 | StorageKeys.COMIC_TRANSLATION_LLM_MODEL | setting | plaintext | excluded | Manga translation model selected within its shared source |
 | StorageKeys.COMIC_TRANSLATION_VISUAL_ROUTE | setting | plaintext | excluded | Explicit on-device, self-hosted, or Torii whole-page visual route; defaults to on-device |
 | StorageKeys.COMIC_TRANSLATION_MULTIMODAL_ASSIST | setting | plaintext | excluded | Whether staged local/self-hosted translation uploads the full page and text-region crops to the selected LLM; defaults to the prior multimodal behavior |
+| StorageKeys.COMIC_TRANSLATION_SOURCE_LANGUAGE | setting | plaintext | excluded | Manga translation source language; defaults to auto |
+| StorageKeys.COMIC_TRANSLATION_TARGET_LANGUAGE | setting | plaintext | excluded | Manga translation target language; defaults to zh-CN |
 | StorageKeys.COMIC_TRANSLATION_TORII_MODEL | setting | plaintext | excluded | Model ID selected from the versioned official Torii catalog snapshot |
 | StorageKeys.COMIC_TRANSLATION_TORII_FONT | setting | plaintext | excluded | Torii whole-page rendering font ID |
 | StorageKeys.COMIC_TRANSLATION_TORII_LEGACY_BILLING_MODE | retired-tombstone | excluded | excluded | Legacy BYOK setting; deleted on load and never written |
@@ -162,15 +164,21 @@ Allowed `Sync` values:
 | StorageKeys.COMIC_TRANSLATION_TORII_LEGACY_BYOK_MODEL | retired-tombstone | excluded | excluded | Legacy BYOK setting; deleted on load and never written |
 | StorageKeys.COMIC_TRANSLATION_TORII_CREDITS_CACHE | volatile-cache | excluded | excluded | API-key-scoped Torii balance snapshot; shown from cache and refreshed in background |
 | StorageKeys.COMIC_TRANSLATION_TORII_CREDENTIAL | secret | encrypted-only | excluded | Torii account API key; disclosed to Torii only on the selected cloud route |
-| StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_URL | setting | plaintext | excluded | User-configured manga rendering sidecar endpoint; public endpoints require HTTPS |
-| StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_DETECTION | setting | plaintext | excluded | Pinned self-hosted detector sensitivity profile |
-| StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_INPAINTER | setting | plaintext | excluded | Pinned self-hosted LaMa quality or AOT fast inpainting profile |
-| StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_CREDENTIAL | secret | encrypted-only | excluded | Optional Authorization value for the manga rendering sidecar |
+| StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_URL | setting | plaintext | excluded | User-configured official Manga Translator UI base URL |
+| StorageKeys.COMIC_TRANSLATION_RENDER_SERVICE_CREDENTIAL | secret | encrypted-only | excluded | Manga Translator UI web account username/password used for /auth/login |
+| StorageKeys.COMIC_TRANSLATION_KOHARU_URL | setting | plaintext | excluded | User-configured Koharu self-hosted whole-page translation server URL |
+| StorageKeys.COMIC_TRANSLATION_KOHARU_TOKEN | secret | encrypted-only | excluded | Optional Bearer token for Koharu reverse proxy authentication (HTTPS only) |
+| StorageKeys.COMIC_TRANSLATION_CONFIGURATIONS | setting | plaintext | excluded | Named comic translation configuration profiles (non-secret route/model/binding metadata) |
+| StorageKeys.COMIC_TRANSLATION_ACTIVE_CONFIGURATION_ID | setting | plaintext | excluded | Active comic translation configuration profile ID |
+| StorageKeys.COMIC_TRANSLATION_CONFIGURATION_SECRETS | secret | encrypted-only | excluded | Per-configuration Torii key, Koharu token, and MTU account credentials keyed by profile ID |
 | StorageKeys.LLM_SOURCE_PROFILES | setting | plaintext | excluded | Provider-neutral reusable source metadata; contains no API key or OAuth token |
 | StorageKeys.LLM_SOURCE_API_KEYS | secret | encrypted-only | excluded | Source-scoped API credentials keyed by stable source profile ID |
 | StorageKeys.LLM_SOURCE_CODEX_OAUTH_TOKENS | device-credential | excluded | excluded | Source-scoped rotating Codex OAuth credentials; never copied between devices |
 | StorageKeys.LLM_SOURCE_MODEL_CATALOG_CACHE | volatile-cache | excluded | excluded | Regenerable source/account-scoped model catalog snapshots |
-| StorageKeys.LLM_SOURCE_USAGE_CACHE | volatile-cache | excluded | excluded | Regenerable source/account-scoped quota snapshots |
+| StorageKeys.LLM_SOURCE_USAGE_CACHE | volatile-cache | excluded | excluded | Regenerable source/account-scoped Codex quota snapshots |
+| StorageKeys.LLM_SOURCE_QUOTA_CACHE | volatile-cache | excluded | excluded | Regenerable API-provider balance/quota snapshots isolated by connection/key digest |
+| StorageKeys.LLM_PUBLIC_MODEL_ROUTES_CACHE | volatile-cache | excluded | excluded | Public preset model protocol/image restriction hints; never stores keys or custom URLs |
+| StorageKeys.LLM_SOURCE_CHECK_HISTORY | volatile-cache | excluded | excluded | Device-local credential/capability check summary codes and timings |
 | StorageKeys.LLM_SOURCE_MIGRATION_VERSION | setting | plaintext | excluded | Idempotent legacy comment/manga provider migration marker |
 | StorageKeys.SYNC_WEBDAV_URL | credential-group | encrypted-only | excluded | WebDAV endpoint; restored atomically with the credential group |
 | StorageKeys.SYNC_WEBDAV_USERNAME | credential-group | encrypted-only | excluded | WebDAV username; restored atomically with the credential group |

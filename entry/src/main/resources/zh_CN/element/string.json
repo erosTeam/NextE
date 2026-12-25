@@ -4678,19 +4678,19 @@
     },
     {
       "name": "comic_visual_route",
-      "value": "制图方式"
+      "value": "翻译方式"
     },
     {
       "name": "comic_visual_route_local",
-      "value": "端侧处理"
+      "value": "本地识别与排版"
     },
     {
       "name": "comic_visual_route_self_hosted",
-      "value": "自部署"
+      "value": "Manga Translator UI"
     },
     {
       "name": "comic_visual_route_torii",
-      "value": "Torii 云端整图"
+      "value": "Torii 云端翻译"
     },
     {
       "name": "comic_translation_multimodal_assist",
@@ -4698,11 +4698,11 @@
     },
     {
       "name": "comic_translation_multimodal_assist_notice",
-      "value": "开启后会向所选 LLM 上传整页图片和文字区域裁图；关闭后只发送 OCR 文本与上下文"
+      "value": "开启时发送原图和文字裁图。关闭时只发送识别出的文字和上下文"
     },
     {
       "name": "comic_translation_multimodal_source_unsupported",
-      "value": "当前 LLM 源不支持图片输入"
+      "value": "当前连接不支持图片输入"
     },
     {
       "name": "comic_visual_route_self_hosted_confirm_title",
@@ -4794,7 +4794,7 @@
     },
     {
       "name": "comic_torii_available_credits",
-      "value": "可用 Credits"
+      "value": "可用额度"
     },
     {
       "name": "comic_torii_notice_managed",
@@ -4806,7 +4806,7 @@
     },
     {
       "name": "comic_render_service_title",
-      "value": "自部署"
+      "value": "Manga Translator UI"
     },
     {
       "name": "comic_render_service_configured",
@@ -4878,15 +4878,15 @@
     },
     {
       "name": "comic_render_service_check_hint",
-      "value": "检查能力与登录，不上传漫画图片"
+      "value": "检查登录和翻译接口"
     },
     {
       "name": "comic_render_service_check_running",
-      "value": "正在检查服务能力与登录…"
+      "value": "正在检查连接…"
     },
     {
       "name": "comic_render_service_check_success",
-      "value": "导出与回填能力可用"
+      "value": "连接成功"
     },
     {
       "name": "comic_render_service_check_success_revision",
@@ -4894,7 +4894,7 @@
     },
     {
       "name": "comic_render_service_check_failed",
-      "value": "连接失败：%s"
+      "value": "连接失败，请检查服务地址和登录信息"
     },
     {
       "name": "comic_render_service_session_expired",
@@ -4970,35 +4970,35 @@
     },
     {
       "name": "comic_translation_codex_experimental_hint",
-      "value": "该通道复刻第三方客户端的设备码流程与 ChatGPT Codex 私有后端，并非公开 Platform API；端点、模型权限和风控均可能变化。OAuth 凭据仅保存在本设备，不进入备份或同步"
+      "value": "Codex 登录为实验功能，可能失效。凭据仅保存在本机"
     },
     {
       "name": "comic_translation_live_evaluation_title",
-      "value": "提供方评测"
+      "value": "试译样页"
     },
     {
       "name": "comic_translation_live_evaluation_hint",
-      "value": "2 张原创样例 · 执行前确认"
+      "value": "使用 2 张内置样页"
     },
     {
       "name": "comic_translation_live_evaluation_running",
-      "value": "正在上传原创样例并评测…"
+      "value": "正在试译样页…"
     },
     {
       "name": "comic_translation_live_evaluation_confirm",
-      "value": "使用当前提供方评测 2 张内置原创页？可能消耗额度，不会使用画廊页面"
+      "value": "试译 2 张内置样页？可能消耗额度"
     },
     {
       "name": "comic_translation_live_evaluation_start",
-      "value": "开始评测"
+      "value": "开始试译"
     },
     {
       "name": "comic_translation_live_evaluation_result",
-      "value": "%s 页有效 · 文本 %s · %s · %s"
+      "value": "完成 %s 页 · 匹配 %s 段文字 · %s · %s"
     },
     {
       "name": "comic_translation_live_evaluation_failed",
-      "value": "%s · %s 页有效"
+      "value": "试译中断，已完成 %s 页"
     },
     {
       "name": "comic_translation_live_evaluation_passed",
@@ -5026,7 +5026,7 @@
     },
     {
       "name": "comic_torii_live_evaluation_result_title",
-      "value": "Torii 实测"
+      "value": "Torii 试译结果"
     },
     {
       "name": "comic_torii_live_evaluation_summary",
@@ -5042,7 +5042,7 @@
     },
     {
       "name": "comic_torii_live_evaluation_translated",
-      "value": "译图"
+      "value": "译文图"
     },
     {
       "name": "reader_comic_translation_action",
@@ -5098,15 +5098,15 @@
     },
     {
       "name": "llm_sources_title",
-      "value": "LLM 源"
+      "value": "模型供应商"
     },
     {
       "name": "llm_sources_hint",
-      "value": "统一管理可复用的 LLM 源（API 与 Codex OAuth）"
+      "value": "管理 API 和 Codex 连接"
     },
     {
       "name": "llm_sources_empty",
-      "value": "暂无 LLM 源"
+      "value": "尚未添加连接"
     },
     {
       "name": "llm_sources_empty_hint",
@@ -5114,7 +5114,7 @@
     },
     {
       "name": "llm_source_add",
-      "value": "添加 LLM 源"
+      "value": "添加连接"
     },
     {
       "name": "llm_source_add_hint",
@@ -5142,7 +5142,7 @@
     },
     {
       "name": "llm_source_detail_title",
-      "value": "LLM 源"
+      "value": "编辑连接"
     },
     {
       "name": "llm_source_missing",
@@ -5150,7 +5150,7 @@
     },
     {
       "name": "llm_source_name",
-      "value": "名称"
+      "value": "连接名称"
     },
     {
       "name": "llm_source_name_hint",
@@ -5174,7 +5174,7 @@
     },
     {
       "name": "llm_source_support_manga",
-      "value": "用于漫画翻译"
+      "value": "支持图片输入"
     },
     {
       "name": "llm_source_support_manga_hint",
@@ -5214,11 +5214,11 @@
     },
     {
       "name": "llm_source_codex_logout_confirm",
-      "value": "从本设备移除该源的 Codex 登录？"
+      "value": "从本机移除此连接的 Codex 登录信息？"
     },
     {
       "name": "llm_source_delete",
-      "value": "删除 LLM 源"
+      "value": "删除连接"
     },
     {
       "name": "llm_source_delete_hint",
@@ -5226,11 +5226,11 @@
     },
     {
       "name": "llm_source_delete_confirm",
-      "value": "确定删除该 LLM 源？"
+      "value": "确定删除此连接？"
     },
     {
       "name": "llm_source_delete_referenced",
-      "value": "%s 正在使用该 LLM 源。删除后，相关功能将保持未配置，不会自动切换"
+      "value": "「%s」正在使用此连接。删除后需要重新选择连接。"
     },
     {
       "name": "llm_source_delete_failed",
@@ -5238,7 +5238,7 @@
     },
     {
       "name": "llm_binding_source",
-      "value": "LLM 源"
+      "value": "连接"
     },
     {
       "name": "llm_binding_model",
@@ -5472,15 +5472,42 @@
       "name": "subtab_style_capsule",
       "value": "胶囊"
     },
-    {"name": "eh_app_profile_auto", "value": "自动使用 NextE 专属配置"},
-    {"name": "eh_app_profile_auto_hint", "value": "登录后自动选择或创建 NextE 配置。关闭后可手动使用其他配置，不改变网站默认配置。"},
-    {"name": "tag_info_copy", "value": "复制标签"},
-    {"name": "tag_info_copied", "value": "已复制标签"},
-    {"name": "tag_info_copy_failed", "value": "复制标签失败"},
-    {"name": "detail_remote_favorite_remove", "value": "取消远端收藏"},
-    {"name": "detail_remote_favorite_remove_confirm", "value": "取消远端收藏并删除该收藏备注？"},
-    {"name": "detail_remote_favorite_removed", "value": "已取消远端收藏"},
-    {"name": "detail_remote_favorite_save_note", "value": "保存备注"},
+    {
+      "name": "eh_app_profile_auto",
+      "value": "自动使用 NextE 专属配置"
+    },
+    {
+      "name": "eh_app_profile_auto_hint",
+      "value": "登录后自动选择或创建 NextE 配置。关闭后可手动使用其他配置，不改变网站默认配置。"
+    },
+    {
+      "name": "tag_info_copy",
+      "value": "复制标签"
+    },
+    {
+      "name": "tag_info_copied",
+      "value": "已复制标签"
+    },
+    {
+      "name": "tag_info_copy_failed",
+      "value": "复制标签失败"
+    },
+    {
+      "name": "detail_remote_favorite_remove",
+      "value": "取消远端收藏"
+    },
+    {
+      "name": "detail_remote_favorite_remove_confirm",
+      "value": "取消远端收藏并删除该收藏备注？"
+    },
+    {
+      "name": "detail_remote_favorite_removed",
+      "value": "已取消远端收藏"
+    },
+    {
+      "name": "detail_remote_favorite_save_note",
+      "value": "保存备注"
+    },
     {
       "name": "local_block_identity_member",
       "value": "用户 ID %s"
@@ -5565,55 +5592,202 @@
       "name": "comment_word_panel_preview",
       "value": "将屏蔽：%s"
     },
-    {"name": "reader_display_brightness_enabled", "value": "独立亮度"},
-    {"name": "reader_display_brightness", "value": "亮度"},
-    {"name": "reader_display_filter_enabled", "value": "颜色滤镜"},
-    {"name": "reader_display_red", "value": "红色"},
-    {"name": "reader_display_green", "value": "绿色"},
-    {"name": "reader_display_blue", "value": "蓝色"},
-    {"name": "reader_display_alpha", "value": "不透明度"},
-    {"name": "reader_display_blend", "value": "混合模式"},
-    {"name": "reader_display_blend_default", "value": "默认"},
-    {"name": "reader_display_blend_multiply", "value": "正片叠底"},
-    {"name": "reader_display_blend_screen", "value": "滤色"},
-    {"name": "reader_display_blend_overlay", "value": "叠加"},
-    {"name": "reader_display_blend_lighten", "value": "变亮"},
-    {"name": "reader_display_blend_darken", "value": "变暗"},
-    {"name": "reader_display_grayscale", "value": "灰度"},
-    {"name": "reader_display_inverted", "value": "反色"},
-    {"name": "reader_display_hdr", "value": "自动HDR提亮"},
-    {"name": "reader_display_paper_texture", "value": "纸纹"},
-    {"name": "reader_display_paper_fine", "value": "细纸纹"},
-    {"name": "reader_display_paper_fiber", "value": "纤维纸"},
-    {"name": "reader_display_paper_newsprint", "value": "新闻纸"},
-    {"name": "reader_display_paper_cotton", "value": "冷白棉纸"},
-    {"name": "reader_display_paper_bamboo", "value": "竹浆纸"},
-    {"name": "reader_display_paper_aged", "value": "旧书纸"},
-    {"name": "reader_display_paper_strength", "value": "强度"},
-    {"name": "reader_settings_tab_mode", "value": "阅读模式"},
-    {"name": "reader_settings_tab_general", "value": "常规"},
-    {"name": "reader_settings_tab_filters", "value": "滤镜"},
-    {"name": "settings_reader_super_resolution_quicksrnet_speed", "value": "快速 RGB 2× 超分"},
-    {"name": "settings_reader_super_resolution_comparison_2x", "value": "2× 放大"},
-    {"name": "settings_reader_super_resolution_comparison_fast", "value": "特点：中度降噪，适合低清扫描；优点：字边更清楚，处理快；缺点：细网点放大后仍可能偏粗"},
-    {"name": "settings_reader_super_resolution_comparison_cunet2", "value": "特点：较强降噪，适合对白和线稿；优点：字边干净、线条清楚；缺点：密集网点可能变软"},
-    {"name": "settings_reader_super_resolution_comparison_cugan_se", "value": "特点：SE 无降噪版，适合扫描线稿；优点：能理清线条轮廓；缺点：细密网点可能变淡"},
-    {"name": "settings_reader_super_resolution_comparison_cugan_pro", "value": "特点：Pro 无降噪版，适合带排线的漫画；优点：实测比 Nose 多保留了背景斜线；缺点：细网点仍可能丢失"},
-    {"name": "settings_reader_super_resolution_comparison_cugan_nose", "value": "特点：Nose 无降噪版，清理力度较强；优点：能抚平杂乱底纹；缺点：背景细线可能消失，密集网点容易变成平灰"},
-    {"name": "settings_reader_super_resolution_comparison_mangajanai8", "value": "特点：小屏黑白日漫，需自动模式和 NPU；优点：比 12 块版快；缺点：细网点偏软，小字可能变形，彩页可能失色。 原作 the-database · CC BY-NC-SA 4.0"},
-    {"name": "settings_reader_super_resolution_comparison_mangajanai12", "value": "特点：黑白日漫，需自动模式和 NPU；优点：能重建印刷网点；缺点：彩页可能失色，笔刷和纸纹可能变成网点。 原作 the-database · CC BY-NC-SA 4.0"},
-    {"name": "settings_reader_super_resolution_quicksrnet_details", "value": "特点：适合对白和插画线稿；优点：放大快，笔画轮廓清楚；缺点：字边可能有颗粒，细网点容易丢失"},
-    {"name": "settings_reader_super_resolution_input_percent", "value": "模型输入预缩放"},
-    {"name": "settings_reader_super_resolution_input_percent_hint", "value": "100% 使用原图。自动按当前单页的显示宽度限制输入，较小的原图保留原尺寸。缩小输入更快，细线和网点可能变模糊。"},
-    {"name": "settings_reader_super_resolution_input_auto", "value": "自动（按屏幕）"},
-    {"name": "reader_series_override_reset", "value": "跟随全局设置"},
-    {"name": "reader_settings_tab_favorites", "value": "常用"},
-    {"name": "reader_settings_favorites_empty", "value": "长按设置项即可加入常用"},
-    {"name": "reader_setting_favorite_added", "value": "已加入常用"},
-    {"name": "reader_setting_favorite_removed", "value": "已从常用移除"},
-    {"name": "reader_setting_favorite_save_failed", "value": "无法保存常用设置"},
-    {"name": "reader_series_override_different", "value": "清除这部作品的单独设置，改用全局默认值"},
-    {"name": "reader_series_override_inherited", "value": "这部作品正在使用全局默认设置"},
+    {
+      "name": "reader_display_brightness_enabled",
+      "value": "独立亮度"
+    },
+    {
+      "name": "reader_display_brightness",
+      "value": "亮度"
+    },
+    {
+      "name": "reader_display_filter_enabled",
+      "value": "颜色滤镜"
+    },
+    {
+      "name": "reader_display_red",
+      "value": "红色"
+    },
+    {
+      "name": "reader_display_green",
+      "value": "绿色"
+    },
+    {
+      "name": "reader_display_blue",
+      "value": "蓝色"
+    },
+    {
+      "name": "reader_display_alpha",
+      "value": "不透明度"
+    },
+    {
+      "name": "reader_display_blend",
+      "value": "混合模式"
+    },
+    {
+      "name": "reader_display_blend_default",
+      "value": "默认"
+    },
+    {
+      "name": "reader_display_blend_multiply",
+      "value": "正片叠底"
+    },
+    {
+      "name": "reader_display_blend_screen",
+      "value": "滤色"
+    },
+    {
+      "name": "reader_display_blend_overlay",
+      "value": "叠加"
+    },
+    {
+      "name": "reader_display_blend_lighten",
+      "value": "变亮"
+    },
+    {
+      "name": "reader_display_blend_darken",
+      "value": "变暗"
+    },
+    {
+      "name": "reader_display_grayscale",
+      "value": "灰度"
+    },
+    {
+      "name": "reader_display_inverted",
+      "value": "反色"
+    },
+    {
+      "name": "reader_display_hdr",
+      "value": "自动HDR提亮"
+    },
+    {
+      "name": "reader_display_paper_texture",
+      "value": "纸纹"
+    },
+    {
+      "name": "reader_display_paper_fine",
+      "value": "细纸纹"
+    },
+    {
+      "name": "reader_display_paper_fiber",
+      "value": "纤维纸"
+    },
+    {
+      "name": "reader_display_paper_newsprint",
+      "value": "新闻纸"
+    },
+    {
+      "name": "reader_display_paper_cotton",
+      "value": "冷白棉纸"
+    },
+    {
+      "name": "reader_display_paper_bamboo",
+      "value": "竹浆纸"
+    },
+    {
+      "name": "reader_display_paper_aged",
+      "value": "旧书纸"
+    },
+    {
+      "name": "reader_display_paper_strength",
+      "value": "强度"
+    },
+    {
+      "name": "reader_settings_tab_mode",
+      "value": "阅读模式"
+    },
+    {
+      "name": "reader_settings_tab_general",
+      "value": "常规"
+    },
+    {
+      "name": "reader_settings_tab_filters",
+      "value": "滤镜"
+    },
+    {
+      "name": "settings_reader_super_resolution_quicksrnet_speed",
+      "value": "快速 RGB 2× 超分"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_2x",
+      "value": "2× 放大"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_fast",
+      "value": "特点：中度降噪，适合低清扫描；优点：字边更清楚，处理快；缺点：细网点放大后仍可能偏粗"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cunet2",
+      "value": "特点：较强降噪，适合对白和线稿；优点：字边干净、线条清楚；缺点：密集网点可能变软"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cugan_se",
+      "value": "特点：SE 无降噪版，适合扫描线稿；优点：能理清线条轮廓；缺点：细密网点可能变淡"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cugan_pro",
+      "value": "特点：Pro 无降噪版，适合带排线的漫画；优点：实测比 Nose 多保留了背景斜线；缺点：细网点仍可能丢失"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_cugan_nose",
+      "value": "特点：Nose 无降噪版，清理力度较强；优点：能抚平杂乱底纹；缺点：背景细线可能消失，密集网点容易变成平灰"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_mangajanai8",
+      "value": "特点：小屏黑白日漫，需自动模式和 NPU；优点：比 12 块版快；缺点：细网点偏软，小字可能变形，彩页可能失色。 原作 the-database · CC BY-NC-SA 4.0"
+    },
+    {
+      "name": "settings_reader_super_resolution_comparison_mangajanai12",
+      "value": "特点：黑白日漫，需自动模式和 NPU；优点：能重建印刷网点；缺点：彩页可能失色，笔刷和纸纹可能变成网点。 原作 the-database · CC BY-NC-SA 4.0"
+    },
+    {
+      "name": "settings_reader_super_resolution_quicksrnet_details",
+      "value": "特点：适合对白和插画线稿；优点：放大快，笔画轮廓清楚；缺点：字边可能有颗粒，细网点容易丢失"
+    },
+    {
+      "name": "settings_reader_super_resolution_input_percent",
+      "value": "模型输入预缩放"
+    },
+    {
+      "name": "settings_reader_super_resolution_input_percent_hint",
+      "value": "100% 使用原图。自动按当前单页的显示宽度限制输入，较小的原图保留原尺寸。缩小输入更快，细线和网点可能变模糊。"
+    },
+    {
+      "name": "settings_reader_super_resolution_input_auto",
+      "value": "自动（按屏幕）"
+    },
+    {
+      "name": "reader_series_override_reset",
+      "value": "跟随全局设置"
+    },
+    {
+      "name": "reader_settings_tab_favorites",
+      "value": "常用"
+    },
+    {
+      "name": "reader_settings_favorites_empty",
+      "value": "长按设置项即可加入常用"
+    },
+    {
+      "name": "reader_setting_favorite_added",
+      "value": "已加入常用"
+    },
+    {
+      "name": "reader_setting_favorite_removed",
+      "value": "已从常用移除"
+    },
+    {
+      "name": "reader_setting_favorite_save_failed",
+      "value": "无法保存常用设置"
+    },
+    {
+      "name": "reader_series_override_different",
+      "value": "清除这部作品的单独设置，改用全局默认值"
+    },
+    {
+      "name": "reader_series_override_inherited",
+      "value": "这部作品正在使用全局默认设置"
+    },
     {
       "name": "settings_reader_tap_zone_menu_only",
       "value": "仅菜单"
@@ -5657,6 +5831,518 @@
     {
       "name": "reader_continuation_unavailable",
       "value": "这台设备暂时无法打开该画廊。"
+    },
+    {
+      "name": "comic_koharu_token",
+      "value": "Bearer 令牌（选填，需 HTTPS）"
+    },
+    {
+      "name": "comic_visual_route_koharu",
+      "value": "Koharu"
+    },
+    {
+      "name": "common_close",
+      "value": "关闭"
+    },
+    {
+      "name": "llm_check_account",
+      "value": "登录状态已验证"
+    },
+    {
+      "name": "llm_check_action",
+      "value": "测试连接"
+    },
+    {
+      "name": "llm_check_again",
+      "value": "重新检查"
+    },
+    {
+      "name": "llm_check_auth",
+      "value": "认证失败，请检查 Key 和供应商"
+    },
+    {
+      "name": "llm_check_balance",
+      "value": "服务商提示额度不足"
+    },
+    {
+      "name": "llm_check_catalog",
+      "value": "已获取模型列表"
+    },
+    {
+      "name": "llm_check_denied",
+      "value": "访问被拒绝，请检查权限"
+    },
+    {
+      "name": "llm_check_directory",
+      "value": "获取模型列表"
+    },
+    {
+      "name": "llm_check_empty",
+      "value": "未收到有效的模型文本回复"
+    },
+    {
+      "name": "llm_check_invalid",
+      "value": "请检查地址、协议和模型 ID"
+    },
+    {
+      "name": "llm_check_key",
+      "value": "验证 API Key"
+    },
+    {
+      "name": "llm_check_last",
+      "value": "上次测试"
+    },
+    {
+      "name": "llm_check_login",
+      "value": "无法验证登录状态"
+    },
+    {
+      "name": "llm_check_low",
+      "value": "Key 有效，余额不足"
+    },
+    {
+      "name": "llm_check_manual",
+      "value": "请在「可用模型」中测试模型"
+    },
+    {
+      "name": "llm_check_missing",
+      "value": "请先填写 API Key"
+    },
+    {
+      "name": "llm_check_model",
+      "value": "模型已响应"
+    },
+    {
+      "name": "llm_check_network",
+      "value": "连接失败或超时，请检查网络和地址"
+    },
+    {
+      "name": "llm_check_pending",
+      "value": "尚未测试"
+    },
+    {
+      "name": "llm_check_prompt",
+      "value": "向 %s 发送一次“Reply only with OK.”，可能产生费用。不发送漫画内容。"
+    },
+    {
+      "name": "llm_check_public",
+      "value": "已获取模型列表，无法验证 Key"
+    },
+    {
+      "name": "llm_check_rate",
+      "value": "请求受限，请稍后重试或检查额度"
+    },
+    {
+      "name": "llm_check_rejected",
+      "value": "请求被拒绝，请核对接口配置"
+    },
+    {
+      "name": "llm_check_route",
+      "value": "接口或模型不可用，请核对地址和模型 ID"
+    },
+    {
+      "name": "llm_check_server",
+      "value": "服务暂时异常，请稍后重试"
+    },
+    {
+      "name": "llm_check_trial",
+      "value": "测试模型"
+    },
+    {
+      "name": "llm_check_unexpected",
+      "value": "返回格式异常，未能验证 Key"
+    },
+    {
+      "name": "llm_check_verified",
+      "value": "Key 已验证"
+    },
+    {
+      "name": "llm_manual_id",
+      "value": "请输入模型 ID"
+    },
+    {
+      "name": "llm_model_available",
+      "value": "可用模型"
+    },
+    {
+      "name": "llm_model_blocked",
+      "value": "模型已禁用"
+    },
+    {
+      "name": "llm_model_disable_id",
+      "value": "禁用此 ID"
+    },
+    {
+      "name": "llm_model_search",
+      "value": "搜索或输入模型 ID"
+    },
+    {
+      "name": "llm_no_model_api",
+      "value": "没有兼容的接口"
+    },
+    {
+      "name": "llm_no_vision_models",
+      "value": "请换用支持图片的模型或关闭图片辅助"
+    },
+    {
+      "name": "llm_provider_choose",
+      "value": "选择供应商"
+    },
+    {
+      "name": "llm_provider_direct",
+      "value": "模型厂商"
+    },
+    {
+      "name": "llm_provider_gateways",
+      "value": "聚合服务"
+    },
+    {
+      "name": "llm_provider_glm_cn",
+      "value": "智谱 GLM"
+    },
+    {
+      "name": "llm_provider_label",
+      "value": "供应商"
+    },
+    {
+      "name": "llm_provider_search",
+      "value": "搜索供应商"
+    },
+    {
+      "name": "llm_provider_zai",
+      "value": "Z.ai"
+    },
+    {
+      "name": "llm_quota_5h",
+      "value": "5 小时"
+    },
+    {
+      "name": "llm_quota_action",
+      "value": "余额与用量"
+    },
+    {
+      "name": "llm_quota_balance",
+      "value": "可用余额"
+    },
+    {
+      "name": "llm_quota_cached",
+      "value": "上次成功获取于 %s"
+    },
+    {
+      "name": "llm_quota_cash",
+      "value": "现金余额"
+    },
+    {
+      "name": "llm_quota_days",
+      "value": "%s 天"
+    },
+    {
+      "name": "llm_quota_due",
+      "value": "已到重置时间，待更新"
+    },
+    {
+      "name": "llm_quota_free",
+      "value": "免费积分余额"
+    },
+    {
+      "name": "llm_quota_gift",
+      "value": "赠送余额"
+    },
+    {
+      "name": "llm_quota_hours",
+      "value": "%s 小时"
+    },
+    {
+      "name": "llm_quota_key",
+      "value": "Key 剩余额度"
+    },
+    {
+      "name": "llm_quota_mcp",
+      "value": "MCP"
+    },
+    {
+      "name": "llm_quota_minutes",
+      "value": "%s 分钟"
+    },
+    {
+      "name": "llm_quota_month",
+      "value": "本月"
+    },
+    {
+      "name": "llm_quota_monthly",
+      "value": "月度积分余额"
+    },
+    {
+      "name": "llm_quota_plan",
+      "value": "套餐"
+    },
+    {
+      "name": "llm_quota_purchased",
+      "value": "购买积分余额"
+    },
+    {
+      "name": "llm_quota_refresh",
+      "value": "刷新"
+    },
+    {
+      "name": "llm_quota_refreshing",
+      "value": "刷新中"
+    },
+    {
+      "name": "llm_quota_reset",
+      "value": "%s后重置"
+    },
+    {
+      "name": "llm_quota_soon",
+      "value": "1 分钟内重置"
+    },
+    {
+      "name": "llm_quota_spent",
+      "value": "Key 已用金额"
+    },
+    {
+      "name": "llm_quota_unavailable",
+      "value": "暂时无法获取余额或套餐用量"
+    },
+    {
+      "name": "llm_quota_updated",
+      "value": "更新于 %s"
+    },
+    {
+      "name": "llm_quota_used",
+      "value": "已用 %s"
+    },
+    {
+      "name": "llm_quota_voucher",
+      "value": "代金券"
+    },
+    {
+      "name": "llm_quota_week",
+      "value": "本周"
+    },
+    {
+      "name": "llm_source_custom",
+      "value": "自定义"
+    },
+    {
+      "name": "llm_supported_apis",
+      "value": "支持的接口"
+    },
+    {
+      "name": "reader_translation_model_catalog_failed",
+      "value": "获取模型失败"
+    },
+    {
+      "name": "comic_koharu_url",
+      "value": "服务器地址"
+    },
+    {
+      "name": "comic_koharu_token_hint",
+      "value": "可选 Bearer 令牌（需使用 HTTPS）"
+    },
+    {
+      "name": "comic_translation_configurations",
+      "value": "翻译配置"
+    },
+    {
+      "name": "comic_translation_configuration_use",
+      "value": "当前配置"
+    },
+    {
+      "name": "comic_translation_configuration_use_hint",
+      "value": "切换或修改后立即生效"
+    },
+    {
+      "name": "comic_translation_configuration_default",
+      "value": "默认配置"
+    },
+    {
+      "name": "comic_translation_configuration_add",
+      "value": "新建配置"
+    },
+    {
+      "name": "comic_translation_configuration_rename",
+      "value": "重命名"
+    },
+    {
+      "name": "comic_translation_configuration_delete",
+      "value": "删除此配置"
+    },
+    {
+      "name": "comic_translation_configuration_delete_message",
+      "value": "删除配置「%s」？"
+    },
+    {
+      "name": "comic_translation_configuration_name",
+      "value": "配置名称"
+    },
+    {
+      "name": "llm_disabled_test",
+      "value": "此连接已禁用该模型"
+    },
+    {
+      "name": "llm_quota_cached_error_prefix",
+      "value": "%s · 上次更新"
+    },
+    {
+      "name": "llm_quota_error_unavailable",
+      "value": "刷新失败"
+    },
+    {
+      "name": "llm_quota_error_auth",
+      "value": "认证失败"
+    },
+    {
+      "name": "llm_quota_error_rate",
+      "value": "请求限流"
+    },
+    {
+      "name": "llm_quota_error_denied",
+      "value": "无权限"
+    },
+    {
+      "name": "reader_translation_language_auto",
+      "value": "自动识别"
+    },
+    {
+      "name": "reader_translation_language_de",
+      "value": "Deutsch"
+    },
+    {
+      "name": "reader_translation_language_en",
+      "value": "English"
+    },
+    {
+      "name": "reader_translation_language_es",
+      "value": "Español"
+    },
+    {
+      "name": "reader_translation_language_fr",
+      "value": "Français"
+    },
+    {
+      "name": "reader_translation_language_ja",
+      "value": "日本語"
+    },
+    {
+      "name": "reader_translation_language_ko",
+      "value": "한국어"
+    },
+    {
+      "name": "reader_translation_language_pt",
+      "value": "Português"
+    },
+    {
+      "name": "reader_translation_language_ru",
+      "value": "Русский"
+    },
+    {
+      "name": "reader_translation_language_zh_CN",
+      "value": "简体中文"
+    },
+    {
+      "name": "reader_translation_language_zh_TW",
+      "value": "繁體中文"
+    },
+    {
+      "name": "reader_translation_model_download_failed",
+      "value": "端侧漫画模型下载失败"
+    },
+    {
+      "name": "reader_translation_settings_load_failed",
+      "value": "读取翻译设置失败"
+    },
+    {
+      "name": "reader_translation_settings_save_failed",
+      "value": "保存翻译设置失败"
+    },
+    {
+      "name": "reader_translation_source_language",
+      "value": "源语言"
+    },
+    {
+      "name": "reader_translation_target_language",
+      "value": "目标语言"
+    },
+    {
+      "name": "comic_translation_group_language",
+      "value": "翻译与语言"
+    },
+    {
+      "name": "comic_translation_configuration_saving",
+      "value": "正在保存翻译配置…"
+    },
+    {
+      "name": "comic_translation_evaluation_save_and_run",
+      "value": "保存并试译"
+    },
+    {
+      "name": "comic_translation_configurations_changed",
+      "value": "其他设置页面已修改配置，请重新打开设置"
+    },
+    {
+      "name": "comic_render_service_guide_title",
+      "value": "部署指南"
+    },
+    {
+      "name": "comic_render_service_guide_online",
+      "value": "查看在线版"
+    },
+    {
+      "name": "comic_koharu_guide",
+      "value": "部署指南"
+    },
+    {
+      "name": "comic_koharu_guide_hint",
+      "value": "在 Koharu 后台选模型"
+    },
+    {
+      "name": "comic_koharu_check_hint",
+      "value": "检查翻译接口"
+    },
+    {
+      "name": "comic_koharu_checking",
+      "value": "正在检查连接…"
+    },
+    {
+      "name": "comic_koharu_check_success",
+      "value": "连接成功"
+    },
+    {
+      "name": "comic_render_service_guide",
+      "value": "部署指南"
+    },
+    {
+      "name": "comic_render_service_guide_hint",
+      "value": "模型在服务端设置"
+    },
+    {
+      "name": "comic_render_service_guide_failed",
+      "value": "无法打开部署指南"
+    },
+    {
+      "name": "comic_torii_credits_failed",
+      "value": "额度刷新失败"
+    },
+    {
+      "name": "llm_binding_select_source",
+      "value": "选择连接"
+    },
+    {
+      "name": "llm_binding_manage_sources",
+      "value": "管理连接"
+    },
+    {
+      "name": "llm_translation_model",
+      "value": "翻译模型"
+    },
+    {
+      "name": "llm_pick_model",
+      "value": "选择模型"
+    },
+    {
+      "name": "llm_pick_connection_first",
+      "value": "请先选择连接"
     }
   ]
 }

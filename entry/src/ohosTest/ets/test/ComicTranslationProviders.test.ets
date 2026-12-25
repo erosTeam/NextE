@@ -852,7 +852,8 @@ export default function comicTranslationProvidersTest(): void {
 
     it('bounds model catalog entries and drops invalid identifiers', 0, (done: Function) => {
       const entries: string[] = []
-      for (let index: number = 0; index < 513; index++) {
+      // Koma's catalog keeps up to 2048 entries; the bounded payload limit is checked separately.
+      for (let index: number = 0; index < 2049; index++) {
         entries.push('{}')
       }
       let countMessage: string = ''

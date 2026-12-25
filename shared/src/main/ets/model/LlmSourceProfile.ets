@@ -1,4 +1,5 @@
 import { util } from '@kit.ArkTS'
+import { LlmModelRoutes } from './LlmModelRoutes'
 
 export const LLM_SOURCE_PROFILE_SCHEMA_VERSION: number = 1
 export const LLM_SOURCE_TYPE_OPENAI_COMPATIBLE: string = 'openai_compatible'
@@ -51,6 +52,14 @@ export class LlmSourceProfile {
   displayName: string = ''
   sourceType: string = LLM_SOURCE_TYPE_OPENAI_COMPATIBLE
   baseUrl: string = ''
+  providerPresetId: string = ''
+  // Local to this connection. Never rewrite a consumer's selection or blacklist
+  // the same model on another connection, even if their endpoints match.
+  disabledModelIds: string[] = []
+
+  modelDisabled(id: string): boolean {
+    return this.disabledModelIds.includes(id.trim())
+  }
   sourceRevision: number = 0
   capabilities: LlmSourceCapabilities = new LlmSourceCapabilities()
   accountIdentityHash: string = ''
@@ -64,11 +73,14 @@ export class LlmSourceProfile {
     value.displayName = this.displayName
     value.sourceType = this.sourceType
     value.baseUrl = this.baseUrl
+    value.providerPresetId = this.providerPresetId
+    value.disabledModelIds = this.disabledModelIds.slice()
     value.sourceRevision = this.sourceRevision
     value.capabilities = this.capabilities.copy()
     value.accountIdentityHash = this.accountIdentityHash
     value.createdAt = this.createdAt
     value.updatedAt = this.updatedAt
+    LlmModelRoutes.copyBinding(this, value)
     return value
   }
 
@@ -78,6 +90,7 @@ export class LlmSourceProfile {
       this.baseUrl,
       this.accountIdentityHash,
       this.capabilities.requestIdentity(),
+      this.disabledModelIds,
     ])
   }
 }
@@ -125,9 +138,33 @@ export function isLlmReasoningEffort(value: string): boolean {
     value === LLM_REASONING_EFFORT_MAX
 }
 
-export function supportsCommentTranslation(profile: LlmSourceProfile): boolean {
+export class LlmSourceConnection {
+  profile: LlmSourceProfile = new LlmSourceProfile()
+  apiKey: string = ''
+
+  copy(): LlmSourceConnection {
+    const value: LlmSourceConnection = new LlmSourceConnection()
+    value.profile = this.profile.copy()
+    value.apiKey = this.apiKey
+    return value
+  }
+}
+
+export function supportsCommentTranslation(
+  profile: LlmSourceProfile,
+  model: string = '',
+): boolean {
+  if (model.length > 0 && profile.modelDisabled(model)) {
+    return false
+  }
   if (profile.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
-    return profile.capabilities.chatCompletions
+    if (!profile.capabilities.chatCompletions) {
+      return false
+    }
+    if (model.length > 0) {
+      return LlmModelRoutes.api(profile, model) === 'chat'
+    }
+    return true
   }
   if (profile.sourceType === LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL) {
     return profile.capabilities.responses
@@ -138,13 +175,25 @@ export function supportsCommentTranslation(profile: LlmSourceProfile): boolean {
 export function supportsMangaTranslation(
   profile: LlmSourceProfile,
   requireImageInput: boolean = true,
+  model: string = '',
 ): boolean {
+  if (model.length > 0 && profile.modelDisabled(model)) {
+    return false
+  }
   if (profile.sourceType !== LLM_SOURCE_TYPE_OPENAI_COMPATIBLE &&
     profile.sourceType !== LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL) {
     return false
   }
-  return profile.capabilities.responses &&
-    (!requireImageInput || profile.capabilities.imageInput)
+  const supported = profile.sourceType === LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL ?
+    profile.capabilities.responses : LlmModelRoutes.api(profile, model).length > 0
+  return supported && (!requireImageInput || LlmModelRoutes.acceptsImage(profile, model))
+}
+
+/** Only an explicit custom OpenAI-compatible connection may run without an API key.
+ * Presets, unknown source types, and Codex OAuth always require credentials. */
+export function allowsKeylessLlmSource(profile: LlmSourceProfile): boolean {
+  return profile.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE &&
+    profile.providerPresetId === ''
 }
 
 export function generateLlmSourceProfileId(): string {

@@ -1103,6 +1103,14 @@ MAE/PSNR 或可解释人工复核；不得用单张复杂背景的优势覆盖�
 5. 人工译文和术语的保留、导出、备份与同步语义；
 6. 消字/修复的质量档位、字体来源和渲染产物的磁盘上限。
 
+## 模型供应商与自部署路线更新（2026-12-25）
+
+- 模型供应商连接支持 10 个预设（OpenAI、DeepSeek、GLM、Z.ai、Kimi、Gemini、Command Code、OpenCode Go、OpenRouter、SiliconFlow）、自定义 OpenAI 兼容连接与 Codex OAuth。预设连接隐藏自定义地址与协议开关；旧手填连接保持自定义，不按域名自动套用预设。
+- 地址解析（`OpenAiEndpoint`）保留完整端点与查询参数，不再自动补 `/v1`；模型目录（`ComicTranslationModelCatalogService`）与调用链路按 `LlmModelRoutes` 观测结果选择 Chat Completions 或 Responses 双协议，不支持的协议不自动重发。
+- 连接级禁用模型（`disabledModelIds`）在模型选择页及运行时解析前拦截，不影响其他连接；凭据检查（`LlmConnectionCheck`）与额度/用量快照（`LlmQuotaCache`）、检查记录（`LlmCheckHistory`）、公开路由提示（`LLM_PUBLIC_MODEL_ROUTES_CACHE`）均作为本机 `volatile-cache` 存储，排除于备份与同步之外。
+- 评论翻译与漫画翻译复用同一套独立「选择连接 / 选择模型（独立路由 `LlmModelPicker`）/ 管理连接」入口，保持即时保存与现有 `reasoning_effort` 覆盖。
+- 自部署整页路线新增 Koharu（`KoharuWholePageRenderBackend`），原 `self_hosted` 路线切换至官方 Manga Translator UI 整页接口（`MangaTranslatorUiWholePageBackend`，由服务端选择默认翻译器/模型）。
+
 ## 维护规则
 
 - 改变页面文档语义、数据所有权、模型输入隐私、上下文优先级或阶段退出条件时更新本文件的“最近

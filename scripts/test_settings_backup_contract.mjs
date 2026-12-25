@@ -113,6 +113,9 @@ ok('rotating Codex OAuth credentials are device-local and excluded from every ba
     /VOLATILE_EXCLUDED_KEYS[\s\S]*StorageKeys\.LLM_SOURCE_CODEX_OAUTH_TOKENS/.test(adapter) &&
     /VOLATILE_EXCLUDED_KEYS[\s\S]*StorageKeys\.LLM_SOURCE_MODEL_CATALOG_CACHE/.test(adapter) &&
     /VOLATILE_EXCLUDED_KEYS[\s\S]*StorageKeys\.LLM_SOURCE_USAGE_CACHE/.test(adapter) &&
+    /VOLATILE_EXCLUDED_KEYS[\s\S]*StorageKeys\.LLM_SOURCE_QUOTA_CACHE/.test(adapter) &&
+    /VOLATILE_EXCLUDED_KEYS[\s\S]*StorageKeys\.LLM_PUBLIC_MODEL_ROUTES_CACHE/.test(adapter) &&
+    /VOLATILE_EXCLUDED_KEYS[\s\S]*StorageKeys\.LLM_SOURCE_CHECK_HISTORY/.test(adapter) &&
   /BackupPreferencesAdapter\.isVolatileExcluded\(key\)[\s\S]*continue/.test(adapter) &&
   /if \(BackupPreferencesAdapter\.isVolatileExcluded\(key\)\)[\s\S]*return false/.test(adapter))
 ok('Preferences rollback replaces the backup scope and deletes import-added keys',
