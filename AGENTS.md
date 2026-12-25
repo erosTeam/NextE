@@ -52,11 +52,11 @@ The result must be `0 file(s)`.
 
 ### Device operations
 
-There is no default device. The user must select a full HDC target or an unambiguous shorthand. Resolve a
-shorthand against the current `Connected` output of `hdc list targets -v`; continue only on one match, and
-never infer a target from history, artifacts or another task. Before installation, launch, input, screenshot,
-layout, foreground inspection or logs, acquire the resolved target's lease with
-`scripts/device-lease --device <target> ...`; follow [device lease](docs/device-lease.md).
+There is no default device. Use the user's full HDC target or shorthand. Check `hdc list targets -v`.
+If the selected device is missing or offline, [resolve and reconnect it](docs/device-lease.md#短名解析规则)
+under its lease before asking for an address. Never select another device or infer one from past runs.
+Verify a unique Connected target and shell echo before use. Keep the lease for installation, launch,
+input, screenshots, layout, foreground inspection and logs.
 
 Every HDC command must run in the host environment outside the sandbox: sandboxed network restrictions make HDC report `Connect server failed`, empty output, or ping timeouts, none of which proves the device is offline. Never report a device as offline or disconnected from a sandboxed failure alone.
 
