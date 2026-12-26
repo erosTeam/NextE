@@ -1,13 +1,14 @@
 # NextE agent entry
 
-**未经用户明确允许，禁止更改样式；修 bug 也不例外。**
-
-This is the repository entrypoint. Keep durable rules here; put platform, product, device and build
-details in the linked guides. The current user request is the only source of scope or authorization.
+This is the repository entrypoint. Durable cross-task rules live in
+[始终生效规则](docs/agent-guides/always-loaded-rules.md); platform, product, device, build and
+module detail lives in the guides routed below. The current user request is the only source of
+scope or authorization.
 
 ## 每次开始
 
 - 先读 [始终生效规则](docs/agent-guides/always-loaded-rules.md)，再进行计划、修改、验证、派工或汇报。
+  其中不得擅改样式、当前任务和设备边界对所有任务生效。
 - 用户最新明确要求优先；旧计划、摘要、记忆、租约和自动唤醒不产生新任务或授权。
 - 查看当前源码、脚本、工作区与新鲜证据；计划、交接、产物和归档文档都不是当前事实。
 - 修改已有行为前，用文件名和符号查询 [已拒绝方案](docs/agent-guides/rejected-approaches.md)；匹配的 `REJECTED` 条目禁止恢复，除非用户审阅失败证据后明确重新允许。
@@ -29,34 +30,11 @@ details in the linked guides. The current user request is the only source of sco
 | 架构、模块边界 | [架构](docs/architecture.md) |
 | 规划、计划生命周期 | [路线图](docs/roadmap.md) / [计划生命周期](docs/plans/README.md) |
 
-## Hard stops
+## 强制边界
 
-### State Management V2
-
-`entry/`, `feature/` and `shared/` use V2 state only. Do not add or restore V1 decorators, adapters,
-allowlists, temporary bridges or key-churn refresh workarounds. If a requested change appears to require V1,
-stop with source/build evidence and propose a V2 design. For every ArkTS/UI/state change, run:
-
-```bash
-node scripts/test_v1_decorator_inventory_contract.mjs
-```
-
-The result must be `0 file(s)`.
-
-### Device operations
-
-There is no default device. Use the user's full HDC target or shorthand. Check `hdc list targets -v`.
-If the selected device is missing or offline, [resolve and reconnect it](docs/device-lease.md#短名解析规则)
-under its lease before asking for an address. Never select another device or infer one from past runs.
-Verify a unique Connected target and shell echo before use. Keep the lease for installation, launch,
-input, screenshots, layout, foreground inspection and logs.
-
-Every HDC command must run in the host environment outside the sandbox: sandboxed network restrictions make HDC report `Connect server failed`, empty output, or ping timeouts, none of which proves the device is offline. Never report a device as offline or disconnected from a sandboxed failure alone.
-
-### Pushes
-
-Before any push, run `bash scripts/run_ci_preflight.sh` and require success. After pushing, inspect the
-Actions run for the exact pushed commit; local builds or partial checks are not CI proof.
+强制边界各自只有一处权威：状态 V2 见 [HarmonyOS 指南](docs/agent-guides/harmonyos-default.md#状态管理-v2)，
+设备选择与租约见 [设备协议](docs/device-lease.md)，提交/推送见
+[始终生效规则](docs/agent-guides/always-loaded-rules.md#脚本与仓库) 与[本地开发](docs/agent-guides/local-development.md#基础检查)。
 
 ## Working boundaries
 
@@ -65,8 +43,10 @@ Actions run for the exact pushed commit; local builds or partial checks are not 
   Use the current cross-host work order identified by the active task; per-app
   plans and historical receipts must not create a competing Reader queue.
 
-- Preserve unrelated user changes and do not commit, push, tag, merge or clean worktrees unless explicitly asked.
-- Keep UI fixes narrow; do not add custom controls or new contracts for ordinary layout, copy or visual taste.
-- Do not guess uncertain HarmonyOS APIs or runtime behavior; use `harmony-next` or official Huawei docs.
+- Preserve unrelated user changes. Commit/push rules are in the always-loaded rules.
+- UI fixes stay narrow; custom controls/contracts for ordinary layout, copy or taste are in the
+  [HarmonyOS guide](docs/agent-guides/harmonyos-default.md#原生-ui-与设计系统).
+- Uncertain HarmonyOS APIs/runtime behavior: confirm via the HarmonyOS guide's API sources
+  (`harmony-next` or official Huawei docs), not guesswork.
 - The reference projects are `../eros_fe`, `../V2Next` and `../eros_n_ohos`; confirm current NextE behavior first.
 - `docs/archive/` and `docs/plans/archive/` are historical evidence only and never create work or authorization.
