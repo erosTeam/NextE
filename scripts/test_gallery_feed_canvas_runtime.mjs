@@ -1384,6 +1384,100 @@ test('rotation mounts visible cards immediately and waits for scroll to refill t
   assert.equal(c.cells.length,c.plane.window(c.scrollY,c.viewportHeight,c.viewportHeight).length)
 })
 
+test('menu warms neighboring same-side paths without changing origins, reversal or scroll',()=>{
+  const go=(area,mode)=>{
+    area.feed.mode=mode
+    area.c.changed()
+  }
+  const start=()=>{
+    const area=fixture('simpleList')
+    area.runtime.y=0
+    area.c.scroll(0)
+    area.c.surfaceSized(area.c.viewportHeight,area.c.viewportWidth)
+    return area
+  }
+  const warm=start()
+  const cold=start()
+  cold.c.changed=()=>cold.c.relayout(true,cold.c.center())
+  const rangeUpdates=area=>{
+    const ranges=[]
+    area.c.onScrollIndex=(first,last)=>ranges.push([first,last])
+    return ranges
+  }
+  const warmRanges=rangeUpdates(warm),coldRanges=rangeUpdates(cold)
+  go(warm,'coverWall')
+  go(cold,'coverWall')
+  assert.ok(warm.c.warmCells.length>0)
+  const logical=area=>JSON.stringify([...area.c.current()])
+  assert.equal(logical(warm),logical(cold))
+  assert.deepEqual(warm.c.center(),cold.c.center())
+  assert.equal(warm.runtime.held,cold.runtime.held)
+  const rendered=Array.from(warm.c.renderCells(),cell=>warm.c.indices.get(cell.id))
+  assert.deepEqual(rendered,[...new Set(rendered)].sort((a,b)=>a-b))
+  assert.deepEqual(warmRanges,coldRanges)
+  const visible=warm.c.plane.window(warm.c.scrollY,warm.c.viewportHeight).map(id=>warm.c.indices.get(id))
+  const first=Math.min(...visible),last=Math.max(...visible)
+  for(const cell of warm.c.warmCells){
+    const index=warm.c.indices.get(cell.id)
+    assert.ok((index<first&&index>=first-warm.c.columns)||(index>last&&index<=last+warm.c.columns))
+    assert.ok(GalleryFeedPlane.feedOutside(cell.box,warm.c.plane.boxes.get(cell.id),
+      warm.c.scrollY,warm.c.scrollY+warm.c.viewportHeight))
+    assert.ok(warm.c.renderCells().includes(cell))
+  }
+  const warmed=warm.c.warmCells[0]
+  warm.step()
+  cold.step()
+  go(warm,'simpleList')
+  go(cold,'simpleList')
+  assert.equal(logical(warm),logical(cold))
+  assert.equal(warm.runtime.held,cold.runtime.held)
+  const scrolling=start()
+  go(scrolling,'coverWall')
+  scrolling.step()
+  const card=scrolling.c.warmCells.find(cell=>cell.id===warmed.id)
+  assert.ok(card)
+  scrolling.runtime.y=scrolling.c.plane.boxes.get(card.id).y
+  scrolling.c.scroll(0)
+  assert.equal(scrolling.cell(card.id),card)
+  assert.ok(!scrolling.c.warmCells.includes(card))
+  assert.ok(scrolling.c.moving)
+  const refreshed=start()
+  go(refreshed,'coverWall')
+  const cached=refreshed.c.warmCells[0]
+  const replacement={...cached.row}
+  refreshed.feed.replace([...refreshed.feed.rows.values()].map(row=>row===cached.row?replacement:row))
+  refreshed.c.reloaded()
+  refreshed.runtime.y=refreshed.c.plane.boxes.get(cached.id).y
+  refreshed.c.scroll(0)
+  assert.equal(refreshed.cell(cached.id),cached,'same key must retain the original cell')
+  assert.equal(cached.row,replacement)
+
+  const detached=start()
+  go(detached,'coverWall')
+  const retired=detached.c.warmCells[0]
+  assert.ok(retired)
+  detached.c.aboutToDisappear()
+  assert.ok(!detached.c.renderCells().includes(retired))
+  detached.c.aboutToAppear()
+  detached.c.surfaceSized(detached.c.viewportWidth+1,detached.c.viewportHeight)
+  detached.runtime.y=detached.c.plane.boxes.get(retired.id).y
+  detached.c.scroll(0)
+  assert.ok(detached.cell(retired.id))
+  assert.notEqual(detached.cell(retired.id),retired)
+
+  for(const area of [warm,cold]){
+    let loads=0
+    area.c.canStartBottomRefresh=()=>true
+    area.c.onLoad=()=>loads++
+    area.runtime.y=area.c.plane.height-area.c.viewportHeight
+    area.c.scroll(0)
+    assert.equal(loads,1,'real scroll into the final visible range reports pagination')
+  }
+  warm.settle()
+  cold.settle()
+  assert.deepEqual(warmRanges,coldRanges)
+})
+
 test('R124 the prefetch window returns a few cards per frame after a flight',()=>{
   const {c,feed,step,settle,runtime,queue,cell}=fixture('list')
   runtime.y=300
