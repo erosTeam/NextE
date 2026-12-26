@@ -147,9 +147,8 @@ export function computeCaptionCorners(ink: FeedInk, mode: string = ''): ClipRect
 }
 
 /**
- * Direct ArkUI attribute bridge for render-only frame updates.
- * Never mutates @Trace state during flight, avoiding JSView ExecuteRerender
- * and FlushLayoutTask text remeasurement on active animation frames.
+ * Direct ArkUI attribute bridge. Never mutates @Trace state during flight.
+ * Only live native boundaries and flowing captions need layout updates.
  */
 export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
   baseX: number = 0
@@ -200,7 +199,7 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     const native = this.nativeBoundary && typeof instance.borderRadius === 'function'
     if (this.hasSize && !native) {
       instance.width(this.w)
-      instance.height(this.h)
+      if (this.h > 0) instance.height(this.h)
     }
     if (this.hasTx) instance.translate({ x: this.tx - this.baseX - this.originX, y: this.ty - this.baseY - this.originY })
     if (this.hasScale) instance.scale({ x: this.sx, y: this.sy, centerX: this.centerX, centerY: this.centerY })
@@ -224,6 +223,14 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
       }
     }
     this.pushed = true
+  }
+
+  setFlowWidth(width: number): void {
+    if (this.hasSize && this.w === width) return
+    this.hasSize = true
+    this.w = width
+    this.h = 0
+    if (!this.defer && this.attribute) this.attribute.width(width)
   }
 
   setSize(width: number, height: number): void {
@@ -523,6 +530,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
   color?: ResourceColor = undefined
   hasWeight: boolean = false
   weight: number | string = 400
+  private runHeight?: number = undefined
   hasLineHeight: boolean = false
   lineHeight: number = 0
   hasWidth: boolean = false
@@ -559,7 +567,8 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.hasWeight) instance.fontWeight(this.weight)
     if (this.hasLineHeight && this.lineHeight > 0) instance.lineHeight(this.lineHeight)
     if (this.hasWidth && this.width > 0) instance.width(this.width)
-    if (this.hasRange) instance.constraintSize({ minWidth: this.rangeMin, maxWidth: this.rangeMax })
+    if (this.runHeight !== undefined) this.writeRunHeight(instance)
+    else if (this.hasRange) instance.constraintSize({ minWidth: this.rangeMin, maxWidth: this.rangeMax })
     else if (this.hasMaxW && this.maxW > 0) instance.constraintSize({ maxWidth: this.maxW })
     if (this.hasAlign) instance.textAlign(this.alignEnd ? TextAlign.End : TextAlign.Start)
     if (this.hasZ) instance.zIndex(this.zIdx)
@@ -687,6 +696,20 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     }
   }
 
+  // The original Text still occupies its place in the Column while split
+  // glyphs own the ink. Reserve exactly their line box, not a guessed wrap.
+  private writeRunHeight(attr: TextAttribute): void {
+    const h = this.runHeight
+    if (h) attr.constraintSize({ minHeight: h, maxHeight: h })
+    else attr.constraintSize({})
+  }
+
+  setRunHeight(height: number): void {
+    if (this.runHeight === height) return
+    this.runHeight = height
+    if (!this.defer && this.attribute) this.writeRunHeight(this.attribute)
+  }
+
   // Waterfall dates are right-aligned inside a slot whose width follows the
   // column spring. Range and alignment are one render pose: writing only
   // maxWidth leaves the declarative minWidth stale, and resetting one field
@@ -722,6 +745,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
   }
 
   reset(): void {
+    if (this.runHeight !== undefined) this.setRunHeight(0)
     const defer: boolean = this.defer
     const attr = defer ? undefined : this.attribute
     if (attr && this.attached) {
@@ -834,6 +858,32 @@ export interface FeedFieldRig {
   fieldBaseMetaY: number
 }
 
+// Only the mounted row still owns ink when rotation takes over a flight
+// to the wall. Keep its original layout base and clip, not a copy of its
+// fields. reset() leaves these bindings behind for the keyed card to use.
+export class FeedCaptionExit {
+  readonly mode: string
+  readonly host: FeedCommonUpdater
+  readonly clip: FeedCommonUpdater
+  readonly width: number
+
+  constructor(rig: FeedCardRig) {
+    this.mode = rig.naturalCaptionMode
+    this.host = rig.staticCaption
+    this.clip = rig.tagClip
+    this.width = rig.staticCaptionW
+  }
+
+  project(wall: FeedBox): void {
+    // Project in applySync and flush with the cover after the V2 pass.
+    // Keep the same local origin as feedInterpolate's empty endpoint.
+    this.host.setDeferred(true)
+    this.host.setTranslate(wall.textX, wall.textY)
+    this.host.setOpacity(0)
+    this.host.setDeferred(false)
+  }
+}
+
 /**
  * Per-card render-layer motion driver. One instance stays bound to one keyed FeedCell.
  * `arm()` prepares immutable flight geometry & palette once per transition; `apply()`
@@ -897,6 +947,8 @@ export class FeedCardRig {
   hasTags: boolean = false
   // Real caption component whose tag nodes stay mounted through the flight.
   tagLayoutMode: string = ''
+  flowingTags: boolean = false
+  naturalCaptionMode: string = ''
   // True when either endpoint is the compact waterfall overlay. The overlay subtree stays
   // mounted across the whole flight (including leaving compact) so its scrim and caption
   // fade with ink.compact instead of unmounting on frame 0.
@@ -1080,6 +1132,18 @@ export class FeedCardRig {
       (end.mode === ListMode.COVER_WALL && !isFeedOverlay(start.mode)) ||
       (start.mode === ListMode.WATERFALL && end.mode === ListMode.GRID) ?
       start.mode : end.mode
+    const list = si.list > 0 || ei.list > 0
+    const simple = si.simple > 0 || ei.simple > 0
+    const wall = (si.wall ?? 0) > 0 || (ei.wall ?? 0) > 0
+    const anotherCaption = si.regular + ei.regular + (si.grid ?? 0) + (ei.grid ?? 0) +
+      (si.compact ?? 0) + (ei.compact ?? 0) > 0
+    const natural = wall && list !== simple && !anotherCaption ?
+      (list ? ListMode.LIST : ListMode.SIMPLE_LIST) : ''
+    const previousNatural = this.naturalCaptionMode
+    const startOwnsCaption = natural !== '' && end.mode === ListMode.COVER_WALL
+    const naturalWidth = startOwnsCaption && start.travelling && previousNatural === natural ?
+      this.staticCaptionW : startOwnsCaption ? si.metaWidth : ei.metaWidth
+    this.naturalCaptionMode = natural
     const prevShapeKey = this.shapeKey
     const prevRigMode = this.rigMode
     const prevStaticCaptionW = this.staticCaptionW
@@ -1109,14 +1173,12 @@ export class FeedCardRig {
     const nextTagMode = preferEnd ? end.mode : preferStart ? start.mode :
       endRenderable ? end.mode : startRenderable ? start.mode : ''
     const nextTagInk = preferStart ? si : ei
-    const nextStaticCaptionW = nextTagInk.metaWidth
+    const nextStaticCaptionW = natural ? naturalWidth : nextTagInk.metaWidth
     this.tagLayoutMode = nextTagMode
     // GallerySimpleCard owns its own natural flow even though it has no tag
     // layout. Use that same endpoint for the wrapper and every child field.
     const layoutStart = this.isSimple ? start.mode === ListMode.SIMPLE_LIST &&
       end.mode !== ListMode.SIMPLE_LIST : preferStart && !preferEnd
-    this.fieldBaseMetaX = layoutStart ? si.metaX : ei.metaX
-    this.fieldBaseMetaY = layoutStart ? si.metaY : ei.metaY
     this.hasRatingRow = !!(si.rating || ei.rating) &&
       (si.simple > 0 || ei.simple > 0 || si.list > 0 || ei.list > 0)
     this.hasValue = !!(si.value || ei.value)
@@ -1137,7 +1199,21 @@ export class FeedCardRig {
     // ink.compact. A compact ink value on either endpoint keeps the overlay mounted for the whole flight.
     const nextHasCompactOverlay = start.mode === ListMode.WATERFALL_COMPACT ||
       end.mode === ListMode.WATERFALL_COMPACT || (si.compact ?? 0) > 0 || (ei.compact ?? 0) > 0
-    const shapeChanged = !reuseExtents || prevShapeKey !== nextShapeKey || prevRigMode !== mode
+    // A mixed start already carries the destination mode. Only a pure
+    // waterfall resize can use the same native Column at both ends.
+    const flow = start.mode === ListMode.WATERFALL && end.mode === ListMode.WATERFALL &&
+      si.regular === 1 && ei.regular === 1 && startHasTags && endHasTags
+    const shapeChanged = !reuseExtents || prevShapeKey !== nextShapeKey || prevRigMode !== mode ||
+      previousNatural !== natural || this.flowingTags !== flow
+    if (this.flowingTags && shapeChanged) this.title.reset()
+    this.flowingTags = flow
+    // Reversing without a remount leaves the split runs' declared origins
+    // unchanged. Their relative offsets must still use that same parent.
+    if (!flow || shapeChanged) {
+      this.fieldBaseMetaX = layoutStart ? si.metaX : ei.metaX
+      this.fieldBaseMetaY = layoutStart ? si.metaY : ei.metaY
+    }
+    if (!flow) this.tagClip.hasSize = false
     this.hasMovingFooter = !!(si.pages || ei.pages) &&
       ((!this.isRow && (si.simple > 0 || ei.simple > 0)) || this.isListFlight)
     this.hasCompactOverlay = nextHasCompactOverlay
@@ -1195,7 +1271,7 @@ export class FeedCardRig {
       this.maxCoverH = Math.max(this.maxCoverH, peakCoverH)
       this.baseMetaW = Math.max(this.baseMetaW, peakMetaW)
       this.baseMetaH = Math.max(this.baseMetaH, peakMetaH)
-      this.staticCaptionW = Math.max(this.staticCaptionW, nextStaticCaptionW)
+      this.staticCaptionW = natural ? nextStaticCaptionW : Math.max(this.staticCaptionW, nextStaticCaptionW)
     }
 
     const runCount = Math.max(si.runs?.length ?? 0, ei.runs?.length ?? 0)
@@ -1219,7 +1295,7 @@ export class FeedCardRig {
       this.captionSurface.setBase(si.metaX, si.metaY - startGap)
       this.staticCaption.setBase(si.metaX, si.metaY)
     }
-    if (shapeChanged) {
+    if (shapeChanged && !natural) {
       const choose = (a?: CaptionField, b?: CaptionField): CaptionField | undefined =>
         layoutStart ? (a ?? b) : (b ?? a)
       const base = (field: CaptionField | undefined, updater: FeedCommonUpdater | FeedTextUpdater): void => {
@@ -1268,8 +1344,8 @@ export class FeedCardRig {
     // Tags live on the real static caption component. Its flow layout is fixed
     // at the retained endpoint width, so base the existing updaters there and
     // let render-only translate map each frame to the interpolated ink.
-    if (shapeChanged || this.staticCaptionW !== prevStaticCaptionW ||
-      this.tagLayoutMode !== prevTagLayoutMode) {
+    if (!natural && !flow && (shapeChanged || this.staticCaptionW !== prevStaticCaptionW ||
+      this.tagLayoutMode !== prevTagLayoutMode)) {
       const tagsLen = Math.max(si.tags?.length ?? 0, ei.tags?.length ?? 0)
       for (let i = 0; i < tagsLen && i < this.tags.length; i++) {
         const baseInk = nextTagInk.tags?.[i] !== undefined ? nextTagInk :
@@ -1364,7 +1440,7 @@ export class FeedCardRig {
       this.compactOverlay.setOpacity(clampUnit(ink.compact ?? (box.mode === ListMode.WATERFALL_COMPACT ? 1 : 0)))
     }
 
-    // 5. Caption backing surface & static caption subtree (never remeasured per frame).
+    // 5. Caption backing surface & static caption subtree.
     // staticCaption ALWAYS anchors at real content origin (metaX, metaY) with padding.top === 0.
     // Only the backing captionSurface extends upward by `gap`, eliminating the 4vp/8vp settle drop.
     const gap = !this.isRow ? Math.max(0, box.textY - box.coverHeight - box.insetY) : 0
@@ -1373,6 +1449,8 @@ export class FeedCardRig {
     this.divider.setTranslate(0, box.height - T.SIMPLE_DIVIDER)
     this.divider.setScale(divScale, 1, '0%', '0%')
     this.divider.setOpacity(clampUnit(ink.simple))
+    this.staticCaption.setTranslate(ink.metaX, ink.metaY)
+    this.staticCaption.setOpacity(this.naturalCaptionMode ? clampUnit(ink.alpha) : 1)
     let contentFade = 1
     if (this.isListFlight) {
       const capH = Math.max(0.1, (ink.surfaceHeight ?? (box.height - ink.metaY)) + gap)
@@ -1383,9 +1461,7 @@ export class FeedCardRig {
       this.captionSurface.setTranslate(ink.metaX, ink.metaY - gap)
       this.captionSurface.setClipRect(capCorners)
       this.captionSurface.setOpacity(capAlpha)
-      this.staticCaption.setTranslate(ink.metaX, ink.metaY)
-      this.staticCaption.setOpacity(1)
-      if (ink.note) {
+      if (!this.naturalCaptionMode && ink.note) {
         this.setFieldOrigin(this.note, ink)
         this.note.setTranslate(ink.note.x, ink.note.y)
         this.note.setOpacity(ink.note.alpha)
@@ -1393,8 +1469,6 @@ export class FeedCardRig {
         if (noteHex) this.note.setFontColor(noteHex)
       }
     } else if (this.isSimple) {
-      this.staticCaption.setTranslate(ink.metaX, ink.metaY)
-      this.staticCaption.setOpacity(1)
       contentFade = clampUnit(ink.simple)
       const capCorners = computeCaptionCorners(ink, this.rigMode)
       capCorners.width = Math.max(0.1, ink.metaWidth)
@@ -1403,13 +1477,9 @@ export class FeedCardRig {
       this.captionSurface.setClipRect(capCorners)
       this.captionSurface.setOpacity(capAlpha)
     } else {
-      this.staticCaption.setTranslate(ink.metaX, ink.metaY)
       const crossRest = !travelling && this.rigMode !== box.mode
       const fadeAlpha = this.rigMode === ListMode.WATERFALL && (ink.grid ?? 0) > 0 ? ink.regular : ink.tile
       contentFade = travelling ? fadeAlpha : (crossRest ? 0 : 1)
-      // Real title/field nodes now live in this wrapper, so each node owns its
-      // own effective opacity; the wrapper itself must not multiply them.
-      this.staticCaption.setOpacity(1)
       const capH = Math.max(0.1, box.height - (ink.metaY - gap), this.isRow ? box.coverHeight : 0)
       const capW = Math.max(0.1, ink.metaWidth)
       const capCorners = computeCaptionCorners(ink, this.rigMode)
@@ -1423,7 +1493,7 @@ export class FeedCardRig {
     // Tags/notes travel the same path in every mode, not only list flights:
     // the unified moving-caption branch is their only owner whenever the
     // heading is moving (including grid/waterfall and cover-wall handoffs).
-    if (ink.note) {
+    if (!this.naturalCaptionMode && !this.flowingTags && ink.note) {
       this.setFieldOrigin(this.note, ink)
       this.note.setTranslate(ink.note.x, ink.note.y)
       this.note.setOpacity(ink.note.alpha * contentFade)
@@ -1431,7 +1501,11 @@ export class FeedCardRig {
       if (noteHex) this.note.setFontColor(noteHex)
     }
     if (ink.tags) {
-      for (let i = 0; i < ink.tags.length && i < this.tags.length; i++) {
+      // 201 #831/#837: endpoint-positioned chips can cross the last line
+      // and a peak-width Scroll can draw past the backing surface. Size the
+      // actual caption parent, leaving its height and both tag rows native.
+      if (this.flowingTags) this.tagClip.setFlowWidth(ink.metaWidth)
+      for (let i = 0; !this.naturalCaptionMode && !this.flowingTags && i < ink.tags.length && i < this.tags.length; i++) {
         const chip = ink.tags[i]
         this.tags[i].setTranslate(chip.x - ink.metaX, chip.y - ink.metaY)
         this.tags[i].setOpacity(chip.alpha * contentFade)
@@ -1439,8 +1513,7 @@ export class FeedCardRig {
       // Waterfall's two horizontal tag rows keep every chip at its natural width;
       // the whole tag area is clipped by the live caption content boundary instead
       // of shrinking each chip to the remaining width (which turned them into
-      // individual ellipses). The Stack keeps its reserved layout size and only
-      // owns this clip, so coordinates stay relative to metaX/metaY.
+      // individual ellipses). The origin stays relative to metaX/metaY.
       this.tagClip.setClipRect({
         width: Math.max(0.1, ink.x - ink.metaX + ink.width),
         height: Math.max(0.1, ink.surfaceHeight ?? (box.height - ink.metaY)),
@@ -1450,7 +1523,12 @@ export class FeedCardRig {
       this.tagClip.reset()
     }
 
-    if (!travelling) return
+    if (!travelling || this.naturalCaptionMode) return
+
+    if (this.flowingTags) {
+      if (ink.runs?.length) this.applyHeading(ink)
+      return
+    }
 
     // 6. Travelling fields (render-only translate + opacity + uniform scale/rotate).
     if (ink.date) {
@@ -1552,7 +1630,10 @@ export class FeedCardRig {
       }
     }
 
-    // 7. Moving title / split runs (zero TextLayoutAlgorithm::MeasureContent per frame).
+    this.applyHeading(ink)
+  }
+
+  private applyHeading(ink: FeedInk): void {
     if (ink.alpha > 0) {
       const ts = this.baseTitleSize > 0 ? ink.size / this.baseTitleSize : 1
       const compact = clampUnit(ink.compact ?? 0)
@@ -1575,6 +1656,7 @@ export class FeedCardRig {
             if (titleColor) u.setFontColor(titleColor)
           }
         }
+        if (this.flowingTags && ink.runHeight !== undefined) this.title.setRunHeight(ink.runHeight)
       }
       this.setFieldOrigin(this.title, ink)
       this.title.setTranslate(ink.x, ink.y)
@@ -1608,6 +1690,9 @@ export class FeedCardRig {
     this.isListFlight = false
     this.hasTagNoteFlight = false
     this.tagLayoutMode = ''
+    this.naturalCaptionMode = ''
+    this.flowingTags = false
+    this.tagClip.hasSize = false
     this.hasCompactOverlay = false
     this.hasSelected = selected
     this.cardBgResource = cardBg
@@ -1672,6 +1757,9 @@ export class FeedCardRig {
     this.rigMode = restBox ? restBox.mode : ''
     this.shapeKey = ''
     this.tagLayoutMode = ''
+    this.naturalCaptionMode = ''
+    this.flowingTags = false
+    this.tagClip.hasSize = false
     this.host.reset()
     // Keep permanent clipShape on cover / thumbClip / captionSurface (never write clipShape(undefined)).
     this.cover.reset(true)
@@ -1687,9 +1775,8 @@ export class FeedCardRig {
     this.divider.reset()
     this.titleRunTexts = []
     if (retireCaption) {
-      // The wall has no caption. ArkUI can still draw the previous caption
-      // nodes through the window transaction. Leave their bound updaters
-      // untouched and give the next flight fresh, unbound caption attributes.
+      // Never reset outgoing fields to opaque. The cell owns any natural
+      // row exit separately, so the next flight starts with clean bindings.
       this.staticCaption = new FeedCommonUpdater()
       this.tagClip = new FeedCommonUpdater()
       this.ratingRegular = new FeedCommonUpdater()

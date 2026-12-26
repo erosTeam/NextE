@@ -12,6 +12,7 @@ import {
   GalleryDetailTransitionMode,
 } from '../state/GalleryDetailTransitionSettingsState'
 import { connectNavStack } from '../state/NavStackHolder'
+import { ListMode } from '../state/ListModeState'
 import { ThemeConstants } from '../theme/ThemeConstants'
 
 const SOURCE_CAPTURE_TIMEOUT_MS: number = 4500
@@ -599,7 +600,9 @@ export class GalleryDetailTransitionCoordinator {
       }
       const heading = transition.heading
       heading.mode = sourceMode
-      if (gallery && gallery.gid === galleryId && gallery.title().length > 0 &&
+      // Rotation can leave a transparent row caption mounted with a valid wall
+      // rectangle. The wall owns only the cover, even before that Text unmounts.
+      if (sourceMode !== ListMode.COVER_WALL && gallery && gallery.gid === galleryId && gallery.title().length > 0 &&
         sourceCoverComponentId.length > 0 && heading.measure(uiContext, sourceCoverComponentId + '-heading', false)) {
         heading.source = sourceCoverComponentId + '-heading'
         if (sourceMode === 'waterfall') heading.meta = gallery

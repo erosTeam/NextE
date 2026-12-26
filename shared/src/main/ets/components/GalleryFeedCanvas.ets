@@ -14,7 +14,7 @@ import { CaptionField, FeedAnchor, FeedBox, feedInk, FeedPlane, feedCardWidth, f
 import { galleryCompactCoverRatio, galleryClampedCoverRatio, galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
 import { isUserScrollSource } from '../utils/ScrollUserInput'
 import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption, measureTitleRuns, TitleRunPairCache } from './GalleryFeedCard'
-import { FeedRigPalette, FeedRigTextMetrics, parseRgbaColor, RgbaColor } from './GalleryFeedMotionRig'
+import { FeedCaptionExit, FeedRigPalette, FeedRigTextMetrics, parseRgbaColor, RgbaColor } from './GalleryFeedMotionRig'
 import { EhConstants } from '../constants/EhConstants'
 import { connectNavStack, NavStackHolder } from '../state/NavStackHolder'
 import {
@@ -36,6 +36,9 @@ interface ResizeFocus {
   id: string
   fraction: number
   viewportFraction: number
+  scrollFraction: number
+  offset: number
+  followScroll: boolean
 }
 
 class FeedClock extends FrameCallback {
@@ -92,7 +95,6 @@ export struct GalleryFeedCanvas {
   private settling: FeedCell[] = []
   private prefetchPending: boolean = false
   private waitForScrollToMountReserve?: number
-  private settledThisFrame: number = 0
   @Local private cells: FeedCell[] = []
   // Mounted under the same keys, without contributing painted origins.
   @Local private warmCells: FeedCell[] = []
@@ -212,7 +214,11 @@ export struct GalleryFeedCanvas {
     if (defer) cell.rig.deferAttributeWrites(true)
     try {
       if (cell.rig.active) {
-        cell.rig.reset(target, defer && cell.holdHeading && target.mode === ListMode.COVER_WALL)
+        const toWall = defer && cell.holdHeading && target.mode === ListMode.COVER_WALL
+        if (toWall && this.cellRigActive(cell) && cell.rig.naturalCaptionMode) {
+          cell.captionExit = new FeedCaptionExit(cell.rig)
+        }
+        cell.rig.reset(target, toWall)
         cell.rigEpoch++
       } else if (target) {
         const row = this.feed.rows.get(cell.id)
@@ -226,27 +232,54 @@ export struct GalleryFeedCanvas {
     } finally {
       if (defer) cell.rig.deferAttributeWrites(false)
     }
-    if (defer) this.pendingRest.push(cell)
   }
 
-  // Any scroll, relayout or new flight first returns every held card at once.
-  // The caller's own window publication decides what to mount next.
-  private finishSettle(): void {
-    this.prefetchPending = false
+  // Clearing translation against the flight base jumps back a column. Leaving
+  // it to a static modifier can instead apply it twice. Publish the whole batch
+  // first, including the caption and its backing, then explicitly flush rest.
+  private settleBatch(count: number): void {
     if (!this.settling.length) return
-    const held = this.settling
-    this.settling = []
-    for (const cell of held) {
-      const end = this.plane?.boxes.get(cell.id)
-      if (end && cell.box !== end) cell.box = end
-      this.releaseCell(cell, end)
+    const revision = this.revision
+    // Take ownership before synchronous V2 callbacks can drain the remainder.
+    const batch = this.settling.splice(0, count)
+    let released = 0
+    try {
+      UIUtils.applySync((): void => {
+        for (const cell of batch) {
+          const end = this.plane?.boxes.get(cell.id)
+          if (end && cell.box !== end) cell.box = end
+          this.releaseCell(cell, end, true)
+          released++
+        }
+      })
+    } catch (error) {
+      if (this.mounted && this.revision === revision) {
+        this.settling = batch.slice(released).concat(this.settling)
+      }
+      throw error as Error
+    } finally {
+      for (let i = 0; i < released && this.mounted && this.revision === revision; i++) {
+        const cell = batch[i]
+        if (!cell.inMotion && !cell.rig.active) cell.rig.flushDeferredAttributes()
+      }
     }
+  }
+
+  // Only a new layout needs all static bases before replacing the plane.
+  private finishSettle(): boolean {
+    this.prefetchPending = false
+    if (!this.settling.length) return true
+    const revision = this.revision
+    this.settleBatch(this.settling.length)
+    // A synchronous monitor may have replaced this layout or disposed it.
+    return this.mounted && this.revision === revision
   }
 
   private releaseRotationHold(): void {
     if (!this.rotationHold && !this.cells.some((cell: FeedCell): boolean => cell.holdHeading)) return
     this.rotationHold = false
     for (const cell of this.cells) {
+      if (cell.captionExit) cell.captionExit = undefined
       if (cell.holdHeading) cell.holdHeading = false
     }
   }
@@ -259,18 +292,12 @@ export struct GalleryFeedCanvas {
   private settleStep(): void {
     if (!this.mounted) return
     this.releaseRotationHold()
-    while (this.settling.length && this.settledThisFrame < SETTLE_RELEASE_BATCH) {
-      const cell = this.settling.shift()!
-      const end = this.plane?.boxes.get(cell.id)
-      if (end && cell.box !== end) cell.box = end
-      this.releaseCell(cell, end)
-      this.settledThisFrame++
-    }
+    const revision = this.revision
+    this.settleBatch(SETTLE_RELEASE_BATCH)
+    if (!this.mounted || this.revision !== revision) return
     if (this.settling.length) {
-      const revision = this.revision
       this.getUIContext().postFrameCallback(new FeedClock((): void => {
         if (this.mounted && revision === this.revision && this.settling.length) {
-          this.settledThisFrame = 0
           this.settleStep()
         }
       }))
@@ -709,7 +736,6 @@ export struct GalleryFeedCanvas {
 
   @Monitor('feed.revision', 'topPadding', 'bottomPadding', 'layout.topAvoidHeight', 'layout.bottomAvoidHeight')
   reloaded(): void {
-    this.releaseRotationHold()
     this.range = ''
     // New pages can replace content under the same identity. Measurements
     // of an old title or tag set must not survive that replacement.
@@ -740,6 +766,8 @@ export struct GalleryFeedCanvas {
       this.resizeFocus = undefined
       this.clearCaches()
     }
+    // relayout releases the hold on data changes. An inset-only pass
+    // is still part of the same window handoff.
     const anchor = this.moving ? this.anchor : this.center()
     this.relayout(this.moving, anchor, append || insetsOnly, insetsOnly && !this.moving)
   }
@@ -786,6 +814,7 @@ export struct GalleryFeedCanvas {
 
   private scrollStopped(): void {
     this.scrolling = false
+    if (this.resizeFocus) this.resizeFocus.followScroll = false
     if (this.pendingMeasure) this.scheduleMeasure()
   }
 
@@ -836,7 +865,8 @@ export struct GalleryFeedCanvas {
     if (keyboardResize) this.resizeFocus = undefined
     if (!this.resizeFocus && center && this.viewportHeight > 0 && !keyboardResize) {
       const point: ResizeFocus = { id: center.id, fraction: center.fraction,
-        viewportFraction: center.y / this.viewportHeight }
+        viewportFraction: center.y / this.viewportHeight, scrollFraction: 0, offset: this.scrollY,
+        followScroll: this.scrolling }
       this.resizeFocus = point
       // A pane can deliver height first. Keep the old focus only within
       // this layout pass unless a matching width actually arrives.
@@ -852,6 +882,8 @@ export struct GalleryFeedCanvas {
     const focus = this.moving && delta === 0 ? undefined : this.resizeFocus
     let anchor = this.moving ? this.anchor : center
     if (focus && this.feed.rows.has(focus.id)) {
+      focus.viewportFraction -= focus.scrollFraction
+      focus.scrollFraction = 0
       anchor = { id: focus.id, fraction: focus.fraction, y: focus.viewportFraction * height }
     }
     if (delta !== 0) {
@@ -869,7 +901,7 @@ export struct GalleryFeedCanvas {
   private relayout(animate: boolean, anchor?: FeedAnchor, refine: boolean = false,
     windowLayout: boolean = false, widthChanged: boolean = false, menu: boolean = false): void {
     if (!this.mounted || this.viewportWidth <= 0 || this.viewportHeight <= 0) return
-    this.finishSettle()
+    if (!this.finishSettle()) return
     this.pendingMeasure = false
     const before = this.current()
     const old = this.scrollY
@@ -990,6 +1022,8 @@ export struct GalleryFeedCanvas {
     // origin and all compensated live boxes in one native transaction.
     const publish = (): void => {
       this.scrollY = offset
+      // A clamped layout target is the next scroll origin, never reading progress.
+      if (this.resizeFocus && offset !== old) this.resizeFocus.offset = offset
       if (offset !== old && this.waitForScrollToMountReserve !== undefined) {
         this.waitForScrollToMountReserve = offset
       }
@@ -1087,7 +1121,10 @@ export struct GalleryFeedCanvas {
         this.deferRest = false
         const pending = this.pendingRest
         this.pendingRest = []
-        for (const cell of pending) cell.rig.flushDeferredAttributes()
+        for (const cell of pending) {
+          cell.rig.flushDeferredAttributes()
+          cell.captionExit?.host.flushNow()
+        }
       }
     }
     if (previous !== this.pendingReorder) previous?.()
@@ -1136,16 +1173,16 @@ export struct GalleryFeedCanvas {
     warm?: Set<string>): void {
     const plane = this.plane
     if (!plane) return
-    if (this.settling.length) this.finishSettle()
-    // Only an actual scroll extends a running flight without new origins.
-    // Retain the original moving cards. Rows revealed solely by scrolling
-    // already belong at their document positions, not at an animation edge.
+    // #859: switching a flying card's base in onDidScroll can expose its
+    // old column for one frame, even with applySync. Only the frame clock
+    // releases these instances. Newcomers already use document coordinates.
     const scrollingFlight = this.moving && !origins
+    const settling = !origins && this.settling.length > 0
     const moving = this.moving && !scrollingFlight
     const ids = plane.window(this.scrollY, this.viewportHeight, reserve)
-    if (scrollingFlight) {
-      for (const cell of this.cells) {
-        if (cell.inMotion && !ids.includes(cell.id)) ids.push(cell.id)
+    if (scrollingFlight || settling) {
+      for (const cell of settling ? this.settling : this.cells) {
+        if ((settling || cell.inMotion) && !ids.includes(cell.id)) ids.push(cell.id)
       }
     }
     if (origins) origins.forEach((_box: FeedBox, id: string): void => {
@@ -1172,7 +1209,11 @@ export struct GalleryFeedCanvas {
       const row = this.feed.rows.get(id)!
       const warmed = oldWarm.get(id)
       if (warmed) warmed.row = row
-      if (scrollingFlight && prev?.inMotion) {
+      const held = settling && prev !== undefined && this.settling.includes(prev)
+      // A deferred card has no moving host. If either its stale slot or its
+      // destination enters, let the ordinary static path place it immediately.
+      if (prev && ((scrollingFlight && prev.inMotion) || (held && (prev.rig.active ||
+        feedOutside(prev.box, end, this.scrollY, this.scrollY + this.viewportHeight))))) {
         cells.push(prev)
         continue
       }
@@ -1209,6 +1250,7 @@ export struct GalleryFeedCanvas {
       // the window transaction. Detached cards keep their last drawn pose.
       if (!this.moving && cell.rig.active) {
         this.releaseCell(cell, end, this.deferRest)
+        if (this.deferRest) this.pendingRest.push(cell)
       } else if (!moving && !cell.rig.active) {
         const selected = this.highlightPrimary && !!this.nav?.isPrimaryPaneGallerySelected?.(row.gid, row.token)
         if (cell.rig.liveBox !== cell.box || cell.rig.hasSelected !== selected) {
@@ -1223,7 +1265,8 @@ export struct GalleryFeedCanvas {
           if (this.deferRest) this.pendingRest.push(cell)
         }
       }
-      if (cell.inMotion !== moving) cell.inMotion = moving
+      if (this.deferRest) cell.captionExit?.project(end)
+      if (!held && cell.inMotion !== moving) cell.inMotion = moving
       const focused = this.moving && this.anchor?.id === id
       if (cell.focused !== focused) cell.focused = focused
       this.destination(cell, end)
@@ -1235,7 +1278,7 @@ export struct GalleryFeedCanvas {
     if (warmCells.length !== this.warmCells.length ||
       warmCells.some((cell: FeedCell, i: number): boolean => cell !== this.warmCells[i])) this.warmCells = warmCells
     if (!this.moving || scrollingFlight) this.report()
-    if (deferred && !scrollingFlight) {
+    if (deferred && !scrollingFlight && !settling) {
       // Obsolete once anything else republished the window (it restores its own reserve).
       const scheduled = this.cells
       this.getUIContext().postFrameCallback(new FeedClock((): void => {
@@ -1426,7 +1469,9 @@ export struct GalleryFeedCanvas {
           // R103: an item may leave long before its staggered neighbours.
           // Publish its actual exit frame, then keep only the clock running
           // offscreen. Scroll and reversal still read the exact live pose.
-          if (!cell.focused && ((current.y >= this.scrollY + this.viewportHeight &&
+          // After cancel() no spring callback can catch an offstage host up
+          // on reverse scroll. Give it its final pose on the original clock.
+          if (!done && !cell.focused && ((current.y >= this.scrollY + this.viewportHeight &&
             from.y >= this.scrollY + this.viewportHeight) ||
             (current.y + current.height <= this.scrollY && from.y + from.height <= this.scrollY))) {
             offstage.add(cell.id)
@@ -1462,13 +1507,14 @@ export struct GalleryFeedCanvas {
       if (this.moving) this.reorder.releaseHold()
       this.cancel(true)
       this.moving = false
+      const settledRevision = this.revision
       this.onLayoutSettled()
+      if (!this.mounted || this.revision !== settledRevision) return
       // The cards already rest at their final pose. They return to the static
       // layout a few per frame instead of one long rebuild, then the prefetch
       // window returns the same way instead of one synchronous three-screen build.
       this.settling = this.cells.filter((cell: FeedCell): boolean => cell.rig.active || cell.inMotion)
       this.prefetchPending = true
-      this.settledThisFrame = 0
       this.settleStep()
     }
     this.getUIContext().postFrameCallback(new FeedClock(tick))
@@ -1521,27 +1567,58 @@ export struct GalleryFeedCanvas {
     this.list.setWidthFor(this.mode, value)
   }
 
+  // Move the original point through the viewport. A gap or caption can put
+  // another cover nearer the centre even though the reader never crossed it.
+  private followReadingPoint(focus: ResizeFocus, y: number): boolean {
+    const plane = this.plane
+    const box = plane?.boxes.get(focus.id)
+    if (!plane || !box || y <= 0) return false
+    const height = this.viewportHeight
+    const offset = Math.max(0, Math.min(y, plane.height - height))
+    const moved = focus.scrollFraction + (offset - focus.offset) / height
+    const top = box.y + box.insetY
+    const point = top + box.coverHeight * focus.fraction
+    const projected = focus.viewportFraction - moved
+    if (point < offset || point > offset + height || projected < 0 || projected > 1) return false
+    // A different column may already have occupied the centre at reflow.
+    // Yield only if the new reading candidate actually entered during this scroll.
+    const end = point + moved * height
+    if (end < top || end > top + box.coverHeight) {
+      const candidate = this.center()
+      const other = candidate ? plane.boxes.get(candidate.id) : undefined
+      if (other && other !== box) {
+        const edge = other.y + other.insetY
+        const bottom = edge + other.coverHeight
+        if (moved > 0 ? edge > point && edge <= end : bottom < point && bottom >= end) return false
+      }
+    }
+    focus.offset = offset
+    focus.scrollFraction = moved
+    return true
+  }
+
   private scroll(state: ScrollState): void {
     if (!this.mounted || this.updating) return
     const y = this.scroller.currentOffset().yOffset
     if (y !== this.scrollY) {
       this.stopPendingReorder()
-      this.finishSettle()
-      this.releaseRotationHold()
       // Relayout records its scrollTo target before the native callback.
       // Ignore residual rounding on the physical pixel grid.
       const actualScroll = Math.abs(this.getUIContext().vp2px(y - this.scrollY)) > 1
       const reserveOrigin = this.waitForScrollToMountReserve
       const restoreReserve = reserveOrigin !== undefined &&
         Math.abs(this.getUIContext().vp2px(y - reserveOrigin)) > 1
-      if (actualScroll) this.resizeFocus = undefined
+      if (actualScroll || restoreReserve) this.releaseRotationHold()
       if (restoreReserve) this.waitForScrollToMountReserve = undefined
       this.scrollY = y
+      const focus = this.resizeFocus
+      if (focus && (state !== ScrollState.Idle || actualScroll || restoreReserve) &&
+        (!focus.followScroll || !this.followReadingPoint(focus, y))) this.resizeFocus = undefined
       if (this.moving) {
         this.anchor = undefined
         this.viewportMoved?.()
       }
-      if (this.moving || restoreReserve) {
+      if (this.moving || this.settling.length || restoreReserve) {
         this.window(undefined, this.viewportHeight, false, false, PREFETCH_MOUNT_BATCH)
       } else this.window()
     }
@@ -1649,7 +1726,11 @@ export struct GalleryFeedCanvas {
         this.surfaceSized(Number.parseFloat(`${area.width}`), Number.parseFloat(`${area.height}`))
       })
       .onReachEnd(() => { if (this.plane && this.canStartBottomRefresh()) this.onLoad() })
-      .onScrollStart(() => { this.scrolling = true })
+      .onScrollStart(() => {
+        // Never carry a previous scroll's preference into a new gesture.
+        if (this.resizeFocus) this.resizeFocus.followScroll = false
+        this.scrolling = true
+      })
       .onScrollStop(() => { this.scrollStopped() })
       .onDidScroll((_x: number, _y: number, state: ScrollState) => this.scroll(state))
       .onWillScroll((_x: number, _y: number, _state: ScrollState, source: ScrollSource) => {
