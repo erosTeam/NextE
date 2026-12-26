@@ -1111,7 +1111,10 @@ export class FeedCardRig {
     const nextTagInk = preferStart ? si : ei
     const nextStaticCaptionW = nextTagInk.metaWidth
     this.tagLayoutMode = nextTagMode
-    const layoutStart = preferStart && !preferEnd
+    // GallerySimpleCard owns its own natural flow even though it has no tag
+    // layout. Use that same endpoint for the wrapper and every child field.
+    const layoutStart = this.isSimple ? start.mode === ListMode.SIMPLE_LIST &&
+      end.mode !== ListMode.SIMPLE_LIST : preferStart && !preferEnd
     this.fieldBaseMetaX = layoutStart ? si.metaX : ei.metaX
     this.fieldBaseMetaY = layoutStart ? si.metaY : ei.metaY
     this.hasRatingRow = !!(si.rating || ei.rating) &&

@@ -2934,6 +2934,21 @@ test('real field rig keeps split title runs and cross-mode single-sided fields c
     language:{x:si.x+170,y:si.y+42,size:12,alpha:1},
     pages:{x:si.x+210,y:si.y+42,size:12,alpha:1},
     category:{x:si.x,y:si.y+62,size:12,alpha:1}}
+  // The retained SimpleCard already moves with its caption wrapper. A wall
+  // supplies no natural layout for its title, uploader, rating or date.
+  const wallTarget=new FeedPlane([{id:'2',source:0.5,ratio:1,caption:0}],'coverWall',420,3,0,0).boxes.get('2')
+  wallTarget.ink=feedInk(wallTarget,0,0)
+  const retained=new FeedCardRig()
+  retained.arm(feedInterpolate(simple,wallTarget,1e-6),wallTarget,false,'#ffffff',{},metrics)
+  for(const progress of [1e-6,0.12,0.5]){
+    retained.apply(feedInterpolate(simple,wallTarget,progress))
+    for(const key of ['ratingRow','author','date','value','title']){
+      const field=retained[key]
+      assert.ok(Math.abs(field.tx-field.baseX-field.originX)<1e-4 &&
+        Math.abs(field.ty-field.baseY-field.originY)<1e-4,
+        key+' drifted inside the retained simple caption at '+progress+' '+JSON.stringify([field.tx,field.baseX,field.originX,field.ty,field.baseY,field.originY,retained.rigMode,si.metaX,si.metaY]))
+    }
+  }
   const cross=new FeedCardRig()
   cross.arm(list,simple,false,'#ffffff',{},metrics)
   assert.equal(cross.hasNote,true)
