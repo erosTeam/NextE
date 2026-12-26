@@ -183,13 +183,3 @@ scripts/device-lease --device "$TARGET" release --lease "$LEASE_ID"
 ```
 
 `--force` 仅能在用户明确批准后使用。
-
-## Agent 提示必带规则
-
-```text
-用户先选择设备。按 docs/device-lease.md 的短名解析规则核对实时目标。未在线时自行补全唯一
-地址、回显、持租约重连并核验 Connected 和 echo，不因在线列表缺项直接询问。不得换设备。
-所有设备控制使用 scripts/device-lease --device "$TARGET" 协调占用；lease 不扩大用户授权。
-重复设备场景先使用 harmony-run-device-diagnostics skill，并复用当前任务已有 manifest、产物和
-最后有效检查点；用户纠正只修改受影响的协议增量，不从首页重新发现，不为普通导航逐步全量取证。
-```

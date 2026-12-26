@@ -88,6 +88,44 @@ try {
 
   const release = run(leaseShim, ['--device', target, 'release', '--lease', leaseId], { NEXTE_DEVICE_LEASE_DIR: tmpLeaseRoot })
   ok(release.status === 0, 'release succeeds')
+
+  // A released lease must let the next agent acquire without --force.
+  const reacquire = run(leaseShim, ['--device', target, 'acquire', '--owner', 'contract:other', '--ttl', '30s', '--reason', 'contract reacquire'], { NEXTE_DEVICE_LEASE_DIR: tmpLeaseRoot })
+  ok(reacquire.status === 0, 'released lease can be acquired again')
+  const secondLease = reacquire.stdout.trim()
+
+  // An expired lease must not require --force: expiry is the recovery boundary for a crashed holder.
+  const expireRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nexte-device-lease-expire-'))
+  try {
+    const expired = run(leaseShim, ['--device', target, 'acquire', '--owner', 'contract:expired', '--ttl', '1s', '--reason', 'contract expire'], { NEXTE_DEVICE_LEASE_DIR: expireRoot })
+    ok(expired.status === 0, 'short lease acquires')
+    const deadline = Date.now() + 5000
+    let afterExpiry = null
+    while (Date.now() < deadline) {
+      afterExpiry = run(leaseShim, ['--device', target, 'acquire', '--owner', 'contract:after', '--ttl', '30s', '--reason', 'contract after expire'], { NEXTE_DEVICE_LEASE_DIR: expireRoot })
+      if (afterExpiry.status === 0) break
+    }
+    ok(afterExpiry !== null && afterExpiry.status === 0, 'expired lease allows a new acquire without force')
+  } finally {
+    fs.rmSync(expireRoot, { recursive: true, force: true })
+  }
+
+  // Force takeover is an explicit approval path; it stays gated by the live lease otherwise.
+  const forced = run(leaseShim, ['--device', target, 'acquire', '--owner', 'contract:forced', '--ttl', '30s', '--reason', 'contract force', '--force'], { NEXTE_DEVICE_LEASE_DIR: tmpLeaseRoot })
+  ok(forced.status === 0, 'approved --force takeover succeeds')
+  const forcedLease = forced.stdout.trim()
+  ok(forcedLease !== secondLease, 'force takeover issues a new lease id')
+  run(leaseShim, ['--device', target, 'release', '--lease', forcedLease], { NEXTE_DEVICE_LEASE_DIR: tmpLeaseRoot })
+
+  // A denied acquire must leave the active holder untouched (no silent steal).
+  const holder = run(leaseShim, ['--device', target, 'acquire', '--owner', 'contract:holder', '--ttl', '30s', '--reason', 'contract holder'], { NEXTE_DEVICE_LEASE_DIR: tmpLeaseRoot })
+  const holderLease = holder.stdout.trim()
+  const stolen = run(leaseShim, ['--device', target, 'acquire', '--owner', 'contract:intruder', '--ttl', '30s', '--reason', 'contract steal'], { NEXTE_DEVICE_LEASE_DIR: tmpLeaseRoot })
+  ok(stolen.status === 2, 'unapproved acquire during a live lease is denied')
+  const afterDenied = run(leaseShim, ['--device', target, 'status'], { NEXTE_DEVICE_LEASE_DIR: tmpLeaseRoot })
+  ok(afterDenied.stdout.includes('owner: contract:holder'), 'denied acquire leaves the active holder intact')
+  ok(afterDenied.stdout.includes(`lease_id: ${holderLease}`), 'denied acquire keeps the active lease id')
+  run(leaseShim, ['--device', target, 'release', '--lease', holderLease], { NEXTE_DEVICE_LEASE_DIR: tmpLeaseRoot })
 } finally {
   fs.rmSync(tmpLeaseRoot, { recursive: true, force: true })
 }

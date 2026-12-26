@@ -17,12 +17,14 @@
 
 ## 状态管理 V2
 
-- `entry/`、`feature/`、`shared/` 只使用 `@ComponentV2`、`@ObservedV2`、`@Trace`、`@Local`、
-  `@Param`、`@Monitor` 和项目 state holder。
-- 禁止 V1 适配器、allowlist、临时桥接和通过时间戳/随机 key 强制重渲染。
-- 跨组件信号使用明确所有权的状态 holder 或单写者命令总线，不把 UI 生命周期当数据仓库。
-- ArkTS/UI/状态改动必须运行 `node scripts/test_v1_decorator_inventory_contract.mjs` 并得到
-  `0 file(s)`。
+这里是 V2 的**唯一权威**。`entry/`、`feature/`、`shared/` 只使用 `@ComponentV2`、`@ObservedV2`、
+`@Trace`、`@Local`、`@Param`、`@Monitor` 和项目 state holder；不得新增或恢复 V1 decorator、适配器、
+allowlist、临时桥接或时间戳/随机 key 强制重渲染的 workaround。若改动看似必须用 V1，停下并带
+源码/构建证据提出 V2 设计。跨组件信号使用明确所有权的状态 holder 或单写者命令总线，不把 UI
+生命周期当数据仓库。
+
+任何 ArkTS/UI/状态改动运行 `node scripts/test_v1_decorator_inventory_contract.mjs`，结果必须是
+`0 file(s)`。该门禁结果只是检查证据（见 [始终生效规则](always-loaded-rules.md#修改与证据)）。
 
 ## API 与模块边界
 
@@ -88,7 +90,8 @@
 
 ## 平台验证
 
-- 新增 i18n key 后运行 `python3 scripts/check_i18n_duplicates.py`。
+- 检查清单见 [本地开发的基础检查](local-development.md#基础检查)；新增 ArkTS/UI/状态改动先跑 V1
+  inventory。
 - HDC/hilog 命令保持可复现：`hilog -x` 与 `hilog -z` 不组合；远端 shell 过滤符正确转义。
 - UI 验收标准和状态标签遵循 [Product work](product-work.md)，设备控制遵循
   [Device lease](../device-lease.md)。

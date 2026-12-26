@@ -6,24 +6,22 @@ NextE 是原生 HarmonyOS NEXT（ArkTS/ArkUI）的 E-Hentai / ExHentai 客户端
 
 ## 工程拓扑
 
-当前 `build-profile.json5` 在原有 10 个模块之外，增加 `reader_core`、`reader_ui` 两个实验 HAR，
-源码来自公开的 `third_party/reader-kit` 子模块，并固定到仓库可获取的提交。原有模块为
-`entry`、`shared`、`reader_enhancement`，以及
-`home`、`gallery`、`search`、`reader`、`download`、`user`、`settings` 7 个 feature HAR。
-共享 HAR 可由显式 debug Want 的 `ReaderLab` 使用，也可在 Debug 构建的阅读设置中临时选择，
-通过普通 Reader overlay 入口进行替换演练。选择仅在当前进程有效，普通启动和 Release 构建均回到
-旧 Reader，overlay 在接纳路由时固定本次实现；仍由旧协议驱动的活动缩略图转场也固定走旧 Reader。
-现有 ReaderPage 仍是默认与回退路径，不迁移持久化设置。
+当前 `build-profile.json5` 注册 12 个模块：`entry`、`shared`、`reader_enhancement`，7 个 feature
+HAR（`home`、`gallery`、`search`、`reader`、`download`、`user`、`settings`），以及来自
+`third_party/reader-kit` 的 `reader_core`、`reader_ui`。`reader_enhancement` 是 `third_party` 下的
+native HAR，`reader_kit` 固定到公共远端可检出的提交。共享阅读器是普通用户的默认与唯一阅读路径
+（旧 `ReaderPage` 已随 cc26ff35 移除），经 `Index.ets` 的 `ReaderOverlay` 路由进入。`ReaderLab`
+是仅 Debug 构建可用的实验入口，不迁移持久化设置。
 
-普通详情和独立全部缩略图页仍拥有实时缩略图节点与分页状态；根 `entry` 只在显式 Debug 共享后端下
-通过缩略图 relay 接纳一次进入，校验当前页面/画廊/页码/布局后捕获已渲染像素，并把不含 NextE 组件 ID
+普通详情和独立全部缩略图页仍拥有实时缩略图节点与分页状态；根 `entry` 通过缩略图 relay 接纳一次进入，
+校验当前页面/画廊/页码/布局后捕获已渲染像素，并把不含 NextE 组件 ID
 的预览交给 reader-kit。异步捕获期间的 Back 只取消本次进入，不弹走来源页；前向预览结束后由
-reader-kit 释放像素，返回目标测量和根级飞行动画继续由 NextE 壳负责。旧 Reader 未注册这条生产排练
-处理器时仍走原 `ReaderThumbnailTransitionCoordinator.open()` 路径。
+reader-kit 释放像素，返回目标测量和根级飞行动画继续由 NextE 壳负责。
 
 ```text
 entry
 ├── shared ── reader_enhancement（third_party/reader-enhancement）
+├── reader_core / reader_ui（third_party/reader-kit）
 └── home / gallery / search / reader / download / user / settings
                          └── shared
 ```
@@ -61,9 +59,8 @@ entry
 Reader 辅助页均从这里进入。`EntryAbility` 接收 `/g/`、`/s/` 深链，写入 pending URL state，再由 Index
 消费并调用 `EhRouteNavigator`。
 
-所有产品代码使用 State Management V2：`@ComponentV2`、`@ObservedV2`、`@Trace`、`@Local`、`@Param`、
-`@Monitor` 和项目 state holder。不要恢复 V1 decorator、适配器或随机 key 刷新；V1 inventory contract
-是这个边界的机械门禁。
+所有产品代码使用 State Management V2，规则和门禁见
+[HarmonyOS 指南的状态管理 V2](agent-guides/harmonyos-default.md#状态管理-v2)。
 
 ## 数据流与持久化
 
