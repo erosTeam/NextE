@@ -109,6 +109,7 @@ export interface CaptionRun {
 
 export interface FeedInk {
   runs?: CaptionRun[]
+  runHeight?: number
   measuredHeight?: number
   surfaceHeight?: number
   tags?: CaptionField[]
@@ -281,6 +282,10 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
   const llb = last.letterboxAlpha ?? (feedModeUsesLetterbox(b.mode) && feedBoxIsContain(b) ? 1 : 0)
   return {
     runs,
+    // 201 #565–566: fading glyphs can already be on the last destination
+    // line. Its layout space follows the card, including a mid-flight turn.
+    runHeight: runs && firstInk.runHeight !== undefined && lastInk.runHeight !== undefined ?
+      mix(firstInk.runHeight, lastInk.runHeight) : undefined,
     surfaceHeight: mix(first.surfaceHeight ?? a.height - first.metaY, last.surfaceHeight ?? b.height - last.metaY),
     tags: (firstInk.tags ?? lastInk.tags)?.map((tag: CaptionField, i: number): CaptionField =>
       field(firstInk.tags?.[i], lastInk.tags?.[i], true)!),

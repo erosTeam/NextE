@@ -21,7 +21,7 @@ import {
   feedInk,
   feedModeUsesLetterbox,
 } from '../state/GalleryFeedPlane'
-import { FeedCardRig } from './GalleryFeedMotionRig'
+import { FeedCaptionExit, FeedCardRig, FeedCommonUpdater } from './GalleryFeedMotionRig'
 import { EhThumbnail } from './EhThumbnail'
 import { EhConstants } from '../constants/EhConstants'
 import { RatingStars } from './RatingStars'
@@ -119,6 +119,14 @@ export class FeedCell {
   @Trace focused: boolean = false
   @Trace inMotion: boolean = false
   @Trace holdHeading: boolean = false
+  @Trace captionExit?: FeedCaptionExit = undefined
+  get captionHost(): FeedCommonUpdater { return this.captionExit?.host ?? this.rig.staticCaption }
+  get captionClip(): FeedCommonUpdater { return this.captionExit?.clip ?? this.rig.tagClip }
+  get captionWidth(): number { return this.captionExit?.width ?? this.rig.staticCaptionW }
+  get naturalCaptionMode(): string {
+    return this.captionExit?.mode ?? (this.rigEpoch >= 0 && this.inMotion && this.rig.active ?
+      this.rig.naturalCaptionMode : '')
+  }
   get mode(): string { return this.box.mode }
   get incoming(): string {
     if (!this.inMotion || this.targetKnown || !this.measureKey || this.measureKey.startsWith(this.mode + ':')) return ''
@@ -290,6 +298,9 @@ class CaptionLayout {
     const layout = this.controller.getLayoutManager()
     const n = layout.getLineCount()
     if (!n) return false
+    // Count the actual laid-out lines before pairing adds absent glyphs at
+    // the opposite endpoint's coordinates. A reversal keeps its live slot.
+    this.ink.runHeight = n * this.ink.line
     for (let i = 1; i < n; i++) this.breaks.push(layout.getLineMetrics(i).startIndex)
     if (n === this.ink.lines) {
       const bold = this.ink.style === ListMode.WATERFALL_COMPACT
@@ -335,6 +346,8 @@ function detachedTitle(input: CaptionLayout) {
 }
 
 export interface TitleRunPairCache {
+  startHeight?: number
+  endHeight?: number
   start: CaptionRun[]
   end: CaptionRun[]
 }
@@ -349,6 +362,8 @@ export function measureTitleRuns(ui: UIContext, value: string, a?: FeedInk, b?: 
   if (pairKey && pairCache) {
     const hit = pairCache.get(pairKey)
     if (hit) {
+      a.runHeight = hit.startHeight
+      b.runHeight = hit.endHeight
       a.runs = hit.start.map((r: CaptionRun): CaptionRun => {
         return { value: r.value, x: r.x, y: r.y, alpha: r.alpha, ellipsis: r.ellipsis }
       })
@@ -407,6 +422,7 @@ export function measureTitleRuns(ui: UIContext, value: string, a?: FeedInk, b?: 
       b.runs = end
       if (pairKey && pairCache) {
         pairCache.set(pairKey, {
+          startHeight: a.runHeight, endHeight: b.runHeight,
           start: start.map((r: CaptionRun): CaptionRun => {
             return { value: r.value, x: r.x, y: r.y, alpha: r.alpha, ellipsis: r.ellipsis }
           }),
@@ -430,6 +446,7 @@ export function measureTitleRuns(ui: UIContext, value: string, a?: FeedInk, b?: 
 @ComponentV2
 struct FeedCaption {
   @Require @Param available: number
+  @Param flow: FeedCommonUpdater | undefined = undefined
   @Require @Param target: number
   @Require @Param measurement: string
   @Event measured: (key: string, height: number) => void = () => {}
@@ -442,6 +459,8 @@ struct FeedCaption {
 
   onMeasureSize(_self: GeometryInfo, children: Measurable[], _constraints: ConstraintSizeOptions): SizeResult {
     if (!children[0]) return { width: this.available, height: 0 }
+    // This is the drawing width only. Never cache it as a destination.
+    const available = this.flow?.renderWidth(this.available) ?? this.available
     // The first waterfall frame can have less room than both tag rows.
     // Never inherit that temporary height when measuring either width.
     // Only the destination's natural height goes into the plane cache.
@@ -457,14 +476,14 @@ struct FeedCaption {
       return size
     }
     if (this.stats?.feedTick) this.stats.feedMeasures++
-    if (key.length > 0 && (!this.targetKnown || this.target === this.available)) {
-      if (this.stats?.feedTick && this.target !== this.available) this.stats.feedExtraMeasures++
+    if (key.length > 0 && (!this.targetKnown || this.target === available)) {
+      if (this.stats?.feedTick && this.target !== available) this.stats.feedExtraMeasures++
       const size = children[0].measure({ minWidth: this.target, maxWidth: this.target, minHeight: 0, maxHeight: Infinity })
       const height = Number(size.height)
       Promise.resolve().then((): void => this.measured(key, height))
-      if (this.target === this.available) return place(size)
+      if (this.target === available) return place(size)
     }
-    return place(children[0].measure({ minWidth: this.available, maxWidth: this.available, minHeight: 0, maxHeight: Infinity }))
+    return place(children[0].measure({ minWidth: available, maxWidth: available, minHeight: 0, maxHeight: Infinity }))
   }
 
   onPlaceChildren(_self: GeometryInfo, children: Layoutable[], _constraints: ConstraintSizeOptions): void {
@@ -555,12 +574,16 @@ export struct GalleryFeedCard {
     return `${this.scope}:${this.cell.id}`
   }
 
+  private naturalCaptionMode(): string {
+    return this.cell.naturalCaptionMode
+  }
+
   private captionMode(): string {
-    return feedCaptionMode(this.rigActive, this.cell.rig.tagLayoutMode, this.cardMode)
+    return this.naturalCaptionMode() || feedCaptionMode(this.rigActive, this.cell.rig.tagLayoutMode, this.cardMode)
   }
 
   private showsStaticCaption(): boolean {
-    return feedShowsStaticCaption(this.rigActive, this.cell.rig.tagLayoutMode, this.cardMode, this.simple())
+    return this.naturalCaptionMode() === ListMode.LIST || feedShowsStaticCaption(this.rigActive, this.cell.rig.tagLayoutMode, this.cardMode, this.simple())
   }
 
   // The plane publishes a new box on every tick. Static layout branches,
@@ -622,7 +645,7 @@ export struct GalleryFeedCard {
   // the endpoint component; this layer never duplicates a native field.
   @Builder
   private RigExtras(owner: string) {
-    if (this.rigActive) {
+    if (this.rigActive && !this.naturalCaptionMode()) {
       if (this.cell.rig.titleRunTexts.length > 0 &&
         this.cell.rig.titleRuns.length >= this.cell.rig.titleRunTexts.length) {
         ForEach(this.cell.rig.titleRunTexts, (text: string, index: number) => {
@@ -1217,25 +1240,30 @@ export struct GalleryFeedCard {
           .hitTestBehavior(HitTestMode.None)
       }
       this.Cover()
-      if (this.simple()) {
+      if (this.simple() || this.naturalCaptionMode() === ListMode.SIMPLE_LIST) {
         Stack({ alignContent: Alignment.TopStart }) {
           GallerySimpleCard({ gallery: this.gallery, captionOnly: true, viewedTime: this.cell.viewedTime, headingMoving: false, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
-            rigFields: this.rigActive ? this.cell.rig : undefined })
+            rigFields: this.rigActive && !this.naturalCaptionMode() ? this.cell.rig : undefined })
           this.RigExtras(ListMode.SIMPLE_LIST)
         }
-          .width(Math.max(0, this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth))
+          .width(Math.max(0, this.naturalCaptionMode() ? this.cell.captionWidth :
+            this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth))
           .backgroundColor(Color.Transparent)
-          .position(this.rigActive ? { x: this.cell.rig.staticCaption.baseX, y: this.cell.rig.staticCaption.baseY } :
+          .position(this.rigActive || this.cell.captionExit ? { x: this.cell.captionHost.baseX, y: this.cell.captionHost.baseY } :
             { x: this.ink.metaX, y: this.ink.metaY })
-          .attributeModifier(this.cell.rig.staticCaption)
+          .translate({ x: this.cell.captionHost.renderX(), y: this.cell.captionHost.renderY() })
+          .opacity(this.cell.captionHost.renderAlpha())
+          .attributeModifier(this.cell.captionHost)
+          .hitTestBehavior(this.cell.captionExit ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+          .accessibilityLevel(this.cell.captionExit ? 'no-hide-descendants' : 'auto')
       } else if (this.showsStaticCaption()) {
         // The real caption component stays mounted through flight and landing.
-        // Its tags keep their ids, click handlers and natural flow; the rig only
-        // writes render attributes onto them while the wrapper clips to the live
-        // caption boundary.
+        // Same-layout waterfall tags stay in the native Scroll at the live
+        // width. Cross-mode tags retain their endpoint motion modifiers.
         Stack({ alignContent: Alignment.TopStart }) {
           Stack({ alignContent: Alignment.TopStart }) {
-            FeedCaption({ available: this.rigActive ? this.cell.rig.staticCaptionW : this.ink.metaWidth,
+            FeedCaption({ available: this.rigActive || this.cell.captionExit ? this.cell.captionWidth : this.ink.metaWidth,
+              flow: this.rigActive && this.cell.rig.flowingTags ? this.cell.captionClip : undefined,
               target: this.cell.measureWidth,
               targetKnown: this.rigActive ? true : this.cell.targetKnown,
               room: !this.rigActive && this.cell.inMotion && !this.row() && !this.grid() ? this.cell.box.height - this.cell.box.textY : 0,
@@ -1246,17 +1274,17 @@ export struct GalleryFeedCard {
                 if (this.captionMode() === ListMode.LIST) {
                   GalleryCard({ gallery: this.gallery, captionOnly: true, headingMoving: false, transitionCoverId: this.source() + '-cover',
                     listContentWidth: this.cell.targetWidth, reorderKey: this.keyForWork(),
-                    rigTags: this.rigActive ? this.cell.rig.tags : undefined,
-                    rigFields: this.rigActive ? this.cell.rig : undefined })
+                    rigTags: this.rigActive && !this.naturalCaptionMode() ? this.cell.rig.tags : undefined,
+                    rigFields: this.rigActive && !this.naturalCaptionMode() ? this.cell.rig : undefined })
                 } else if (this.captionMode() === ListMode.GRID) {
                   GalleryGridCard({ gallery: this.gallery, captionOnly: true, headingMoving: false, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
-                    rigFields: this.rigActive ? this.cell.rig : undefined })
+                    rigFields: this.rigActive && !this.naturalCaptionMode() ? this.cell.rig : undefined })
                 } else if (this.captionMode() !== ListMode.SIMPLE_LIST) {
                   GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: false, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
                     tagSig: this.tagSig, tagTranslation: this.tagTranslation,
-                    rigTags: this.rigActive ? this.cell.rig.tags : undefined,
-                    rigTagWidth: this.rigActive ? this.cell.rig.baseMetaW : 0,
-                    rigFields: this.rigActive ? this.cell.rig : undefined })
+                    rigTags: this.rigActive && !this.cell.rig.flowingTags ? this.cell.rig.tags : undefined,
+                    rigTagWidth: this.rigActive && !this.cell.rig.flowingTags ? this.cell.rig.baseMetaW : 0,
+                    rigFields: this.rigActive && !this.naturalCaptionMode() ? this.cell.rig : undefined })
                 }
               }
               .width('100%')
@@ -1265,22 +1293,26 @@ export struct GalleryFeedCard {
             }
             this.RigExtras(this.captionMode())
           }
-          .width(this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth)
+          .width(this.naturalCaptionMode() ? this.cell.captionWidth :
+            this.rigActive ? this.cell.captionClip.renderWidth(this.cell.rig.baseMetaW) : this.ink.metaWidth)
           .constraintSize({ minHeight: this.rigActive ? this.cell.rig.baseMetaH : 0 })
-          .clipShape(this.cell.rig.tagClip.renderShapeOrOpen())
-          .attributeModifier(this.cell.rig.tagClip)
+          .clipShape(this.cell.captionClip.renderShapeOrOpen())
+          .attributeModifier(this.cell.captionClip)
         }
         .padding({ top: 0 })
-        .width(this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth)
+        .width(this.naturalCaptionMode() ? this.cell.captionWidth :
+            this.rigActive ? this.cell.rig.baseMetaW : this.ink.metaWidth)
         .constraintSize({ minHeight: !this.rigActive && this.sideCaption() ? this.cell.box.coverHeight : 0 })
         .backgroundColor(Color.Transparent)
         // Only the backing captionSurface paints the card bottom and top gap;
         // staticCaption always anchors at the real content origin (metaX, metaY).
-        .position(this.rigActive ? { x: this.cell.rig.staticCaption.baseX, y: this.cell.rig.staticCaption.baseY } :
+        .position(this.rigActive || this.cell.captionExit ? { x: this.cell.captionHost.baseX, y: this.cell.captionHost.baseY } :
           { x: this.ink.metaX, y: this.ink.metaY })
-        .translate({ x: this.cell.rig.staticCaption.renderX(), y: this.cell.rig.staticCaption.renderY() })
-        .opacity(this.cell.rig.staticCaption.renderAlpha())
-        .attributeModifier(this.cell.rig.staticCaption)
+        .translate({ x: this.cell.captionHost.renderX(), y: this.cell.captionHost.renderY() })
+        .opacity(this.cell.captionHost.renderAlpha())
+        .attributeModifier(this.cell.captionHost)
+        .hitTestBehavior(this.cell.captionExit ? HitTestMode.BLOCK_DESCENDANTS : HitTestMode.Default)
+        .accessibilityLevel(this.cell.captionExit ? 'no-hide-descendants' : 'auto')
       }
       if (this.rigActive || this.simple()) {
         Column()
