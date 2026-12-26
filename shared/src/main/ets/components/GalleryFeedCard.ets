@@ -123,6 +123,12 @@ export class FeedCell {
   get captionHost(): FeedCommonUpdater { return this.captionExit?.host ?? this.rig.staticCaption }
   get captionClip(): FeedCommonUpdater { return this.captionExit?.clip ?? this.rig.tagClip }
   get captionWidth(): number { return this.captionExit?.width ?? this.rig.staticCaptionW }
+  get cardTitle(): boolean {
+    return this.rigEpoch >= 0 && this.inMotion && this.rig.active && this.rig.cardTitle
+  }
+  get cardTitleRuns(): string[] {
+    return this.cardTitle ? this.rig.titleRunTexts : []
+  }
   get naturalCaptionMode(): string {
     return this.captionExit?.mode ?? (this.rigEpoch >= 0 && this.inMotion && this.rig.active ?
       this.rig.naturalCaptionMode : '')
@@ -552,10 +558,10 @@ export struct GalleryFeedCard {
         (this.cell.rig.baseTitleLine > 0 ? this.cell.rig.baseTitleLine : undefined) : this.ink.line)
       .maxLines(this.rigActive ? (index < 0 ? this.cell.rig.baseTitleLines : 1) :
         (index < 0 ? this.ink.lines : 1))
-      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .textOverflow({ overflow: index < 0 ? TextOverflow.Ellipsis : TextOverflow.Clip })
       .fontColor(this.titleColor())
       .fontWeight(this.titleWeight())
-      .position(this.rigActive ?
+      .position(this.cell.cardTitle ?
         (index < 0 ?
           { x: this.cell.rig.title.baseX, y: this.cell.rig.title.baseY } :
           { x: this.cell.rig.titleRuns[index].baseX, y: this.cell.rig.titleRuns[index].baseY }) :
@@ -563,7 +569,7 @@ export struct GalleryFeedCard {
           y: this.ink.y + (this.ink.runs?.[index]?.y ?? 0) })
       .width(this.rigActive ? (index < 0 ? this.cell.rig.baseTitleW : undefined) :
         (index < 0 ? this.ink.width : undefined))
-      .attributeModifier(this.rigActive ?
+      .attributeModifier(this.cell.cardTitle ?
         (index < 0 ? this.cell.rig.title : this.cell.rig.titleRuns[index]) : undefined)
       .opacity(index < 0 ? this.cell.rig.title.alpha : this.cell.rig.titleRuns[index].alpha)
       .hitTestBehavior(HitTestMode.None)
@@ -646,7 +652,7 @@ export struct GalleryFeedCard {
   @Builder
   private RigExtras(owner: string) {
     if (this.rigActive && !this.naturalCaptionMode()) {
-      if (this.cell.rig.titleRunTexts.length > 0 &&
+      if (!this.cell.cardTitle && this.cell.rig.titleRunTexts.length > 0 &&
         this.cell.rig.titleRuns.length >= this.cell.rig.titleRunTexts.length) {
         ForEach(this.cell.rig.titleRunTexts, (text: string, index: number) => {
           Text(text)
@@ -907,7 +913,7 @@ export struct GalleryFeedCard {
         if (this.rigActive ? this.cell.rig.hasCompactOverlay : this.cardMode === ListMode.WATERFALL_COMPACT) {
           Stack({ alignContent: Alignment.BottomStart }) {
             GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true,
-              headingMoving: this.rigActive && this.cell.rig.tagLayoutMode.length > 0,
+              titleMoving: this.cell.cardTitle, headingMoving: this.rigActive && this.cell.rig.tagLayoutMode.length > 0,
               transitionCoverId: this.source() + '-cover', compact: true,
               reorderKey: this.keyForWork(), tagSig: this.tagSig, tagTranslation: this.tagTranslation,
               hideCompactTags: feedHidesCompactTags(this.rigActive, this.rigActive && this.cell.rig.tagLayoutMode.length > 0,
@@ -1240,6 +1246,17 @@ export struct GalleryFeedCard {
           .hitTestBehavior(HitTestMode.None)
       }
       this.Cover()
+      // A caption child cannot cross the cover's clip or escape its fading
+      // overlay. Only the shared title travels as a sibling of this real cover.
+      if (this.cell.cardTitle) {
+        if (this.cell.cardTitleRuns.length > 0) {
+          ForEach(this.cell.cardTitleRuns, (text: string, index: number) => {
+            this.MovingTitle(text, index)
+          }, (text: string, index: number): string => index + ':' + text)
+        } else {
+          this.MovingTitle(this.gallery.title(), -1)
+        }
+      }
       if (this.simple() || this.naturalCaptionMode() === ListMode.SIMPLE_LIST) {
         Stack({ alignContent: Alignment.TopStart }) {
           GallerySimpleCard({ gallery: this.gallery, captionOnly: true, viewedTime: this.cell.viewedTime, headingMoving: false, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
@@ -1280,7 +1297,7 @@ export struct GalleryFeedCard {
                   GalleryGridCard({ gallery: this.gallery, captionOnly: true, headingMoving: false, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
                     rigFields: this.rigActive && !this.naturalCaptionMode() ? this.cell.rig : undefined })
                 } else if (this.captionMode() !== ListMode.SIMPLE_LIST) {
-                  GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, headingMoving: false, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
+                  GalleryWaterfallCard({ gallery: this.gallery, captionOnly: true, titleMoving: this.cell.cardTitle, transitionCoverId: this.source() + '-cover', reorderKey: this.keyForWork(),
                     tagSig: this.tagSig, tagTranslation: this.tagTranslation,
                     rigTags: this.rigActive && !this.cell.rig.flowingTags ? this.cell.rig.tags : undefined,
                     rigTagWidth: this.rigActive && !this.cell.rig.flowingTags ? this.cell.rig.baseMetaW : 0,

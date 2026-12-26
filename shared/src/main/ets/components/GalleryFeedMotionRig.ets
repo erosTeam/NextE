@@ -953,6 +953,7 @@ export class FeedCardRig {
   // mounted across the whole flight (including leaving compact) so its scrim and caption
   // fade with ink.compact instead of unmounting on frame 0.
   hasCompactOverlay: boolean = false
+  cardTitle: boolean = false
   cardBgResource: ResourceColor = $r('app.color.card_background')
   palette: FeedRigPalette = {}
 
@@ -1203,8 +1204,15 @@ export class FeedCardRig {
     // waterfall resize can use the same native Column at both ends.
     const flow = start.mode === ListMode.WATERFALL && end.mode === ListMode.WATERFALL &&
       si.regular === 1 && ei.regular === 1 && startHasTags && endHasTags
+    // Canvas has already mixed the start toward the destination. The ink still
+    // identifies both waterfall endpoints, even on a turn back to the same mode.
+    // Other captions retain their own field origins and stacking order.
+    const cardTitle = !list && !simple && !wall && !si.grid && !ei.grid && si.alpha > 0 && ei.alpha > 0 &&
+      ((end.mode === ListMode.WATERFALL_COMPACT && si.regular > 0) ||
+        (end.mode === ListMode.WATERFALL && (si.compact ?? 0) > 0))
     const shapeChanged = !reuseExtents || prevShapeKey !== nextShapeKey || prevRigMode !== mode ||
-      previousNatural !== natural || this.flowingTags !== flow
+      previousNatural !== natural || this.flowingTags !== flow || this.cardTitle !== cardTitle
+    this.cardTitle = cardTitle
     if (this.flowingTags && shapeChanged) this.title.reset()
     this.flowingTags = flow
     // Reversing without a remount leaves the split runs' declared origins
@@ -1645,7 +1653,7 @@ export class FeedCardRig {
         for (let i = 0; i < ink.runs.length && i < this.titleRuns.length; i++) {
           const span: CaptionRun = ink.runs[i]
           const u = this.titleRuns[i]
-          this.setFieldOrigin(u, ink)
+          if (!this.cardTitle) this.setFieldOrigin(u, ink)
           u.setTranslate(ink.x + span.x, ink.y + span.y)
           u.setScale(ts, ts, '0%', '0%')
           u.setOpacity(ink.alpha * span.alpha)
@@ -1658,7 +1666,7 @@ export class FeedCardRig {
         }
         if (this.flowingTags && ink.runHeight !== undefined) this.title.setRunHeight(ink.runHeight)
       }
-      this.setFieldOrigin(this.title, ink)
+      if (!this.cardTitle) this.setFieldOrigin(this.title, ink)
       this.title.setTranslate(ink.x, ink.y)
       this.title.setScale(ts, ts, '0%', '0%')
       this.title.setOpacity(ink.runs && ink.runs.length > 0 ? 0 : ink.alpha)
@@ -1692,6 +1700,7 @@ export class FeedCardRig {
     this.tagLayoutMode = ''
     this.naturalCaptionMode = ''
     this.flowingTags = false
+    this.cardTitle = false
     this.tagClip.hasSize = false
     this.hasCompactOverlay = false
     this.hasSelected = selected
@@ -1759,6 +1768,7 @@ export class FeedCardRig {
     this.tagLayoutMode = ''
     this.naturalCaptionMode = ''
     this.flowingTags = false
+    this.cardTitle = false
     this.tagClip.hasSize = false
     this.host.reset()
     // Keep permanent clipShape on cover / thumbClip / captionSurface (never write clipShape(undefined)).

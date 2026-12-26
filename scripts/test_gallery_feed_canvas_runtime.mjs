@@ -61,11 +61,11 @@ class CaptionNode {
 mockArkUi.BuilderNode = CaptionNode
 const GalleryFeedCard = module('components/GalleryFeedCard',{...base,GalleryFeedPlane,GalleryFeedMotionRig,'@kit.ArkUI':mockArkUi},'@ComponentV2')
 const close = (a,b) => assert.ok(Math.abs(a-b)<1e-6,a+' vs '+b)
-function fixture(mode='grid') {
+function fixture(mode='grid',measureTitleRuns=GalleryFeedCard.measureTitleRuns) {
   const list = new ListModeState.ListModeState()
   const feed = new GalleryFeedCard.GalleryFeedLayout()
   const q=[], runtime={animated:true, y:0, held:0}
-  const deps={...base,GalleryFeedPlane,GalleryColumns,GalleryFeedCard,GalleryFeedMotionRig,
+  const deps={...base,GalleryFeedPlane,GalleryColumns,GalleryFeedCard:{...GalleryFeedCard,measureTitleRuns},GalleryFeedMotionRig,
     EhConstants:{categoryColor:()=>'#336699',EhConstants:{categoryColor:()=>'#336699'}},
     NavStackHolder:{connectNavStack:()=>({isPrimaryPaneGallerySelected:()=>false})},
     "@kit.BasicServicesKit":{systemDateTime:{TimeType:{ACTIVE:1},getUptime:()=>clock*1e6}},
@@ -2101,13 +2101,78 @@ test('201 #831/#837 tagged waterfall uses its moving inner width and one native 
   }
 })
 
+function titleMeasurement(TitleNode){
+  const state=module('state/GalleryDetailTransitionState',{'@kit.ArkGraphics2D':{
+    text:{RectWidthStyle:{TIGHT:0},RectHeightStyle:{TIGHT:0}}}},'// Full, unellipsized')
+  const {measureTitleRuns}=module('components/GalleryFeedCard',{...base,GalleryFeedPlane,GalleryFeedMotionRig,
+    GalleryDetailTransitionState:state,'@kit.ArkUI':{...mockArkUi,BuilderNode:TitleNode}},'@ComponentV2',
+    {TextController:class {getLayoutManager(){return this.layout}}})
+  return measureTitleRuns
+}
+
+test('menu waterfall titles cross the cover in card coordinates, including a live reversal',()=>{
+  // Same-width landscape work with tags. Model only native line and glyph metrics.
+  class TitleNode {
+    build(_,input){
+      const n=input.ink.lines, stride=n===2?4:5
+      input.controller.layout={getLineCount:()=>n,getLineMetrics:i=>({startIndex:i*stride,left:0,width:70,height:56}),
+        getGlyphPositionAtCoordinate:()=>({position:n*stride-1}),
+        getRectsForRange:({start})=>[{rect:{left:(start%stride)*10}}]}
+    }
+    getFrameNode(){return {measure(){},layout(){}}}
+    dispose(){}
+  }
+  const measureTitleRuns=titleMeasurement(TitleNode)
+  for(const from of ['waterfall','waterfallCompact'])for(const value of ['Hi','abcdefghijklmnop']){
+    const {c,feed,list,cell,step,settle,runtime}=fixture(from,measureTitleRuns)
+    const to=from==='waterfall'?'waterfallCompact':'waterfall',id='4417407'
+    list.setWidthFor(to,110)
+    feed.rows.get(id).title=()=>value
+    const ui=c.getUIContext(),m=ui.getMeasureUtils()
+    c.getUIContext=()=>({...ui,getMeasureUtils:()=>({measureTextSize:o=>o.textContent===value?
+      {width:80,height:56*(value.length>2&&o.constraintWidth?(o.maxLines??4):1)}:m.measureTextSize(o)})})
+    const target=cell(id),rig=target.rig
+    const check=ink=>{
+      assert.equal(cell(id),target)
+      const runs=value==='Hi'?[]:['abcd','e','fg','hij','klmn','…']
+      assert.deepEqual(Array.from(rig.titleRunTexts),runs)
+      const fields=runs.length?rig.titleRuns:[rig.title]
+      fields.forEach((field,i)=>{
+        const span=ink.runs?.[i]
+        assert.ok(field.zIdx>rig.cover.zIdx)
+        close(field.tx-field.originX,ink.x+(span?.x??0))
+        close(field.ty-field.originY,ink.y+(span?.y??0))
+        close(field.alpha,i===3||i===4?1-ink.compact:1)
+      })
+      assert.equal(target.cardTitle,true,from+' → '+to+' '+value)
+      close(rig.compactOverlay.alpha,ink.compact)
+    }
+    feed.mode=to;c.changed()
+    check(target.flightBox.ink)
+    for(let i=0;i<22;i++)step()
+    const mid=rig.liveBox.ink
+    assert.ok(mid.compact>0&&mid.compact<1)
+    check(mid)
+    feed.mode=from;c.changed()
+    close(rig.liveBox.ink.y,mid.y)
+    check(target.flightBox.ink)
+    for(let i=0;i<5;i++)step()
+    check(rig.liveBox.ink)
+    settle()
+    assert.equal(target.cardTitle,false)
+    assert.equal(target.mode,from)
+    runtime.animated=false
+    feed.mode=to;c.changed()
+    assert.equal(target.cardTitle,false)
+    assert.equal(target.mode,to)
+  }
+})
+
 test('201 #565/#669 waterfall tag rows follow measured line boxes, including a reversal during truncation',()=>{
   const {feedInk,feedInterpolate}=GalleryFeedPlane
   const {c}=fixture('waterfall')
   // Only the layout service is modelled. Production creates the missing
   // segments, pairs and caches them, arms the cell and writes its Text slot.
-  const state=module('state/GalleryDetailTransitionState',{'@kit.ArkGraphics2D':{
-    text:{RectWidthStyle:{TIGHT:0},RectHeightStyle:{TIGHT:0}}}},'// Full, unellipsized')
   const line=16, value='abcdefghijkl'
   const ui={vp2px:x=>x,px2vp:x=>x,getMeasureUtils:()=>({
     measureTextSize:o=>({height:o.constraintWidth?line*4:line})})}
@@ -2117,9 +2182,7 @@ test('201 #565/#669 waterfall tag rows follow measured line boxes, including a r
     getFrameNode(){return {measure(){},layout(){}}}
     dispose(){}
   }
-  const {measureTitleRuns}=module('components/GalleryFeedCard',{...base,GalleryFeedPlane,GalleryFeedMotionRig,
-    GalleryDetailTransitionState:state,'@kit.ArkUI':{...mockArkUi,BuilderNode:TitleNode}},'@ComponentV2',
-    {TextController:class {getLayoutManager(){return this.layout}}})
+  const measureTitleRuns=titleMeasurement(TitleNode)
   const box=(width,lines)=>{
     const height=width*1.414
     const b={mode:'waterfall',x:0,y:0,width,height:height+150,coverWidth:width,coverHeight:height,
