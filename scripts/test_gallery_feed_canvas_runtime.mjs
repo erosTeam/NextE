@@ -1283,6 +1283,56 @@ test('R124 fast reversal resets deferred pre-scroll rigs, pre-arms visible rigs,
   assert.equal(c.cells.filter(cell=>cell.inMotion).length,0)
 })
 
+test('rotation mounts visible cards immediately and waits for scroll to refill the reserve',()=>{
+  const {c,feed,runtime,step,settle}=fixture('simpleList')
+  const visible=()=>new Set(c.plane.window(c.scrollY,c.viewportHeight))
+  const mounted=()=>new Map(c.cells.map(cell=>[cell.id,cell]))
+  const checkPublication=before=>{
+    const onScreen=visible()
+    const after=mounted()
+    for(const id of onScreen) assert.ok(after.has(id),id+' must mount immediately')
+    for(const [id,cell] of after){
+      if(before.has(id)) assert.equal(cell,before.get(id))
+      else assert.ok(onScreen.has(id),id+' must wait outside the viewport')
+    }
+  }
+  assert.ok(c.cells.some(cell=>!visible().has(cell.id)),'normal layout has a reserve')
+  feed.mode='coverWall'
+  c.changed()
+  step()
+  assert.ok(c.moving)
+  const w=c.viewportWidth,h=c.viewportHeight
+  let before=mounted()
+  c.surfaceSized(h,w)
+  checkPublication(before)
+  before=mounted()
+  c.layout.bottomAvoidHeight+=12
+  c.reloaded()
+  checkPublication(before)
+  before=mounted()
+  c.surfaceSized(w,h)
+  checkPublication(before)
+  settle()
+  checkPublication(before)
+
+  const prior=mounted()
+  runtime.y+=c.viewportHeight*2
+  c.scroll(0)
+  const onScreen=visible()
+  for(const id of onScreen) assert.ok(mounted().has(id))
+  const newReserve=c.cells.filter(cell=>!onScreen.has(cell.id)&&!prior.has(cell.id))
+  assert.ok(newReserve.length<=2)
+  settle()
+  assert.equal(c.cells.length,c.plane.window(c.scrollY,c.viewportHeight,c.viewportHeight).length)
+
+  c.surfaceSized(h,w)
+  // A fresh population can prefetch normally, even if it arrives after resize.
+  feed.replace([...feed.rows.values()])
+  c.reloaded()
+  settle()
+  assert.equal(c.cells.length,c.plane.window(c.scrollY,c.viewportHeight,c.viewportHeight).length)
+})
+
 test('R124 the prefetch window returns a few cards per frame after a flight',()=>{
   const {c,feed,step,settle,runtime,queue,cell}=fixture('list')
   runtime.y=300
