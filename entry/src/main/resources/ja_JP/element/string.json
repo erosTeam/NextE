@@ -861,10 +861,6 @@
       "value": "上にスクロールしたときに下部ナビゲーションを隠します"
     },
     {
-      "name": "settings_list_fixed_height",
-      "value": "リスト行の高さを固定"
-    },
-    {
       "name": "settings_column_width",
       "value": "グリッド密度"
     },

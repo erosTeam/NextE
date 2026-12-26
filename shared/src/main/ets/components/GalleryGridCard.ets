@@ -10,6 +10,7 @@ import {
   CATEGORY_BADGE_COMPACT_TEXT_CENTER_Y_RATIO,
   GalleryCategoryCornerBadge,
 } from './GalleryCategoryCornerBadge'
+import { FeedFieldRig } from './GalleryFeedMotionRig'
 
 const COVER_META_PAD_X: number = 7
 const COVER_META_PAD_Y: number = 3
@@ -53,6 +54,7 @@ export struct GalleryGridCard {
   @Param selected: boolean = false;
   @Param transitionCoverId: string = '';
   @Param headingMoving: boolean = false
+  @Param rigFields: FeedFieldRig | undefined = undefined
   @Local titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
   private headingController: TextController = new TextController()
   private headingId(): string {
@@ -145,9 +147,12 @@ export struct GalleryGridCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .height(ThemeConstants.GALLERY_GRID_TITLE_HEIGHT)
         .width('100%')
+        .attributeModifier(this.rigFields?.title)
       Text(this.metaText())
         .id(this.reorderKey ? this.reorderKey + ':date' : '')
         .visibility(this.headingMoving && (this.gallery.postTime.length > 0 || !this.gallery.fileCount) ? Visibility.Hidden : Visibility.Visible)
+        .attributeModifier(this.gallery.postTime.length > 0 || this.gallery.fileCount.length > 0 ?
+          this.rigFields?.date : this.rigFields?.category)
         .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
         .fontColor($r('sys.color.font_secondary'))
         .decoration({

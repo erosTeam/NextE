@@ -1,4 +1,4 @@
-import { GALLERY_COVER_RATIO_MIN } from '../utils/GalleryColumns'
+import { GALLERY_COVER_RATIO_MIN, galleryWaterfallColumnCount } from '../utils/GalleryColumns'
 import { ThemeConstants as T } from '../theme/ThemeConstants'
 import { isFeedRow, isFeedOverlay, ListMode } from './ListModeState'
 
@@ -189,32 +189,85 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
   if (!a.ink || !b.ink) return undefined
   const first = a.ink
   const last = b.ink
-  const start = first.alpha === 0 ? last : first
-  const end = last.alpha === 0 ? first : last
-  // A wall has no caption. Keep the other endpoint's typography, but
-  // attach it to the actual cover edge, not a future row's coordinates.
-  const startY = start.y - start.metaY + first.metaY
-  const endY = end.y - end.metaY + last.metaY
   const mix = (x: number, y: number): number => x + (y - x) * t
+  // A wall has no caption. Keep the other endpoint's typography, but synthesize
+  // that caption at the wall's own meta origin so every field travels with the
+  // card instead of being painted at its future list coordinates over another
+  // card's old cover. The same rule covers the reverse flight to a wall.
+  const moved = (field: CaptionField | undefined, dx: number, dy: number): CaptionField | undefined =>
+    field ? { x: field.x + dx, y: field.y + dy, size: field.size, alpha: 0, maxWidth: field.maxWidth } : undefined
+  const anchorInk = (visible: FeedInk, empty: FeedInk): FeedInk => {
+    const dx = empty.metaX - visible.metaX
+    const dy = empty.metaY - visible.metaY
+    return {
+      tags: visible.tags?.map((tag: CaptionField): CaptionField => moved(tag, dx, dy)!),
+      note: moved(visible.note, dx, dy),
+      date: moved(visible.date, dx, dy),
+      rating: moved(visible.rating, dx, dy),
+      value: moved(visible.value, dx, dy),
+      author: moved(visible.author, dx, dy),
+      category: moved(visible.category, dx, dy),
+      favorite: moved(visible.favorite, dx, dy),
+      pages: moved(visible.pages, dx, dy),
+      language: moved(visible.language, dx, dy),
+      tile: empty.tile,
+      simple: empty.simple,
+      regular: empty.regular,
+      list: empty.list,
+      grid: empty.grid,
+      compact: empty.compact,
+      wall: empty.wall,
+      coverCorners: empty.coverCorners,
+      captionCorners: empty.captionCorners,
+      thumbRadius: empty.thumbRadius,
+      letterboxAlpha: empty.letterboxAlpha,
+      x: visible.x + dx,
+      y: visible.y + dy,
+      width: Math.max(0, empty.metaWidth - Math.max(0, visible.metaWidth - visible.width)),
+      size: visible.size,
+      line: visible.line,
+      lines: visible.lines,
+      alpha: 0,
+      runs: visible.runs?.map((run: CaptionRun): CaptionRun => ({
+        value: run.value, x: run.x + dx, y: run.y + dy, alpha: run.alpha, ellipsis: run.ellipsis,
+      })),
+      surfaceHeight: visible.surfaceHeight,
+      measuredHeight: empty.measuredHeight,
+      metaX: empty.metaX,
+      metaY: empty.metaY,
+      metaWidth: empty.metaWidth,
+      style: empty.style,
+    }
+  }
+  const firstInk: FeedInk = first.alpha === 0 && last.alpha > 0 ? anchorInk(last, first) : first
+  const lastInk: FeedInk = last.alpha === 0 && first.alpha > 0 ? anchorInk(first, last) : last
+  const listFlight: boolean = a.mode === ListMode.LIST || b.mode === ListMode.LIST ||
+    !!a.ink.list || !!b.ink.list
+  const waterfallFlight: boolean = a.mode === ListMode.WATERFALL || b.mode === ListMode.WATERFALL ||
+    (a.ink.regular ?? 0) > 0 || (b.ink.regular ?? 0) > 0
+  const dx = lastInk.x - firstInk.x
+  const dy = lastInk.y - firstInk.y
   // A date is above the waterfall title but below the grid title. Moving
   // the whole caption would change slots immediately. Use the same t as the
   // cover for each shared field, including when reversing in flight.
-  const field = (a?: CaptionField, b?: CaptionField): CaptionField | undefined => {
+  const field = (a?: CaptionField, b?: CaptionField, fadesWithParent: boolean = false): CaptionField | undefined => {
     const from = a ?? b
     const to = b ?? a
     if (!from || !to) return undefined
     // One-sided fields belong to the moving caption until they leave.
     // Two measured endpoints always use their own direct path.
-    const dx = end.x - start.x
-    const dy = endY - startY
     return { x: mix(from.x - (a ? 0 : dx), to.x + (b ? 0 : dx)),
       y: mix(from.y - (a ? 0 : dy), to.y + (b ? 0 : dy)), size: mix(from.size, to.size),
-      alpha: mix(a?.alpha ?? 0, b?.alpha ?? 0),
+      // A field painted under an already-fading parent (the single star under
+      // `regular`, tags/note under `tile`/`fadeAlpha`) keeps its own opacity to
+      // avoid fading twice. Direct fields including `value` follow the flight.
+      alpha: fadesWithParent && waterfallFlight && !listFlight && (!a || !b) ?
+        (a?.alpha ?? b?.alpha ?? 0) : mix(a?.alpha ?? 0, b?.alpha ?? 0),
       maxWidth: from.maxWidth !== undefined || to.maxWidth !== undefined ?
         mix(from.maxWidth ?? to.maxWidth ?? 0, to.maxWidth ?? from.maxWidth ?? 0) : undefined }
   }
-  const runs = first.runs && last.runs ? first.runs.map((r: CaptionRun, i: number): CaptionRun => {
-    const to = last.runs![i]
+  const runs = firstInk.runs && lastInk.runs ? firstInk.runs.map((r: CaptionRun, i: number): CaptionRun => {
+    const to = lastInk.runs![i]
     return { value: r.value, x: mix(r.x, to.x), y: mix(r.y, to.y),
       alpha: mix(r.alpha, to.alpha), ellipsis: r.ellipsis }
   }) : undefined
@@ -229,13 +282,13 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
   return {
     runs,
     surfaceHeight: mix(first.surfaceHeight ?? a.height - first.metaY, last.surfaceHeight ?? b.height - last.metaY),
-    tags: (first.tags ?? last.tags)?.map((tag: CaptionField, i: number): CaptionField =>
-      field(first.tags?.[i], last.tags?.[i])!),
-    note: field(first.note, last.note),
-    date: field(first.date, last.date), rating: field(first.rating, last.rating),
-    value: field(first.value, last.value), author: field(first.author, last.author),
-    category: field(first.category, last.category), favorite: field(first.favorite, last.favorite),
-    pages: field(first.pages, last.pages), language: field(first.language, last.language),
+    tags: (firstInk.tags ?? lastInk.tags)?.map((tag: CaptionField, i: number): CaptionField =>
+      field(firstInk.tags?.[i], lastInk.tags?.[i], true)!),
+    note: field(firstInk.note, lastInk.note, true),
+    date: field(firstInk.date, lastInk.date), rating: field(firstInk.rating, lastInk.rating, true),
+    value: field(firstInk.value, lastInk.value), author: field(firstInk.author, lastInk.author),
+    category: field(firstInk.category, lastInk.category), favorite: field(firstInk.favorite, lastInk.favorite),
+    pages: field(firstInk.pages, lastInk.pages), language: field(firstInk.language, lastInk.language),
     tile: mix(first.tile, last.tile),
     simple: mix(first.simple, last.simple),
     regular: mix(first.regular, last.regular), list: mix(first.list, last.list),
@@ -248,11 +301,12 @@ function mixInk(a: FeedBox, b: FeedBox, t: number): FeedInk | undefined {
     captionCorners: mixQuad(fcc, lcc, t),
     thumbRadius: mix(ftr, ltr),
     letterboxAlpha: mix(flb, llb),
-    x: mix(start.x, end.x), y: mix(startY, endY), width: mix(start.width, end.width),
-    size: mix(start.size, end.size), line: mix(start.line, end.line),
-    lines: Math.max(start.lines, end.lines), alpha: mix(first.alpha, last.alpha),
+    x: mix(firstInk.x, lastInk.x), y: mix(firstInk.y, lastInk.y), width: mix(firstInk.width, lastInk.width),
+    size: mix(firstInk.size, lastInk.size), line: mix(firstInk.line, lastInk.line),
+    lines: Math.max(firstInk.lines, lastInk.lines), alpha: mix(first.alpha, last.alpha),
     metaX: mix(first.metaX, last.metaX), metaY: mix(first.metaY, last.metaY),
-    metaWidth: mix(first.metaWidth, last.metaWidth), style: end.style,
+    metaWidth: mix(first.metaWidth, last.metaWidth),
+    style: last.alpha === 0 ? first.style : last.style,
   }
 }
 
@@ -271,6 +325,21 @@ export interface FeedAnchor {
   y: number
 }
 
+// Fit another banner only when each column can keep at least 320vp, including on device 103 in portrait.
+export function feedRowColumnCount(width: number): number {
+  return galleryWaterfallColumnCount(Math.max(1, width), 320, T.SPACE_SM, T.SPACE_MD)
+}
+
+function feedHorizontalGap(mode: string): number {
+  return isFeedRow(mode) ? T.SPACE_SM : T.GALLERY_GRID_GAP
+}
+
+export function feedCardWidth(mode: string, width: number, columns: number): number {
+  const gap = feedHorizontalGap(mode)
+  const inset = isFeedRow(mode) ? T.SPACE_MD : gap
+  return Math.max(1, (width - 2 * inset - (columns - 1) * gap) / columns)
+}
+
 export class FeedPlane {
   boxes: Map<string, FeedBox> = new Map<string, FeedBox>()
   order: string[] = []
@@ -278,7 +347,6 @@ export class FeedPlane {
   footer: number = 0
   // Per-lane monotone rows let a fling query only the viewport and its cache.
   private lanes: string[][] = []
-
   constructor(works: FeedWork[], mode: string, width: number, columns: number, top: number, bottom: number) {
     const row = isFeedRow(mode)
     const simple = mode === ListMode.SIMPLE_LIST
@@ -287,9 +355,11 @@ export class FeedPlane {
     const insetY = simple ? T.SPACE_SM : 0
     const grid = mode === ListMode.GRID
     const gap = simple ? 0 : row ? T.SPACE_SM : T.GALLERY_GRID_GAP
-    const inset = row ? T.SPACE_MD : gap
-    const count = row ? 1 : Math.max(1, columns)
-    const w = Math.max(1, (width - 2 * inset - (count - 1) * gap) / count)
+    const horizontalGap = feedHorizontalGap(mode)
+    const inset = row ? T.SPACE_MD : horizontalGap
+    const count = row ? feedRowColumnCount(width) : Math.max(1, columns)
+    const w = feedCardWidth(mode, width, count)
+    let rowTop = top + gap
     const ends: number[] = []
     for (let i = 0; i < count; i++) {
       this.lanes.push([])
@@ -297,25 +367,26 @@ export class FeedPlane {
     }
     for (const work of works) {
       if (this.boxes.has(work.id)) continue
-      let lane = grid ? this.order.length % count : 0
-      if (!grid) {
+      let lane = grid || row ? this.order.length % count : 0
+      if (row && lane === 0) rowTop = Math.max(...ends)
+      if (!grid && !row) {
         for (let i = 1; i < count; i++) if (ends[i] < ends[lane]) lane = i
       }
       const cw = simple ? T.SIMPLE_THUMB_W : row ? Math.min(w / 3, T.LIST_CARD_WIDE_COVER_WIDTH) : w
-      const ch = simple ? T.SIMPLE_THUMB_H : row ? work.caption : w / (grid ? T.GALLERY_GRID_COVER_RATIO : work.ratio)
+      const ch = simple ? T.SIMPLE_THUMB_H : row ? T.LIST_CARD_FIXED_HEIGHT : w / (grid ? T.GALLERY_GRID_COVER_RATIO : work.ratio)
       const ty = simple ? insetY : overlay ? ch : row ? 0 : ch + (grid ? T.SPACE_XS : T.SPACE_SM)
-      const h = simple ? ch + 2 * insetY + T.SIMPLE_DIVIDER : overlay ? ch : ty + (grid ? T.GALLERY_GRID_INFO_HEIGHT : work.caption)
+      const h = simple ? ch + 2 * insetY + T.SIMPLE_DIVIDER : row || overlay ? ch : ty + (grid ? T.GALLERY_GRID_INFO_HEIGHT : work.caption)
       // Resolve static fit only at the endpoints. A transient slot ratio
       // cannot decide which part of the original bitmap should be visible.
       const r = work.source
       const contain = feedModeIsContain(mode, r, cw, ch)
       const imageWidth = r > 0 ? (contain ? Math.min(cw, ch * r) : Math.max(cw, ch * r)) : cw
-      this.boxes.set(work.id, { x: inset + lane * (w + gap), y: ends[lane], width: w, height: h,
+      this.boxes.set(work.id, { x: inset + lane * (w + horizontalGap), y: row ? rowTop : ends[lane], width: w, height: h,
         insetX: insetX, insetY: insetY, coverWidth: cw, coverHeight: ch, mode: mode, imageWidth: imageWidth,
         imageHeight: r > 0 ? imageWidth / r : ch, textX: simple ? insetX + cw + T.SPACE_SM : row ? cw : 0, textY: ty })
       this.lanes[lane].push(work.id)
       this.order.push(work.id)
-      ends[lane] += h + gap
+      ends[lane] = (row ? rowTop : ends[lane]) + h + gap
     }
     this.footer = Math.max(...ends) - (!grid && !row && works.length ? gap : 0)
     this.height = this.footer + bottom + T.FOOTER_HEIGHT + (row ? gap : 0)

@@ -393,10 +393,6 @@ export struct LayoutSettingsPage {
     ListModeSettings.setMode(this.ctx(), mode)
   }
 
-  private setFixedHeight(value: boolean): void {
-    ListModeSettings.setFixedHeight(this.ctx(), value)
-  }
-
   private galleryDetailTransitionLabel(): ResourceStr {
     if (this.galleryDetailTransitionSettings.mode === GalleryDetailTransitionMode.SYSTEM) {
       return $r('app.string.settings_gallery_detail_transition_system')
@@ -988,16 +984,6 @@ export struct LayoutSettingsPage {
                 dropdownMenuEnabled: true,
                 dropdownMenuBuilder: (select: (action: () => void) => void) => {
                   this.LayoutMotionMenu(select)
-                },
-              })
-              ListRowDivider()
-              ConciseListRow({
-                title: $r('app.string.settings_list_fixed_height'),
-                leadingIcon: $r('sys.symbol.rectangle_grid_1x2'),
-                hasSwitch: true,
-                checked: this.listMode.fixedHeight,
-                switchAction: (value: boolean) => {
-                  this.setFixedHeight(value)
                 },
               })
               ListRowDivider()

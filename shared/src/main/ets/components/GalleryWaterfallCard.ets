@@ -12,6 +12,7 @@ import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhThumbnail } from './EhThumbnail'
 import { GalleryCategoryCornerBadge } from './GalleryCategoryCornerBadge'
 import { galleryClampedCoverRatio, galleryCompactCoverRatio, GALLERY_COVER_RATIO_MIN } from '../utils/GalleryColumns'
+import { FeedFieldRig, FeedTextUpdater } from './GalleryFeedMotionRig'
 
 const WATERFALL_TAG_LIMIT: number = 8
 export const WATERFALL_TAG_STRIP_HEIGHT: number = 48
@@ -83,6 +84,10 @@ export struct GalleryWaterfallCard {
   @Param compact: boolean = false;
   @Param transitionCoverId: string = '';
   @Param headingMoving: boolean = false
+  @Param hideCompactTags: boolean = false
+  @Param rigTags: FeedTextUpdater[] | undefined = undefined
+  @Param rigTagWidth: number = 0
+  @Param rigFields: FeedFieldRig | undefined = undefined
   @Local titleRoute: GalleryDetailTransitionState = connectGalleryDetailTransition()
   private headingController: TextController = new TextController()
   private headingId(): string {
@@ -169,10 +174,7 @@ export struct GalleryWaterfallCard {
     return this.tagTranslation.enabled ? t.display() : t.text
   }
 
-  /**
-   * The store is intentionally a plain Map. Its snapshot version is therefore an explicit render
-   * dependency for the chip colors, while the ForEach key stays tied to the tag item's identity.
-   */
+  // The store is a plain Map; its snapshot version is the explicit render dependency for chip colors.
   private userTagAtSnapshot(t: SimpleTag, _revision: number): EhUsertag | undefined {
     return UserTagStore.getInstance().lookup(t.namespace, t.text)
   }
@@ -289,6 +291,7 @@ export struct GalleryWaterfallCard {
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
         .id(this.captionOnly && this.reorderKey ? this.reorderKey + (index === 1 ? ':secondTag' : ':chip' + index) : '')
+        .attributeModifier(this.rigTags?.[index])
         .onClick(this.tagClickHandlers[index])
     }
   }
@@ -336,11 +339,12 @@ export struct GalleryWaterfallCard {
       })
       .scrollBar(BarState.Off)
       .align(Alignment.Start)
-      .width('100%')
+      .width(this.rigTagWidth > 0 ? this.rigTagWidth : '100%')
       .height(WATERFALL_TAG_STRIP_HEIGHT)
       // Tags stay unchanged while the card moves through WaterFlow. Cache this bounded subtree as one
       // drawing group instead of traversing every chip on each scroll frame; reuse invalidates it per item.
-      .renderGroup(true)
+      .renderGroup(this.rigTags === undefined)
+      .clip(this.rigTags === undefined)
     }
   }
 
@@ -376,7 +380,9 @@ export struct GalleryWaterfallCard {
   @Builder
   private CompactInfo() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      this.CompactTags()
+      if (!this.hideCompactTags) {
+        this.CompactTags()
+      }
       Text(this.gallery.title(), { controller: this.headingController })
         .onAppear(() => {
           if (this.transitionCoverId) {
@@ -396,7 +402,7 @@ export struct GalleryWaterfallCard {
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .attributeModifier(this.titleReorderModifier())
+        .attributeModifier(this.rigFields?.title ?? this.titleReorderModifier())
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -522,7 +528,8 @@ export struct GalleryWaterfallCard {
   @Builder
   private RegularInfo() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      GalleryWaterfallMeta({ gallery: this.gallery, reorderKey: this.reorderKey, headingMoving: this.headingMoving })
+      GalleryWaterfallMeta({ gallery: this.gallery, reorderKey: this.reorderKey, headingMoving: this.headingMoving,
+        rigFields: this.rigFields })
         .id(this.headingId() ? this.headingId() + '-meta' : '')
         .visibility(this.titleRoute.heading.meta && this.titleRoute.heading.omit === this.headingId() &&
           this.headingId().length > 0 ? Visibility.Hidden : Visibility.Visible)
@@ -541,14 +548,17 @@ export struct GalleryWaterfallCard {
         .maxLines(3)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
+        .attributeModifier(this.rigFields?.title)
       if (this.gallery.favNote.length > 0) {
         Text($r('app.string.gallery_fav_note', this.gallery.favNote))
           .id(this.reorderKey ? this.reorderKey + ':note' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor($r('sys.color.font_secondary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
+          .attributeModifier(this.rigFields?.note)
       }
       this.Tags()
     }
@@ -585,6 +595,7 @@ export struct GalleryWaterfallMeta {
   @Require @Param gallery: EhGallery
   @Param reorderKey: string = ''
   @Param headingMoving: boolean = false
+  @Param rigFields: FeedFieldRig | undefined = undefined
 
   private ratingText(): string {
     if (this.gallery.ratingFallBack > 0) {
@@ -602,19 +613,21 @@ export struct GalleryWaterfallMeta {
         SymbolGlyph($r('sys.symbol.star_fill'))
           .id(this.reorderKey ? this.reorderKey + ':rating' : '')
           .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.ratingRegular)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor([EhConstants.ratingStarColor(this.gallery.colorRating)])
         Text(this.ratingText())
           .id(this.reorderKey ? this.reorderKey + ':value' : '')
           .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.value)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_secondary'))
       }
-      Blank()
       Text(this.gallery.postTime.length > 0 ? this.gallery.postTime : this.gallery.category)
         .id(this.reorderKey ? this.reorderKey + ':date' : '')
         .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+        .attributeModifier(this.gallery.postTime.length > 0 ? this.rigFields?.date : this.rigFields?.category)
         .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
         .fontColor($r('sys.color.font_secondary'))
         .decoration({
@@ -624,6 +637,9 @@ export struct GalleryWaterfallMeta {
         })
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+        .textAlign(TextAlign.End)
+        .margin({ left: ThemeConstants.SPACE_XS })
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)

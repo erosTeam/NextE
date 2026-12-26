@@ -29,17 +29,11 @@ export function isFeedOverlay(mode: string): boolean {
 /**
  * Reactive gallery-list view mode. Restored from preferences (ListModeSettings) at startup;
  * the list scaffold reads it to switch between List / Grid / WaterFlow renderers.
- *
- * `fixedHeight` is the orthogonal eros_fe `fixedHeightOfListItems` axis (only meaningful in LIST mode):
- * true → every list row is pinned to one portrait-cover height (uniform rhythm; title/tags clip to fit
- * above a foot-anchored meta block); false → the row grows with its content (adaptive). Default TRUE to
- * match eros_fe, whose `_fixedHeightOfListItems` defaults to true (fixed rows are the out-of-box look).
  */
 @ObservedV2
 export class ListModeState {
   @Trace mode: string = ListMode.LIST
-  @Trace fixedHeight: boolean = true
-  // Bumped only when a layout change is committed (view mode / fixed-row height / column width
+  // Bumped only when a layout change is committed (view mode / column width
   // release from a pinch or slider). The gallery list reads this to move the same survivors from
   // their old position to the new one; it is not bumped for the in-progress pinch ticks.
   @Trace layoutRevision: number = 0
