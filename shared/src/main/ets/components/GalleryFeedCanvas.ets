@@ -94,6 +94,9 @@ export struct GalleryFeedCanvas {
   private waitForScrollToMountReserve?: number
   private settledThisFrame: number = 0
   @Local private cells: FeedCell[] = []
+  // Mounted under the same keys, without contributing painted origins.
+  @Local private warmCells: FeedCell[] = []
+  private warmScope: string = ''
   @Local private extent: number = 1
   @Local private footer: number = 0
   @Local private scrollEnabled: boolean = true
@@ -168,6 +171,8 @@ export struct GalleryFeedCanvas {
     this.scrolling = false
     this.pendingMeasure = false
     this.feed.position = undefined
+    this.warmCells = []
+    this.warmScope = ''
     this.cancel()
   }
 
@@ -695,7 +700,8 @@ export struct GalleryFeedCanvas {
       if (this.active && this.pinchChange && this.columns !== this.count(this.minimum())) {
         this.reorder.feedCommit?.(this.scope, this.columns, this.count(this.minimum()), this.moving, this.revision)
       }
-      this.relayout(true, this.pinchChange && this.pinch ? this.pinch : this.center())
+      this.relayout(true, this.pinchChange && this.pinch ? this.pinch : this.center(),
+        false, false, false, this.mode !== this.feed.mode)
       this.pinchChange = false
       this.pinch = undefined
     }
@@ -757,10 +763,11 @@ export struct GalleryFeedCanvas {
   private record(key: string, height: number): void {
     if (!this.mounted || !key.startsWith(this.shape) ||
       this.mode === ListMode.LIST || !(height > 0)) return
+    const id = key.slice(this.shape.length)
+    if (this.warmCells.some((cell: FeedCell): boolean => cell.id === id)) return
     if (this.measured.get(key) === height) return
     if (this.measured.has(key)) this.captionParts.delete(key)
     this.measured.set(key, height)
-    const id = key.slice(this.shape.length)
     const box = this.plane?.boxes.get(id)
     const row = this.feed.rows.get(id)
     // Compare the effective layout, not an animated minimum or a stale
@@ -860,7 +867,7 @@ export struct GalleryFeedCanvas {
   }
 
   private relayout(animate: boolean, anchor?: FeedAnchor, refine: boolean = false,
-    windowLayout: boolean = false, widthChanged: boolean = false): void {
+    windowLayout: boolean = false, widthChanged: boolean = false, menu: boolean = false): void {
     if (!this.mounted || this.viewportWidth <= 0 || this.viewportHeight <= 0) return
     this.finishSettle()
     this.pendingMeasure = false
@@ -956,6 +963,26 @@ export struct GalleryFeedCanvas {
         this.measureFlight(start, end, row)
       }
     })
+    const warm = new Set<string>()
+    if (play && menu && sameRows) {
+      const visible = next.window(offset, this.viewportHeight)
+      if (visible.length > 0) {
+        let first = Number.POSITIVE_INFINITY
+        let last = -1
+        for (const id of visible) {
+          const index = this.indices.get(id)!
+          first = Math.min(first, index)
+          last = Math.max(last, index)
+        }
+        origins.forEach((start: FeedBox, id: string): void => {
+          const index = this.indices.get(id)!
+          const nearby = (index < first && index >= first - this.columns) ||
+            (index > last && index <= last + this.columns)
+          const end = next.boxes.get(id)
+          if (nearby && end && feedOutside(start, end, offset, offset + this.viewportHeight)) warm.add(id)
+        })
+      }
+    }
     this.moving = play
     if (play && !resume && !inPlaceReversal) this.reorder.hold(origins.size)
     // A taller document can require a larger scroll range. Extend it while
@@ -971,7 +998,7 @@ export struct GalleryFeedCanvas {
       // Prefetched rows are not painted endpoints (R74 f19–22). During play,
       // mount only the viewport and the cards already in flight.
       this.window(origins, play || outgoing || (!superseded && this.leaving.length > 0) ? 0 : this.viewportHeight,
-        inPlaceReversal, play, this.moving ? 0 : PREFETCH_MOUNT_BATCH)
+        inPlaceReversal, play, this.moving ? 0 : PREFETCH_MOUNT_BATCH, warm)
       // Arm in the same transaction: ArkUI builds frame 0 once, directly with
       // rigActive=true (no bare target flash, no second full-tree rebuild).
       if (play && !resume) this.armWindow(origins, next, offset, interrupted)
@@ -1105,7 +1132,8 @@ export struct GalleryFeedCanvas {
   // batch > 0 mounts at most that many new offscreen cells per frame while the
   // canvas rests and defers the rest to the next frames.
   private window(origins?: Map<string, FeedBox>, reserve: number = this.viewportHeight,
-    preserveLiveBoxes: boolean = false, skipNewOffscreen: boolean = false, batch: number = 0): void {
+    preserveLiveBoxes: boolean = false, skipNewOffscreen: boolean = false, batch: number = 0,
+    warm?: Set<string>): void {
     const plane = this.plane
     if (!plane) return
     if (this.settling.length) this.finishSettle()
@@ -1128,6 +1156,12 @@ export struct GalleryFeedCanvas {
     for (const cell of this.leaving) existing.set(cell.id, cell)
     for (const cell of this.cells) existing.set(cell.id, cell)
     const cells: FeedCell[] = []
+    const oldWarm = new Map<string, FeedCell>()
+    if (this.warmScope === this.scope) {
+      for (const cell of this.warmCells) oldWarm.set(cell.id, cell)
+    }
+    this.warmScope = this.scope
+    const warmCells: FeedCell[] = []
     const revision = this.revision
     let fresh = 0
     let deferred = false
@@ -1135,6 +1169,9 @@ export struct GalleryFeedCanvas {
       const end = plane.boxes.get(id)!
       const box = origins?.get(id) ?? end
       const prev = existing.get(id)
+      const row = this.feed.rows.get(id)!
+      const warmed = oldWarm.get(id)
+      if (warmed) warmed.row = row
       if (scrollingFlight && prev?.inMotion) {
         cells.push(prev)
         continue
@@ -1142,17 +1179,25 @@ export struct GalleryFeedCanvas {
       if ((skipNewOffscreen || this.waitForScrollToMountReserve !== undefined) && !prev &&
         !(this.moving && this.anchor?.id === id) &&
         feedOutside(box, end, this.scrollY, this.scrollY + this.viewportHeight)) {
+        if (warmed || warm?.has(id)) {
+          const cell = warmed ?? new FeedCell(id, box, this.shape + id, row)
+          cell.box = box
+          warmCells.push(cell)
+        }
         continue
       }
       // Visible newcomers always mount now; only offscreen prefetch waits.
       if (batch > 0 && !prev && fresh >= batch &&
         feedOutside(box, end, this.scrollY, this.scrollY + this.viewportHeight)) {
         deferred = true
+        if (warmed) {
+          warmed.box = box
+          warmCells.push(warmed)
+        }
         continue
       }
       if (batch > 0 && !prev) fresh++
-      const row = this.feed.rows.get(id)!
-      const cell = prev ?? new FeedCell(id, box, this.shape + id, row)
+      const cell = prev ?? warmed ?? new FeedCell(id, box, this.shape + id, row)
       cell.row = row
       if (cell.leaving) {
         this.reorder.restoreDeparture(this.scope + ':' + id)
@@ -1187,6 +1232,8 @@ export struct GalleryFeedCanvas {
     if (cells.length !== this.cells.length || cells.some((cell: FeedCell, i: number) => cell !== this.cells[i])) {
       this.cells = cells
     }
+    if (warmCells.length !== this.warmCells.length ||
+      warmCells.some((cell: FeedCell, i: number): boolean => cell !== this.warmCells[i])) this.warmCells = warmCells
     if (!this.moving || scrollingFlight) this.report()
     if (deferred && !scrollingFlight) {
       // Obsolete once anything else republished the window (it restores its own reserve).
@@ -1502,8 +1549,11 @@ export struct GalleryFeedCanvas {
   }
 
   private renderCells(): FeedCell[] {
-    if (!this.leaving.length) return this.cells
-    return this.cells.concat(this.leaving.filter((cell: FeedCell): boolean => cell.leaving))
+    const resident = this.warmScope === this.scope && this.warmCells.length > 0 ?
+      this.cells.concat(this.warmCells).sort((a: FeedCell, b: FeedCell): number =>
+      this.indices.get(a.id)! - this.indices.get(b.id)!) : this.cells
+    if (!this.leaving.length) return resident
+    return resident.concat(this.leaving.filter((cell: FeedCell): boolean => cell.leaving))
   }
 
   build() {
@@ -1544,12 +1594,13 @@ export struct GalleryFeedCanvas {
             .attributeModifier(this.cellRigActive(cell) ? cell.rig.host :
               this.reorder.canvasItemModifierFor(this.scope + ':' + cell.id))
             .zIndex(cell.leaving ? -1 : cell.focused ? 1 : 0)
-            .hitTestBehavior(cell.leaving ? HitTestMode.None : HitTestMode.Default)
-            .accessibilityLevel(cell.leaving ? 'no-hide-descendants' : 'auto')
+            .hitTestBehavior(this.warmCells.includes(cell) ? HitTestMode.BLOCK_DESCENDANTS :
+              cell.leaving ? HitTestMode.None : HitTestMode.Default)
+            .accessibilityLevel(cell.leaving || this.warmCells.includes(cell) ? 'no-hide-descendants' : 'auto')
             .position(this.cellRigActive(cell) ?
               { x: cell.rig.host.baseX, y: cell.rig.host.baseY } : { x: cell.box.x, y: cell.box.y })
             .onClick(() => {
-              if (cell.leaving) return
+              if (cell.leaving || this.warmCells.includes(cell)) return
               const row = this.feed.rows.get(cell.id)
               if (!row) return
               // A retained page can lose the foreground without a Navigation push.
