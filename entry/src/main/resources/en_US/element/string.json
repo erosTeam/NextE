@@ -861,10 +861,6 @@
       "value": "Hide the bottom navigation when scrolling up"
     },
     {
-      "name": "settings_list_fixed_height",
-      "value": "Fixed list row height"
-    },
-    {
       "name": "settings_column_width",
       "value": "Grid density"
     },

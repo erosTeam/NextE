@@ -18,12 +18,6 @@ export class ListModeSettings {
       // user's persisted values). During an ohosTest trial with TestLayoutIsolation enabled, keys
       // written earlier in this process come from the process-local overlay instead.
       const mode: string = ListModeSettings.readString(store, StorageKeys.LIST_MODE, ListMode.LIST)
-      // Default TRUE = eros_fe parity (its _fixedHeightOfListItems defaults to true → fixed rows out of box).
-      const fixedHeight: boolean = ListModeSettings.readBoolean(
-        store,
-        StorageKeys.LIST_ITEM_FIXED_HEIGHT,
-        true,
-      )
       const gridColW: number = ListModeSettings.readNumber(store, StorageKeys.GRID_COLUMN_WIDTH, 0)
       const waterfallColW: number =
         ListModeSettings.readNumber(store, StorageKeys.WATERFALL_COLUMN_WIDTH, 0)
@@ -35,7 +29,6 @@ export class ListModeSettings {
         ListModeSettings.readNumber(store, StorageKeys.THUMBNAIL_COLUMN_WIDTH, 0)
       const state: ListModeState = connectListMode()
       state.mode = mode
-      state.fixedHeight = fixedHeight
       state.gridColW = gridColW
       state.waterfallColW = waterfallColW
       state.waterfallCompactColW = waterfallCompactColW
@@ -64,35 +57,6 @@ export class ListModeSettings {
       store.flushSync()
     } catch (error) {
       DiagnosticLogger.warn('settings', 'listmode_save_failed', (error as Error).message)
-    }
-  }
-
-  // Single writer of the fixed/adaptive list-row height axis (eros_fe fixedHeightOfListItems).
-  static async setFixedHeight(
-    context: common.UIAbilityContext,
-    fixedHeight: boolean,
-  ): Promise<void> {
-    runGalleryLayoutChange((): void => {
-      connectListMode().fixedHeight = fixedHeight
-      connectListMode().commitLayoutRevision()
-    })
-    if (TestLayoutIsolation.isEnabled()) {
-      TestLayoutIsolation.putBoolean(StorageKeys.LIST_ITEM_FIXED_HEIGHT, fixedHeight)
-      return
-    }
-    try {
-      const store: preferences.Preferences = await preferences.getPreferences(
-        context,
-        StorageKeys.STORE_SETTINGS,
-      )
-      store.putSync(StorageKeys.LIST_ITEM_FIXED_HEIGHT, fixedHeight)
-      store.flushSync()
-    } catch (error) {
-      DiagnosticLogger.warn(
-        'settings',
-        'listmode_fixed_height_save_failed',
-        (error as Error).message,
-      )
     }
   }
 
@@ -135,14 +99,6 @@ export class ListModeSettings {
       return overlay
     }
     return store.getSync(key, fallback) as number
-  }
-
-  private static readBoolean(store: preferences.Preferences, key: string, fallback: boolean): boolean {
-    const overlay: boolean | undefined = TestLayoutIsolation.getBoolean(key)
-    if (overlay !== undefined) {
-      return overlay
-    }
-    return store.getSync(key, fallback) as boolean
   }
 
   private static readString(store: preferences.Preferences, key: string, fallback: string): string {

@@ -113,6 +113,15 @@ function buildRectShape(spec: ClipRectSpec): RectShape {
   return shape
 }
 
+function nativeRadius(spec: ClipRectSpec): BorderRadiuses {
+  return {
+    topLeft: spec.topLeft,
+    topRight: spec.topRight,
+    bottomLeft: spec.bottomLeft,
+    bottomRight: spec.bottomRight,
+  }
+}
+
 export function computeCoverCorners(ink: FeedInk, _grid: boolean, mode: string = ''): ClipRectSpec {
   const c = ink.coverCorners ?? modeCoverCorners(mode)
   return {
@@ -145,6 +154,8 @@ export function computeCaptionCorners(ink: FeedInk, mode: string = ''): ClipRect
 export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
   baseX: number = 0
   baseY: number = 0
+  originX: number = 0
+  originY: number = 0
   hasTx: boolean = false
   tx: number = 0
   ty: number = 0
@@ -162,6 +173,10 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
   hasClip: boolean = false
   clipSpec?: ClipRectSpec = undefined
   clearClip: boolean = false
+  // Cover/thumb boundary nodes use their own current node size + native
+  // clip(true)/borderRadius. Mocks without borderRadius keep the legacy
+  // clipShape path so geometry assertions remain comparable.
+  nativeBoundary: boolean = false
   hasSize: boolean = false
   w: number = 0
   h: number = 0
@@ -169,6 +184,7 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
   zIdx: number = 0
   private attached: boolean = false
   private pushed: boolean = false
+  private defer: boolean = false
 
   override initializeModifier(instance: CommonAttribute): void {
     this.attached = true
@@ -181,20 +197,31 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
   }
 
   private flush(instance: CommonAttribute): void {
-    if (this.hasSize) {
+    const native = this.nativeBoundary && typeof instance.borderRadius === 'function'
+    if (this.hasSize && !native) {
       instance.width(this.w)
       instance.height(this.h)
     }
-    if (this.hasTx) instance.translate({ x: this.tx - this.baseX, y: this.ty - this.baseY })
+    if (this.hasTx) instance.translate({ x: this.tx - this.baseX - this.originX, y: this.ty - this.baseY - this.originY })
     if (this.hasScale) instance.scale({ x: this.sx, y: this.sy, centerX: this.centerX, centerY: this.centerY })
     if (this.hasRotate) instance.rotate({ angle: this.angle })
     if (this.hasOpacity) instance.opacity(this.alpha)
     if (this.hasZ) instance.zIndex(this.zIdx)
     if (this.hasBg && this.bg !== undefined) instance.backgroundColor(this.bg)
     if (this.hasClip && this.clipSpec) {
-      instance.clipShape(buildRectShape(this.clipSpec))
+      if (native) {
+        instance.width(Math.max(0.1, this.clipSpec.width))
+        instance.height(Math.max(0.1, this.clipSpec.height))
+        instance.borderRadius(nativeRadius(this.clipSpec))
+      } else {
+        instance.clipShape(buildRectShape(this.clipSpec))
+      }
     } else if (this.clearClip) {
-      instance.clipShape(undefined)
+      if (native) {
+        instance.borderRadius({ topLeft: 0, topRight: 0, bottomLeft: 0, bottomRight: 0 })
+      } else {
+        instance.clipShape(undefined)
+      }
     }
     this.pushed = true
   }
@@ -206,10 +233,13 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     this.hasSize = true
     this.w = safeW
     this.h = safeH
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
-      attr.width(safeW)
-      attr.height(safeH)
+      const native = this.nativeBoundary && typeof attr.borderRadius === 'function'
+      if (!native) {
+        attr.width(safeW)
+        attr.height(safeH)
+      }
       this.pushed = true
     }
   }
@@ -220,14 +250,24 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     this.pushed = false
   }
 
+  // Real caption nodes keep their endpoint flow base inside the card; the
+  // moving caption wrapper also follows metaX/metaY. Subtract the base meta
+  // origin together with translate so the node lands on the live ink position.
+  setOrigin(x: number, y: number): void {
+    if (this.originX === x && this.originY === y) return
+    this.originX = x
+    this.originY = y
+    if (this.pushed) this.pushed = false
+  }
+
   setTranslate(x: number, y: number): void {
     if (this.pushed && this.hasTx && Math.abs(this.tx - x) < 1e-4 && Math.abs(this.ty - y) < 1e-4) return
     this.hasTx = true
     this.tx = x
     this.ty = y
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
-      attr.translate({ x: x - this.baseX, y: y - this.baseY })
+      attr.translate({ x: x - this.baseX - this.originX, y: y - this.baseY - this.originY })
       this.pushed = true
     }
   }
@@ -240,7 +280,7 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     this.sy = sy
     this.centerX = centerX
     this.centerY = centerY
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.scale({ x: sx, y: sy, centerX, centerY })
       this.pushed = true
@@ -251,7 +291,7 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     if (this.pushed && this.hasRotate && Math.abs(this.angle - angle) < 1e-3) return
     this.hasRotate = true
     this.angle = angle
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.rotate({ angle })
       this.pushed = true
@@ -263,7 +303,7 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     if (this.pushed && this.hasOpacity && Math.abs(this.alpha - clamped) < 1e-4) return
     this.hasOpacity = true
     this.alpha = clamped
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.opacity(clamped)
       this.pushed = true
@@ -274,7 +314,7 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     if (this.pushed && this.hasZ && this.zIdx === z) return
     this.hasZ = true
     this.zIdx = z
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.zIndex(z)
       this.pushed = true
@@ -285,11 +325,97 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
     if (this.pushed && this.hasBg && this.bg === color) return
     this.hasBg = true
     this.bg = color
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.backgroundColor(color)
       this.pushed = true
     }
+  }
+
+  // Declarative projection of the same updater-owned pose. A V2 rebuild during
+  // a layout handoff reads this atomically; it must not fall back to stale
+  // flight attributes when imperative writes are deferred to the transaction end.
+  renderX(): number {
+    return this.tx - this.baseX - this.originX
+  }
+
+  renderY(): number {
+    return this.ty - this.baseY - this.originY
+  }
+
+  renderWidth(fallback: number): number {
+    return this.hasSize ? this.w : fallback
+  }
+
+  renderHeight(fallback: number): number {
+    return this.hasSize ? this.h : fallback
+  }
+
+  renderAlpha(): number {
+    return this.hasOpacity ? this.alpha : 1
+  }
+
+  renderBackground(fallback: ResourceColor): ResourceColor {
+    return this.hasBg && this.bg !== undefined ? this.bg : fallback
+  }
+
+  renderShape(): RectShape {
+    const spec: ClipRectSpec = this.clipSpec ??
+      { width: Math.max(0.1, this.hasSize ? this.w : 0.1), height: Math.max(0.1, this.hasSize ? this.h : 0.1),
+        topLeft: 0, topRight: 0, bottomLeft: 0, bottomRight: 0 }
+    return buildRectShape(spec)
+  }
+
+  renderShapeOrOpen(): RectShape {
+    return this.hasClip && this.clipSpec ? buildRectShape(this.clipSpec) : new RectShape({ width: 100000, height: 100000 })
+  }
+
+  renderBoundaryWidth(fallback: number): number {
+    return this.nativeBoundary && this.hasClip && this.clipSpec ?
+      Math.max(0.1, this.clipSpec.width) : this.renderWidth(fallback)
+  }
+
+  renderBoundaryHeight(fallback: number): number {
+    return this.nativeBoundary && this.hasClip && this.clipSpec ?
+      Math.max(0.1, this.clipSpec.height) : this.renderHeight(fallback)
+  }
+
+  renderCanvasWidth(fallback: number): number {
+    return this.hasSize ? this.w : fallback
+  }
+
+  renderCanvasHeight(fallback: number): number {
+    return this.hasSize ? this.h : fallback
+  }
+
+  renderBorderRadius(): BorderRadiuses {
+    const spec = this.clipSpec
+    if (!spec) return { topLeft: 0, topRight: 0, bottomLeft: 0, bottomRight: 0 }
+    return nativeRadius(spec)
+  }
+
+  renderRadius(fallback: number = 0): number {
+    return this.clipSpec ? this.clipSpec.topLeft : fallback
+  }
+
+  renderScaleX(): number {
+    return this.hasScale ? this.sx : 1
+  }
+
+  renderScaleY(): number {
+    return this.hasScale ? this.sy : 1
+  }
+
+  renderScaleCenterX(): string {
+    return this.centerX
+  }
+
+  renderScaleCenterY(): string {
+    return this.centerY
+  }
+
+  renderZIndex(): number {
+    return this.hasZ ? this.zIdx : 0
   }
 
   setClipRect(spec: ClipRectSpec): void {
@@ -303,15 +429,22 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
       Math.abs(this.clipSpec.bottomRight - spec.bottomRight) < 1e-3) return
     this.hasClip = true
     this.clipSpec = spec
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
-      attr.clipShape(buildRectShape(spec))
+      if (this.nativeBoundary && typeof attr.borderRadius === 'function') {
+        attr.width(Math.max(0.1, spec.width))
+        attr.height(Math.max(0.1, spec.height))
+        attr.borderRadius(nativeRadius(spec))
+      } else {
+        attr.clipShape(buildRectShape(spec))
+      }
       this.pushed = true
     }
   }
 
   reset(keepClip: boolean = false): void {
-    const attr = this.attribute
+    const defer: boolean = this.defer
+    const attr = defer ? undefined : this.attribute
     if (attr && this.attached) {
       if (this.hasTx) attr.translate({ x: 0, y: 0 })
       if (this.hasScale) attr.scale({ x: 1, y: 1, centerX: this.centerX, centerY: this.centerY })
@@ -320,36 +453,60 @@ export class FeedCommonUpdater extends AttributeUpdater<CommonAttribute> {
       if (this.hasZ) attr.zIndex(0)
       if (!keepClip && this.hasClip) attr.clipShape(undefined)
     }
+    const hadTx: boolean = this.hasTx
+    const hadScale: boolean = this.hasScale
+    const hadRotate: boolean = this.hasRotate
+    const hadOpacity: boolean = this.hasOpacity
+    const hadZ: boolean = this.hasZ
+    const hadClip: boolean = this.hasClip
     this.baseX = 0
     this.baseY = 0
-    this.hasTx = false
+    this.originX = 0
+    this.originY = 0
+    this.hasTx = defer ? hadTx : false
     this.tx = 0
     this.ty = 0
-    this.hasScale = false
+    this.hasScale = defer ? hadScale : false
     this.sx = 1
     this.sy = 1
     this.centerX = '0%'
     this.centerY = '0%'
-    this.hasRotate = false
+    this.hasRotate = defer ? hadRotate : false
     this.angle = 0
-    this.hasOpacity = false
+    this.hasOpacity = defer ? hadOpacity : false
     this.alpha = 1
-    this.hasZ = false
+    this.hasZ = defer ? hadZ : false
     this.zIdx = 0
     this.hasBg = false
     this.bg = undefined
     if (!keepClip) {
       this.hasClip = false
       this.clipSpec = undefined
+      this.clearClip = defer && hadClip
+    } else {
       this.clearClip = false
     }
     this.pushed = false
+  }
+
+  setDeferred(value: boolean): void {
+    this.defer = value
+  }
+
+  flushNow(): void {
+    if (this.defer) return
+    const attr = this.attribute
+    if (attr) {
+      this.flush(attr)
+    }
   }
 }
 
 export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
   baseX: number = 0
   baseY: number = 0
+  originX: number = 0
+  originY: number = 0
   hasTx: boolean = false
   tx: number = 0
   ty: number = 0
@@ -370,10 +527,18 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
   lineHeight: number = 0
   hasWidth: boolean = false
   width: number = 0
+  hasMaxW: boolean = false
+  maxW: number = 0
+  hasRange: boolean = false
+  rangeMin: number = 0
+  rangeMax: number = 0
+  hasAlign: boolean = false
+  alignEnd: boolean = false
   hasZ: boolean = false
   zIdx: number = 0
   private attached: boolean = false
   private pushed: boolean = false
+  private defer: boolean = false
 
   override initializeModifier(instance: TextAttribute): void {
     this.attached = true
@@ -386,7 +551,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
   }
 
   private flush(instance: TextAttribute): void {
-    if (this.hasTx) instance.translate({ x: this.tx - this.baseX, y: this.ty - this.baseY })
+    if (this.hasTx) instance.translate({ x: this.tx - this.baseX - this.originX, y: this.ty - this.baseY - this.originY })
     if (this.hasScale) instance.scale({ x: this.sx, y: this.sy, centerX: this.centerX, centerY: this.centerY })
     if (this.hasRotate) instance.rotate({ angle: this.angle })
     if (this.hasOpacity) instance.opacity(this.alpha)
@@ -394,6 +559,9 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.hasWeight) instance.fontWeight(this.weight)
     if (this.hasLineHeight && this.lineHeight > 0) instance.lineHeight(this.lineHeight)
     if (this.hasWidth && this.width > 0) instance.width(this.width)
+    if (this.hasRange) instance.constraintSize({ minWidth: this.rangeMin, maxWidth: this.rangeMax })
+    else if (this.hasMaxW && this.maxW > 0) instance.constraintSize({ maxWidth: this.maxW })
+    if (this.hasAlign) instance.textAlign(this.alignEnd ? TextAlign.End : TextAlign.Start)
     if (this.hasZ) instance.zIndex(this.zIdx)
     this.pushed = true
   }
@@ -404,14 +572,21 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     this.pushed = false
   }
 
+  setOrigin(x: number, y: number): void {
+    if (this.originX === x && this.originY === y) return
+    this.originX = x
+    this.originY = y
+    if (this.pushed) this.pushed = false
+  }
+
   setTranslate(x: number, y: number): void {
     if (this.pushed && this.hasTx && Math.abs(this.tx - x) < 1e-4 && Math.abs(this.ty - y) < 1e-4) return
     this.hasTx = true
     this.tx = x
     this.ty = y
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
-      attr.translate({ x: x - this.baseX, y: y - this.baseY })
+      attr.translate({ x: x - this.baseX - this.originX, y: y - this.baseY - this.originY })
       this.pushed = true
     }
   }
@@ -424,7 +599,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     this.sy = sy
     this.centerX = centerX
     this.centerY = centerY
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.scale({ x: sx, y: sy, centerX, centerY })
       this.pushed = true
@@ -435,7 +610,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.pushed && this.hasRotate && Math.abs(this.angle - angle) < 1e-3) return
     this.hasRotate = true
     this.angle = angle
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.rotate({ angle })
       this.pushed = true
@@ -447,7 +622,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.pushed && this.hasOpacity && Math.abs(this.alpha - clamped) < 1e-4) return
     this.hasOpacity = true
     this.alpha = clamped
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.opacity(clamped)
       this.pushed = true
@@ -458,7 +633,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.pushed && this.hasColor && this.color === color) return
     this.hasColor = true
     this.color = color
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.fontColor(color)
       this.pushed = true
@@ -469,7 +644,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.pushed && this.hasWeight && this.weight === weight) return
     this.hasWeight = true
     this.weight = weight
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.fontWeight(weight)
       this.pushed = true
@@ -481,7 +656,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.pushed && this.hasLineHeight && Math.abs(this.lineHeight - lineHeight) < 1e-4) return
     this.hasLineHeight = true
     this.lineHeight = lineHeight
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.lineHeight(lineHeight)
       this.pushed = true
@@ -493,9 +668,44 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.pushed && this.hasWidth && Math.abs(this.width - width) < 1e-4) return
     this.hasWidth = true
     this.width = width
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.width(width)
+      this.pushed = true
+    }
+  }
+
+  setMaxWidth(width: number): void {
+    const w = Math.max(1, width)
+    if (this.pushed && this.hasMaxW && Math.abs(this.maxW - w) < 1e-4) return
+    this.hasMaxW = true
+    this.maxW = w
+    const attr = this.defer ? undefined : this.attribute
+    if (attr) {
+      attr.constraintSize({ maxWidth: w })
+      this.pushed = true
+    }
+  }
+
+  // Waterfall dates are right-aligned inside a slot whose width follows the
+  // column spring. Range and alignment are one render pose: writing only
+  // maxWidth leaves the declarative minWidth stale, and resetting one field
+  // without the other lets a reused date node keep a previous slot/alignment.
+  setRange(minWidth: number, maxWidth: number, alignEnd: boolean): void {
+    const min = Math.max(0, minWidth)
+    const max = Math.max(min, maxWidth)
+    if (this.pushed && this.hasRange && this.hasAlign &&
+      Math.abs(this.rangeMin - min) < 1e-4 && Math.abs(this.rangeMax - max) < 1e-4 &&
+      this.alignEnd === alignEnd) return
+    this.hasRange = true
+    this.rangeMin = min
+    this.rangeMax = max
+    this.hasAlign = true
+    this.alignEnd = alignEnd
+    const attr = this.defer ? undefined : this.attribute
+    if (attr) {
+      attr.constraintSize({ minWidth: min, maxWidth: max })
+      attr.textAlign(alignEnd ? TextAlign.End : TextAlign.Start)
       this.pushed = true
     }
   }
@@ -504,7 +714,7 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     if (this.pushed && this.hasZ && this.zIdx === z) return
     this.hasZ = true
     this.zIdx = z
-    const attr = this.attribute
+    const attr = this.defer ? undefined : this.attribute
     if (attr) {
       attr.zIndex(z)
       this.pushed = true
@@ -512,26 +722,35 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
   }
 
   reset(): void {
-    const attr = this.attribute
+    const defer: boolean = this.defer
+    const attr = defer ? undefined : this.attribute
     if (attr && this.attached) {
       if (this.hasTx) attr.translate({ x: 0, y: 0 })
       if (this.hasScale) attr.scale({ x: 1, y: 1, centerX: this.centerX, centerY: this.centerY })
       if (this.hasRotate) attr.rotate({ angle: 0 })
       if (this.hasOpacity) attr.opacity(1)
+      if (this.hasZ) attr.zIndex(0)
     }
+    const hadTx: boolean = this.hasTx
+    const hadScale: boolean = this.hasScale
+    const hadRotate: boolean = this.hasRotate
+    const hadOpacity: boolean = this.hasOpacity
+    const hadZ: boolean = this.hasZ
     this.baseX = 0
     this.baseY = 0
-    this.hasTx = false
+    this.originX = 0
+    this.originY = 0
+    this.hasTx = defer ? hadTx : false
     this.tx = 0
     this.ty = 0
-    this.hasScale = false
+    this.hasScale = defer ? hadScale : false
     this.sx = 1
     this.sy = 1
     this.centerX = '0%'
     this.centerY = '0%'
-    this.hasRotate = false
+    this.hasRotate = defer ? hadRotate : false
     this.angle = 0
-    this.hasOpacity = false
+    this.hasOpacity = defer ? hadOpacity : false
     this.alpha = 1
     this.hasColor = false
     this.color = undefined
@@ -541,9 +760,28 @@ export class FeedTextUpdater extends AttributeUpdater<TextAttribute> {
     this.lineHeight = 0
     this.hasWidth = false
     this.width = 0
-    this.hasZ = false
+    this.hasMaxW = false
+    this.maxW = 0
+    this.hasRange = false
+    this.rangeMin = 0
+    this.rangeMax = 0
+    this.hasAlign = false
+    this.alignEnd = false
+    this.hasZ = defer ? hadZ : false
     this.zIdx = 0
     this.pushed = false
+  }
+
+  setDeferred(value: boolean): void {
+    this.defer = value
+  }
+
+  flushNow(): void {
+    if (this.defer) return
+    const attr = this.attribute
+    if (attr) {
+      this.flush(attr)
+    }
   }
 }
 
@@ -563,6 +801,37 @@ export interface FeedRigTextMetrics {
   categoryHeight: number
   pagesWidth: number
   pagesHeight: number
+}
+
+// Render-only attributes applied to the real caption nodes. The same nodes
+// stay mounted from flight through handoff and rest; no separate moving copy
+// owns the title, uploader, rating, date or footer.
+export interface FeedFieldRig {
+  title: FeedTextUpdater
+  titleRuns: FeedTextUpdater[]
+  titleRunTexts: string[]
+  note: FeedTextUpdater
+  date: FeedTextUpdater
+  ratingRegular: FeedCommonUpdater
+  ratingRow: FeedCommonUpdater
+  value: FeedTextUpdater
+  author: FeedTextUpdater
+  category: FeedTextUpdater
+  pages: FeedTextUpdater
+  favorite: FeedCommonUpdater
+  language: FeedTextUpdater
+  hasStar: boolean
+  hasRatingRow: boolean
+  hasValue: boolean
+  hasAuthor: boolean
+  hasCategory: boolean
+  hasPages: boolean
+  hasFavorite: boolean
+  hasLanguage: boolean
+  hasNote: boolean
+  hasTags: boolean
+  fieldBaseMetaX: number
+  fieldBaseMetaY: number
 }
 
 /**
@@ -585,6 +854,8 @@ export class FeedCardRig {
   baseImgH: number = 0
   baseMetaW: number = 0
   baseMetaH: number = 0
+  fieldBaseMetaX: number = 0
+  fieldBaseMetaY: number = 0
   staticCaptionW: number = 0
   baseTitleW: number = 0
   baseTitleSize: number = T.FONT_SIZE_BODY
@@ -615,6 +886,17 @@ export class FeedCardRig {
   isListFlight: boolean = false
   hasTagNoteFlight: boolean = false
   hasMovingFooter: boolean = false
+  hasRatingRow: boolean = false
+  hasValue: boolean = false
+  hasAuthor: boolean = false
+  hasCategory: boolean = false
+  hasPages: boolean = false
+  hasFavorite: boolean = false
+  hasLanguage: boolean = false
+  hasNote: boolean = false
+  hasTags: boolean = false
+  // Real caption component whose tag nodes stay mounted through the flight.
+  tagLayoutMode: string = ''
   // True when either endpoint is the compact waterfall overlay. The overlay subtree stays
   // mounted across the whole flight (including leaving compact) so its scrim and caption
   // fade with ink.compact instead of unmounting on frame 0.
@@ -633,7 +915,8 @@ export class FeedCardRig {
   readonly coverCount: FeedCommonUpdater = new FeedCommonUpdater()
   readonly compactOverlay: FeedCommonUpdater = new FeedCommonUpdater()
   readonly captionSurface: FeedCommonUpdater = new FeedCommonUpdater()
-  readonly staticCaption: FeedCommonUpdater = new FeedCommonUpdater()
+  staticCaption: FeedCommonUpdater = new FeedCommonUpdater()
+  tagClip: FeedCommonUpdater = new FeedCommonUpdater()
   readonly divider: FeedCommonUpdater = new FeedCommonUpdater()
   note: FeedTextUpdater = new FeedTextUpdater()
   date: FeedTextUpdater = new FeedTextUpdater()
@@ -650,6 +933,12 @@ export class FeedCardRig {
   title: FeedTextUpdater = new FeedTextUpdater()
   titleRuns: FeedTextUpdater[] = []
   tags: FeedTextUpdater[] = []
+  titleRunTexts: string[] = []
+
+  constructor() {
+    this.cover.nativeBoundary = true
+    this.thumbClip.nativeBoundary = true
+  }
 
   private renewMovingUpdaters(runCount: number, tagCount: number): void {
     this.note = new FeedTextUpdater()
@@ -683,6 +972,70 @@ export class FeedCardRig {
       this.tags.push(new FeedTextUpdater())
     }
     return this.tags
+  }
+
+  deferAttributeWrites(value: boolean): void {
+    this.host.setDeferred(value)
+    this.cover.setDeferred(value)
+    this.thumbClip.setDeferred(value)
+    this.image.setDeferred(value)
+    this.cachedImage.setDeferred(value)
+    this.coverBg.setDeferred(value)
+    this.coverOverlay.setDeferred(value)
+    this.badge.setDeferred(value)
+    this.coverCount.setDeferred(value)
+    this.compactOverlay.setDeferred(value)
+    this.captionSurface.setDeferred(value)
+    this.staticCaption.setDeferred(value)
+    this.tagClip.setDeferred(value)
+    this.divider.setDeferred(value)
+    this.note.setDeferred(value)
+    this.date.setDeferred(value)
+    this.ratingRegular.setDeferred(value)
+    this.ratingRow.setDeferred(value)
+    this.value.setDeferred(value)
+    this.author.setDeferred(value)
+    this.categoryBg.setDeferred(value)
+    this.category.setDeferred(value)
+    this.pagesBg.setDeferred(value)
+    this.pages.setDeferred(value)
+    this.favorite.setDeferred(value)
+    this.language.setDeferred(value)
+    this.title.setDeferred(value)
+    for (const run of this.titleRuns) run.setDeferred(value)
+    for (const tag of this.tags) tag.setDeferred(value)
+  }
+
+  flushDeferredAttributes(): void {
+    this.host.flushNow()
+    this.cover.flushNow()
+    this.thumbClip.flushNow()
+    this.image.flushNow()
+    this.cachedImage.flushNow()
+    this.coverBg.flushNow()
+    this.coverOverlay.flushNow()
+    this.badge.flushNow()
+    this.coverCount.flushNow()
+    this.compactOverlay.flushNow()
+    this.captionSurface.flushNow()
+    this.staticCaption.flushNow()
+    this.tagClip.flushNow()
+    this.divider.flushNow()
+    this.note.flushNow()
+    this.date.flushNow()
+    this.ratingRegular.flushNow()
+    this.ratingRow.flushNow()
+    this.value.flushNow()
+    this.author.flushNow()
+    this.categoryBg.flushNow()
+    this.category.flushNow()
+    this.pagesBg.flushNow()
+    this.pages.flushNow()
+    this.favorite.flushNow()
+    this.language.flushNow()
+    this.title.flushNow()
+    for (const run of this.titleRuns) run.flushNow()
+    for (const tag of this.tags) tag.flushNow()
   }
 
   computeShapeKey(start: FeedBox, end: FeedBox): string {
@@ -729,6 +1082,8 @@ export class FeedCardRig {
       start.mode : end.mode
     const prevShapeKey = this.shapeKey
     const prevRigMode = this.rigMode
+    const prevStaticCaptionW = this.staticCaptionW
+    const prevTagLayoutMode = this.tagLayoutMode
     const nextShapeKey = this.computeShapeKey(start, end)
     this.shapeKey = nextShapeKey
     this.rigMode = mode
@@ -740,14 +1095,38 @@ export class FeedCardRig {
     this.hasTagNoteFlight = (start.mode === ListMode.LIST && end.mode === ListMode.WATERFALL) ||
       (start.mode === ListMode.WATERFALL && end.mode === ListMode.LIST) ||
       (this.isListFlight && !!(si.tags?.length || ei.tags?.length || si.note || ei.note))
-    const sameModeWidthChange = !this.isListFlight && !this.isSimple && !isFeedOverlay(mode) &&
-      start.mode === end.mode && si.simple === 0 && ei.simple === 0 &&
-      si.list === 0 && ei.list === 0 && Math.abs(si.metaWidth - ei.metaWidth) > 0.5
     const peakMetaW = Math.max(si.metaWidth, ei.metaWidth)
-    // On a same-mode column shrink (e.g. 2->3 col pinch), lay out the static
-    // caption at the destination width so right-aligned category/date neither
-    // bleeds onto the neighbor nor snaps back when progressive settle releases.
-    const nextStaticCaptionW = sameModeWidthChange ? ei.metaWidth : peakMetaW
+    // Keep the destination's real caption component mounted through the flight
+    // (or the retained non-overlay side when the destination has no caption/tags,
+    // e.g. a wall/overlay). Lay it out at that endpoint width so the existing tag
+    // nodes have a known flow base; translate them to the interpolated ink.
+    const endRenderable = end.mode !== ListMode.SIMPLE_LIST && !isFeedOverlay(end.mode)
+    const startRenderable = start.mode !== ListMode.SIMPLE_LIST && !isFeedOverlay(start.mode)
+    const endHasTags = !!(ei.tags && ei.tags.length)
+    const startHasTags = !!(si.tags && si.tags.length)
+    const preferEnd = endRenderable && (endHasTags || !startHasTags)
+    const preferStart = !preferEnd && (startRenderable && startHasTags || !endRenderable && startRenderable)
+    const nextTagMode = preferEnd ? end.mode : preferStart ? start.mode :
+      endRenderable ? end.mode : startRenderable ? start.mode : ''
+    const nextTagInk = preferStart ? si : ei
+    const nextStaticCaptionW = nextTagInk.metaWidth
+    this.tagLayoutMode = nextTagMode
+    const layoutStart = preferStart && !preferEnd
+    this.fieldBaseMetaX = layoutStart ? si.metaX : ei.metaX
+    this.fieldBaseMetaY = layoutStart ? si.metaY : ei.metaY
+    this.hasRatingRow = !!(si.rating || ei.rating) &&
+      (si.simple > 0 || ei.simple > 0 || si.list > 0 || ei.list > 0)
+    this.hasValue = !!(si.value || ei.value)
+    this.hasAuthor = !!(si.author || ei.author)
+    this.hasCategory = !!(si.category || ei.category)
+    this.hasPages = !!(si.pages || ei.pages)
+    this.hasFavorite = !!(si.favorite || ei.favorite)
+    this.hasLanguage = !!(si.language || ei.language)
+    this.hasNote = !!(si.note || ei.note)
+    this.hasTags = Math.max(si.tags?.length ?? 0, ei.tags?.length ?? 0) > 0
+    const runInk = (layoutStart ? si : ei).runs ? (layoutStart ? si : ei) :
+      ((layoutStart ? ei : si).runs ? (layoutStart ? ei : si) : undefined)
+    this.titleRunTexts = runInk?.runs?.map((r: CaptionRun): string => r.value) ?? []
     const peakCoverW = Math.max(start.coverWidth, end.coverWidth)
     const peakCoverH = Math.max(start.coverHeight, end.coverHeight)
     // Leaving compact, arm() receives an interpolated start box whose mode is already the destination
@@ -838,84 +1217,64 @@ export class FeedCardRig {
       this.staticCaption.setBase(si.metaX, si.metaY)
     }
     if (shapeChanged) {
-      const noteF = si.note ?? ei.note
-      if (noteF) {
-        this.note.setBase(noteF.x - (si.note ? si.metaX : ei.metaX), noteF.y - (si.note ? si.metaY : ei.metaY))
-        if (!si.note) this.note.setOpacity(0)
+      const choose = (a?: CaptionField, b?: CaptionField): CaptionField | undefined =>
+        layoutStart ? (a ?? b) : (b ?? a)
+      const base = (field: CaptionField | undefined, updater: FeedCommonUpdater | FeedTextUpdater): void => {
+        if (field) updater.setBase(field.x, field.y)
       }
-      const tagsLen = Math.max(si.tags?.length ?? 0, ei.tags?.length ?? 0)
-      for (let i = 0; i < tagsLen && i < this.tags.length; i++) {
-        const st = si.tags?.[i]
-        const et = ei.tags?.[i]
-        const tf = st ?? et
-        if (tf) {
-          this.tags[i].setBase(tf.x - (st ? si.metaX : ei.metaX), tf.y - (st ? si.metaY : ei.metaY))
-          if (!st) this.tags[i].setOpacity(0)
-        }
+      base(choose(si.note, ei.note), this.note)
+      if (!si.note) this.note.setOpacity(0)
+      base(choose(si.date, ei.date), this.date)
+      if (!si.date) this.date.setOpacity(0)
+      const ratingF = choose(si.rating, ei.rating)
+      base(ratingF, this.ratingRegular)
+      base(ratingF, this.ratingRow)
+      if (!si.rating || si.regular <= 0) this.ratingRegular.setOpacity(0)
+      if (!si.rating || si.simple + si.list <= 0) this.ratingRow.setOpacity(0)
+      base(choose(si.value, ei.value), this.value)
+      if (!si.value) this.value.setOpacity(0)
+      base(choose(si.author, ei.author), this.author)
+      if (!si.author) this.author.setOpacity(0)
+      const catF = choose(si.category, ei.category)
+      base(catF, this.categoryBg)
+      base(catF, this.category)
+      if (!si.category) {
+        this.categoryBg.setOpacity(0)
+        this.category.setOpacity(0)
       }
-      const dateF = si.date ?? ei.date
-      if (dateF) {
-        this.date.setBase(dateF.x, dateF.y)
-        if (!si.date) this.date.setOpacity(0)
+      base(choose(si.pages, ei.pages), this.pagesBg)
+      base(choose(si.pages, ei.pages), this.pages)
+      if (!si.pages) {
+        this.pagesBg.setOpacity(0)
+        this.pages.setOpacity(0)
       }
-      const ratingF = si.rating ?? ei.rating
-      if (ratingF) {
-        this.ratingRegular.setBase(ratingF.x, ratingF.y)
-        this.ratingRow.setBase(ratingF.x, ratingF.y)
-        if (!si.rating || si.regular <= 0) this.ratingRegular.setOpacity(0)
-        if (!si.rating || si.simple + si.list <= 0) this.ratingRow.setOpacity(0)
-      }
-      const valueF = si.value ?? ei.value
-      if (valueF) {
-        this.value.setBase(valueF.x, valueF.y)
-        if (!si.value) this.value.setOpacity(0)
-      }
-      const authorF = si.author ?? ei.author
-      if (authorF) {
-        this.author.setBase(authorF.x, authorF.y)
-        if (!si.author) this.author.setOpacity(0)
-      }
-      const catF = si.category ?? ei.category
-      if (catF) {
-        const cs = si.category ? si.simple : ei.simple
-        const cl = si.category ? si.list : ei.list
-        const spx = 6 * cs + T.SPACE_SM * cl
-        const spy = cs + 3 * cl
-        this.categoryBg.setBase(catF.x, catF.y)
-        this.category.setBase(catF.x + spx, catF.y + spy)
-        if (!si.category) {
-          this.categoryBg.setOpacity(0)
-          this.category.setOpacity(0)
-        }
-      }
-      const pagesF = si.pages ?? ei.pages
-      if (pagesF) {
-        const pt = si.pages ? si.tile : ei.tile
-        const spl = (7 + (this.hasFav ? T.FONT_SIZE_BODY + T.SPACE_XS : 0)) * pt
-        const spy = 3 * pt
-        this.pagesBg.setBase(pagesF.x - spl, pagesF.y - spy)
-        this.pages.setBase(pagesF.x, pagesF.y)
-        if (!si.pages) {
-          this.pagesBg.setOpacity(0)
-          this.pages.setOpacity(0)
-        }
-      }
-      const favF = si.favorite ?? ei.favorite
-      if (favF) {
-        this.favorite.setBase(favF.x, favF.y)
-        if (!si.favorite) this.favorite.setOpacity(0)
-      }
-      const langF = si.language ?? ei.language
-      if (langF) {
-        this.language.setBase(langF.x, langF.y)
-        if (!si.language) this.language.setOpacity(0)
-      }
-      if (si.runs && si.runs.length > 0) {
-        for (let i = 0; i < si.runs.length && i < this.titleRuns.length; i++) {
-          this.titleRuns[i].setBase(si.x + si.runs[i].x, si.y + si.runs[i].y)
+      base(choose(si.favorite, ei.favorite), this.favorite)
+      if (!si.favorite) this.favorite.setOpacity(0)
+      base(choose(si.language, ei.language), this.language)
+      if (!si.language) this.language.setOpacity(0)
+      if (runInk?.runs && runInk.runs.length > 0) {
+        for (let i = 0; i < runInk.runs.length && i < this.titleRuns.length; i++) {
+          this.titleRuns[i].setBase(runInk.x + runInk.runs[i].x, runInk.y + runInk.runs[i].y)
         }
       } else {
-        this.title.setBase(si.x, si.y)
+        const titleBase: FeedInk = layoutStart ? si : ei
+        this.title.setBase(titleBase.x, titleBase.y)
+      }
+    }
+
+    // Tags live on the real static caption component. Its flow layout is fixed
+    // at the retained endpoint width, so base the existing updaters there and
+    // let render-only translate map each frame to the interpolated ink.
+    if (shapeChanged || this.staticCaptionW !== prevStaticCaptionW ||
+      this.tagLayoutMode !== prevTagLayoutMode) {
+      const tagsLen = Math.max(si.tags?.length ?? 0, ei.tags?.length ?? 0)
+      for (let i = 0; i < tagsLen && i < this.tags.length; i++) {
+        const baseInk = nextTagInk.tags?.[i] !== undefined ? nextTagInk :
+          si.tags?.[i] !== undefined ? si : ei
+        const tf = baseInk.tags?.[i]
+        if (tf) {
+          this.tags[i].setBase(tf.x - baseInk.metaX, tf.y - baseInk.metaY)
+        }
       }
     }
 
@@ -1011,6 +1370,7 @@ export class FeedCardRig {
     this.divider.setTranslate(0, box.height - T.SIMPLE_DIVIDER)
     this.divider.setScale(divScale, 1, '0%', '0%')
     this.divider.setOpacity(clampUnit(ink.simple))
+    let contentFade = 1
     if (this.isListFlight) {
       const capH = Math.max(0.1, (ink.surfaceHeight ?? (box.height - ink.metaY)) + gap)
       const capW = Math.max(0.1, ink.metaWidth)
@@ -1023,32 +1383,30 @@ export class FeedCardRig {
       this.staticCaption.setTranslate(ink.metaX, ink.metaY)
       this.staticCaption.setOpacity(1)
       if (ink.note) {
-        this.note.setTranslate(ink.note.x - ink.metaX, ink.note.y - ink.metaY)
+        this.setFieldOrigin(this.note, ink)
+        this.note.setTranslate(ink.note.x, ink.note.y)
         this.note.setOpacity(ink.note.alpha)
         const noteHex = mixRgbaHex(this.palette.fontSecondary, this.palette.fontEmphasize, ink.list)
         if (noteHex) this.note.setFontColor(noteHex)
       }
-      if (ink.tags) {
-        for (let i = 0; i < ink.tags.length && i < this.tags.length; i++) {
-          const chip = ink.tags[i]
-          this.tags[i].setTranslate(chip.x - ink.metaX, chip.y - ink.metaY)
-          this.tags[i].setOpacity(chip.alpha)
-        }
-      }
     } else if (this.isSimple) {
       this.staticCaption.setTranslate(ink.metaX, ink.metaY)
-      this.staticCaption.setOpacity(clampUnit(ink.simple))
+      this.staticCaption.setOpacity(1)
+      contentFade = clampUnit(ink.simple)
       const capCorners = computeCaptionCorners(ink, this.rigMode)
       capCorners.width = Math.max(0.1, ink.metaWidth)
       capCorners.height = Math.max(0.1, box.height - ink.metaY + gap)
       this.captionSurface.setTranslate(ink.metaX, ink.metaY - gap)
       this.captionSurface.setClipRect(capCorners)
       this.captionSurface.setOpacity(capAlpha)
-    } else if (!isFeedOverlay(this.rigMode)) {
+    } else {
       this.staticCaption.setTranslate(ink.metaX, ink.metaY)
       const crossRest = !travelling && this.rigMode !== box.mode
       const fadeAlpha = this.rigMode === ListMode.WATERFALL && (ink.grid ?? 0) > 0 ? ink.regular : ink.tile
-      this.staticCaption.setOpacity(travelling ? fadeAlpha : (crossRest ? 0 : 1))
+      contentFade = travelling ? fadeAlpha : (crossRest ? 0 : 1)
+      // Real title/field nodes now live in this wrapper, so each node owns its
+      // own effective opacity; the wrapper itself must not multiply them.
+      this.staticCaption.setOpacity(1)
       const capH = Math.max(0.1, box.height - (ink.metaY - gap), this.isRow ? box.coverHeight : 0)
       const capW = Math.max(0.1, ink.metaWidth)
       const capCorners = computeCaptionCorners(ink, this.rigMode)
@@ -1059,17 +1417,56 @@ export class FeedCardRig {
       this.captionSurface.setOpacity(travelling ? ink.tile : (crossRest ? 0 : 1))
     }
 
+    // Tags/notes travel the same path in every mode, not only list flights:
+    // the unified moving-caption branch is their only owner whenever the
+    // heading is moving (including grid/waterfall and cover-wall handoffs).
+    if (ink.note) {
+      this.setFieldOrigin(this.note, ink)
+      this.note.setTranslate(ink.note.x, ink.note.y)
+      this.note.setOpacity(ink.note.alpha * contentFade)
+      const noteHex = mixRgbaHex(this.palette.fontSecondary, this.palette.fontEmphasize, ink.list)
+      if (noteHex) this.note.setFontColor(noteHex)
+    }
+    if (ink.tags) {
+      for (let i = 0; i < ink.tags.length && i < this.tags.length; i++) {
+        const chip = ink.tags[i]
+        this.tags[i].setTranslate(chip.x - ink.metaX, chip.y - ink.metaY)
+        this.tags[i].setOpacity(chip.alpha * contentFade)
+      }
+      // Waterfall's two horizontal tag rows keep every chip at its natural width;
+      // the whole tag area is clipped by the live caption content boundary instead
+      // of shrinking each chip to the remaining width (which turned them into
+      // individual ellipses). The Stack keeps its reserved layout size and only
+      // owns this clip, so coordinates stay relative to metaX/metaY.
+      this.tagClip.setClipRect({
+        width: Math.max(0.1, ink.x - ink.metaX + ink.width),
+        height: Math.max(0.1, ink.surfaceHeight ?? (box.height - ink.metaY)),
+        topLeft: 0, topRight: 0, bottomLeft: 0, bottomRight: 0,
+      })
+    } else if (this.tagClip.hasClip) {
+      this.tagClip.reset()
+    }
+
     if (!travelling) return
 
     // 6. Travelling fields (render-only translate + opacity + uniform scale/rotate).
     if (ink.date) {
       const ds = this.baseDateSize > 0 ? ink.date.size / this.baseDateSize : 1
+      this.setFieldOrigin(this.date, ink)
       this.date.setTranslate(ink.date.x, ink.date.y)
       this.date.setScale(ds, ds, '0%', '0%')
       this.date.setOpacity(ink.date.alpha)
+      if (ink.style === ListMode.WATERFALL) {
+        const slot = Math.max(0, ink.date.maxWidth ?? 0)
+        this.date.setRange(slot, slot, true)
+      } else {
+        this.date.setRange(0, this.baseDateMaxW > 0 ? this.baseDateMaxW : 10000, false)
+      }
     }
     if (ink.rating) {
       const rs = this.baseStarSize > 0 ? ink.rating.size / this.baseStarSize : 1
+      this.setFieldOrigin(this.ratingRegular, ink)
+      this.setFieldOrigin(this.ratingRow, ink)
       this.ratingRegular.setTranslate(ink.rating.x, ink.rating.y)
       this.ratingRegular.setScale(rs, rs, '0%', '0%')
       this.ratingRegular.setOpacity(this.hasStar ? ink.regular * ink.rating.alpha : 0)
@@ -1079,12 +1476,14 @@ export class FeedCardRig {
     }
     if (ink.value) {
       const vs = this.baseValueSize > 0 ? ink.value.size / this.baseValueSize : 1
+      this.setFieldOrigin(this.value, ink)
       this.value.setTranslate(ink.value.x, ink.value.y)
       this.value.setScale(vs, vs, '0%', '0%')
       this.value.setOpacity(ink.value.alpha)
     }
     if (ink.author) {
       const aus = this.baseAuthorSize > 0 ? ink.author.size / this.baseAuthorSize : 1
+      this.setFieldOrigin(this.author, ink)
       this.author.setTranslate(ink.author.x, ink.author.y)
       this.author.setScale(aus, aus, '0%', '0%')
       this.author.setOpacity(ink.author.alpha)
@@ -1103,7 +1502,8 @@ export class FeedCardRig {
         topLeft: pillR, topRight: pillR, bottomLeft: pillR, bottomRight: pillR,
       })
       this.categoryBg.setOpacity(ink.category.alpha * bgAlpha)
-      this.category.setTranslate(ink.category.x + padX, ink.category.y + padY)
+      this.setFieldOrigin(this.category, ink)
+      this.category.setTranslate(ink.category.x, ink.category.y)
       this.category.setScale(cs, cs, '0%', '0%')
       this.category.setOpacity(ink.category.alpha)
       const catTextHex = mixRgbaHex(this.palette.fontSecondary, this.palette.textOnBrand, bgAlpha)
@@ -1122,6 +1522,7 @@ export class FeedCardRig {
       })
       this.pagesBg.setBackgroundColor(blackAlphaHex(0.48 * ink.tile))
       this.pagesBg.setOpacity(ink.pages.alpha)
+      this.setFieldOrigin(this.pages, ink)
       this.pages.setTranslate(ink.pages.x, ink.pages.y)
       this.pages.setScale(ps, ps, '0%', '0%')
       this.pages.setOpacity(ink.pages.alpha)
@@ -1129,12 +1530,14 @@ export class FeedCardRig {
       if (pagesTextHex) this.pages.setFontColor(pagesTextHex)
       if (ink.favorite) {
         const fs = this.baseFavSize > 0 ? ink.favorite.size / this.baseFavSize : 1
+        this.setFieldOrigin(this.favorite, ink)
         this.favorite.setTranslate(ink.favorite.x, ink.favorite.y)
         this.favorite.setScale(fs, fs, '0%', '0%')
         this.favorite.setOpacity(ink.favorite.alpha)
       }
       if (ink.language) {
         const ls = this.baseLangSize > 0 ? ink.language.size / this.baseLangSize : 1
+        this.setFieldOrigin(this.language, ink)
         this.language.setTranslate(ink.language.x, ink.language.y)
         this.language.setScale(ls, ls, '50%', '50%')
         // Corner badge remains attached to the cover triangle. The moving language
@@ -1158,6 +1561,7 @@ export class FeedCardRig {
         for (let i = 0; i < ink.runs.length && i < this.titleRuns.length; i++) {
           const span: CaptionRun = ink.runs[i]
           const u = this.titleRuns[i]
+          this.setFieldOrigin(u, ink)
           u.setTranslate(ink.x + span.x, ink.y + span.y)
           u.setScale(ts, ts, '0%', '0%')
           u.setOpacity(ink.alpha * span.alpha)
@@ -1168,19 +1572,26 @@ export class FeedCardRig {
             if (titleColor) u.setFontColor(titleColor)
           }
         }
-      } else {
-        this.title.setTranslate(ink.x, ink.y)
-        this.title.setScale(ts, ts, '0%', '0%')
-        this.title.setOpacity(ink.alpha)
-        this.title.setZIndex(titleZ)
-        if (this.hasCompactOverlay) {
-          this.title.setLineHeight(ink.line)
-          this.title.setWidth(ink.width)
-          this.title.setFontWeight(titleWeight)
-          if (titleColor) this.title.setFontColor(titleColor)
-        }
+      }
+      this.setFieldOrigin(this.title, ink)
+      this.title.setTranslate(ink.x, ink.y)
+      this.title.setScale(ts, ts, '0%', '0%')
+      this.title.setOpacity(ink.runs && ink.runs.length > 0 ? 0 : ink.alpha)
+      this.title.setZIndex(titleZ)
+      if (this.hasCompactOverlay) {
+        this.title.setLineHeight(ink.line)
+        this.title.setWidth(ink.width)
+        this.title.setFontWeight(titleWeight)
+        if (titleColor) this.title.setFontColor(titleColor)
       }
     }
+  }
+
+  private setFieldOrigin(u: FeedCommonUpdater | FeedTextUpdater, ink: FeedInk): void {
+    // The real caption component is laid out at the retained endpoint while the
+    // moving wrapper follows metaX/metaY. Its child nodes keep that endpoint
+    // flow base, so subtract the base meta origin alongside translate.
+    u.setOrigin(ink.metaX - this.fieldBaseMetaX, ink.metaY - this.fieldBaseMetaY)
   }
 
   applyRest(box: FeedBox, selected: boolean, cardBg: ResourceColor): void {
@@ -1193,6 +1604,7 @@ export class FeedCardRig {
     this.isRow = isFeedRow(box.mode)
     this.isListFlight = false
     this.hasTagNoteFlight = false
+    this.tagLayoutMode = ''
     this.hasCompactOverlay = false
     this.hasSelected = selected
     this.cardBgResource = cardBg
@@ -1208,6 +1620,7 @@ export class FeedCardRig {
     this.cover.setBackgroundColor(selected ? cardBg : (this.isWall || this.isSimple ? Color.Transparent : cardBg))
     this.cover.setZIndex(0)
     const tr = modeThumbRadius(box.mode)
+    if (this.tagClip.hasClip) this.tagClip.reset()
     this.thumbClip.setClipRect({
       width: box.coverWidth,
       height: box.coverHeight,
@@ -1250,11 +1663,12 @@ export class FeedCardRig {
     this.divider.setOpacity(this.isSimple ? 1 : 0)
   }
 
-  reset(restBox?: FeedBox): void {
+  reset(restBox?: FeedBox, retireCaption: boolean = false): void {
     this.active = false
     this.liveBox = restBox
     this.rigMode = restBox ? restBox.mode : ''
     this.shapeKey = ''
+    this.tagLayoutMode = ''
     this.host.reset()
     // Keep permanent clipShape on cover / thumbClip / captionSurface (never write clipShape(undefined)).
     this.cover.reset(true)
@@ -1267,23 +1681,48 @@ export class FeedCardRig {
     this.coverCount.reset()
     this.compactOverlay.reset()
     this.captionSurface.reset(true)
-    this.staticCaption.reset()
     this.divider.reset()
-    this.note.reset()
-    this.date.reset()
-    this.ratingRegular.reset()
-    this.ratingRow.reset()
-    this.value.reset()
-    this.author.reset()
-    this.categoryBg.reset()
-    this.category.reset()
-    this.pagesBg.reset()
-    this.pages.reset()
-    this.favorite.reset()
-    this.language.reset()
-    this.title.reset()
-    for (const u of this.titleRuns) u.reset()
-    for (const u of this.tags) u.reset()
+    this.titleRunTexts = []
+    if (retireCaption) {
+      // The wall has no caption. ArkUI can still draw the previous caption
+      // nodes through the window transaction. Leave their bound updaters
+      // untouched and give the next flight fresh, unbound caption attributes.
+      this.staticCaption = new FeedCommonUpdater()
+      this.tagClip = new FeedCommonUpdater()
+      this.ratingRegular = new FeedCommonUpdater()
+      this.ratingRow = new FeedCommonUpdater()
+      this.categoryBg = new FeedCommonUpdater()
+      this.pagesBg = new FeedCommonUpdater()
+      this.favorite = new FeedCommonUpdater()
+      this.note = new FeedTextUpdater()
+      this.date = new FeedTextUpdater()
+      this.value = new FeedTextUpdater()
+      this.author = new FeedTextUpdater()
+      this.category = new FeedTextUpdater()
+      this.pages = new FeedTextUpdater()
+      this.language = new FeedTextUpdater()
+      this.title = new FeedTextUpdater()
+      this.titleRuns = []
+      this.tags = []
+    } else {
+      this.staticCaption.reset()
+      this.tagClip.reset()
+      this.note.reset()
+      this.date.reset()
+      this.ratingRegular.reset()
+      this.ratingRow.reset()
+      this.value.reset()
+      this.author.reset()
+      this.categoryBg.reset()
+      this.category.reset()
+      this.pagesBg.reset()
+      this.pages.reset()
+      this.favorite.reset()
+      this.language.reset()
+      this.title.reset()
+      for (const u of this.titleRuns) u.reset()
+      for (const u of this.tags) u.reset()
+    }
     if (restBox) {
       this.applyRest(restBox, this.hasSelected, this.cardBgResource)
     }

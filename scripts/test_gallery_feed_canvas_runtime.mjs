@@ -15,7 +15,7 @@ function module(name, deps = {}, end) {
   if (name.endsWith('Canvas')) src += '\n}'
   src = src.replace('export struct GalleryFeedCanvas','export class GalleryFeedCanvas')
     .replace(/@(ComponentV2|Computed|Local|Require|Param|Event|Trace|ObservedV2|Monitor\([^)]*\))/g,'')
-  const env = { Color:{Transparent:0}, Curve:{EaseOut:2},exports:{}, setTimeout:deps.setTimeout, DataOperationType:{RELOAD:0,ADD:1,DELETE:2,CHANGE:3}, wrapBuilder:f=>f, detachedListCaption:()=>'list', detachedWaterfallCaption:()=>'waterfall', require:id=>deps[id.split('/').pop()]??{}, $r:x=>x, EffectEdge:{START:1,END:2} }
+  const env = { Color:{Transparent:0}, Curve:{EaseOut:2}, TextAlign:{Start:'start',End:'end',Center:'center'},exports:{}, setTimeout:deps.setTimeout, DataOperationType:{RELOAD:0,ADD:1,DELETE:2,CHANGE:3}, wrapBuilder:f=>f, detachedListCaption:()=>'list', detachedWaterfallCaption:()=>'waterfall', require:id=>deps[id.split('/').pop()]??{}, $r:x=>x, EffectEdge:{START:1,END:2} }
   vm.runInNewContext(ts.transpile(src,{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2020}),env)
   return env.exports
 }
@@ -65,14 +65,14 @@ function fixture(mode='grid') {
   const feed = new GalleryFeedCard.GalleryFeedLayout()
   const q=[], runtime={animated:true, y:0, held:0}
   const deps={...base,GalleryFeedPlane,GalleryColumns,GalleryFeedCard,GalleryFeedMotionRig,
-    EhConstants:{categoryColor:()=>'#336699'},
+    EhConstants:{categoryColor:()=>'#336699',EhConstants:{categoryColor:()=>'#336699'}},
     NavStackHolder:{connectNavStack:()=>({isPrimaryPaneGallerySelected:()=>false})},
     "@kit.BasicServicesKit":{systemDateTime:{TimeType:{ACTIVE:1},getUptime:()=>clock*1e6}},
     ListModeState:{...ListModeState,connectListMode:()=>list},
     GalleryListReorderState:{connectGalleryListReorder:()=>({
       hold:n=>{runtime.held=n;runtime.holds=(runtime.holds??0)+1},releaseHold:()=>runtime.held=0})},
     GalleryWaterfallCard:{WATERFALL_TAG_STRIP_HEIGHT:48},
-    LayoutSafeAreaState:{connectLayoutSafeArea:()=>({topAvoidHeight:35,bottomAvoidHeight:18})},
+    LayoutSafeAreaState:{LayoutSafeAreaBridge:{publishGalleryContentWidth:()=>{}},connectLayoutSafeArea:()=>({topAvoidHeight:35,bottomAvoidHeight:18,keyboardHeight:0})},
     MotionSettings:{MotionPolicy:{curve:()=>1,animated:()=>runtime.animated,delayFor:i=>Math.min(i,10)*22},
       appMotion:()=>({response:.5,damping:.84,duration:x=>x})},
     '@kit.ArkUI':mockArkUi}
@@ -86,8 +86,6 @@ function fixture(mode='grid') {
     getMeasureUtils:()=>({measureTextSize:o=>({width:o.textContent?o.textContent.length*18:24,height:o.maxLines?114:48})}),
     getPromptAction:()=>({showToast(){}})})
   c.scroller={scrollTo:o=>runtime.y=o.yOffset,currentOffset:()=>({yOffset:runtime.y})}
-  c.viewportWidth=1276/3.5
-  c.viewportHeight=2848/3.5
   feed.mode=mode
   list.setWidthFor(mode,110)
   const works=Array.from({length:400},(_,i)=>({gid:String(i),imgWidth:400,imgHeight:300+i%4*70,
@@ -97,7 +95,10 @@ function fixture(mode='grid') {
   works[101].gid='4419176'
   feed.replace(works)
   c.aboutToAppear()
-  c.relayout(false)
+  c.layout.mainWindowWidthPx=1276
+  c.layout.mainWindowHeightPx=2848
+  c.surfaceSized(1276/3.5,2848/3.5)
+  assert.equal(c.moving,false)
   const box=c.plane.boxes.get('4417407')
   runtime.y=box.y+box.coverHeight/2-1587/3.5
   c.scroll(0)
@@ -108,6 +109,388 @@ function fixture(mode='grid') {
   const snap=id=>{const b=c.livePose(id)??cell(id).box;return [b.x,b.y-runtime.y,b.coverWidth,b.coverHeight]}
   return {c,feed,list,cell,snap,step,settle,runtime,queue:q}
 }
+
+// The renderer owns the in-between frames. 201 showed that waiting for
+// area change, or starting a second JS spring, misses the rotation itself.
+test('the same visible work is ready in the window transaction before the surface callback',()=>{
+  for(const mode of ['grid','waterfall','waterfallCompact','coverWall','simpleList','list']){
+    const {c,cell,settle,runtime}=fixture(mode)
+    settle()
+    const {id,fraction}=c.center()
+    const row=cell(id)
+    const pose=()=>{
+      const b=c.current().get(id)
+      return [b.x,b.y+b.insetY+b.coverHeight*fraction-c.scrollY,b.width,b.height]
+    }
+    const portrait=pose(), w=c.viewportWidth,h=c.viewportHeight
+    const context=c.getUIContext()
+    let transactions=0
+    c.getUIContext=()=>({...context,animateTo:(_,apply)=>{transactions++;apply()}})
+    const turn=(width,height)=>{
+      c.layout.mainWindowWidthPx=Math.round(width*3.5)
+      c.layout.mainWindowHeightPx=Math.round(height*3.5)
+      c.windowResized()
+      close(c.viewportWidth,width)
+      close(c.viewportHeight,height)
+      assert.equal(cell(id),row)
+      assert.equal(c.moving,false)
+      assert.equal(transactions,0)
+      close(runtime.y,c.scrollY)
+      const before=c.revision
+      c.surfaceSized(width,height)
+      assert.equal(c.revision,before)
+    }
+    turn(h,w)
+    close(pose()[1],portrait[1]*w/h)
+    assert.notEqual(pose()[2],portrait[2])
+    turn(w,h)
+    settle()
+    pose().forEach((n,i)=>close(n,portrait[i]))
+  }
+})
+
+test('rotation hands a flying caption directly to its new layout without an intermediate rest surface',()=>{
+  const {c,feed,list,step,settle}=fixture('coverWall')
+  feed.mode='list'
+  c.changed()
+  for(let i=0;i<6;i++)step()
+  const layers=c.cells.filter(x=>x.rig.active)
+  assert.ok(layers.length>0)
+  const writes=[],opacity=[]
+  for(const cell of layers){
+    const layer=cell.rig.captionSurface
+    const attr={width(){},height(){},scale(){},translate(){},opacity:value=>opacity.push([cell.id,value]),clipShape:s=>writes.push([cell.id,s.opts.width])}
+    layer.attribute=attr
+    layer.initializeModifier(attr)
+  }
+  writes.length=opacity.length=0
+  let duringLayout=null
+  const applySync=mockArkUi.UIUtils.applySync
+  mockArkUi.UIUtils.applySync=fn=>{
+    fn()
+    // Rest attributes must not be written to the old-layout nodes before
+    // the V2 rebuild/layout transaction has returned.
+    duringLayout=[writes.length,opacity.length]
+  }
+  try {
+    c.surfaceSized(c.viewportHeight,c.viewportWidth)
+  } finally {
+    mockArkUi.UIUtils.applySync=applySync
+  }
+  assert.deepEqual(duringLayout,[0,0])
+  assert.equal(c.pendingRest.length,0)
+  assert.ok(writes.length>0)
+  for(const [id,width] of writes){
+    const target=c.plane.boxes.get(id)
+    close(width,target.width-target.textX)
+  }
+  assert.ok(opacity.length>0)
+  for(const [id,value] of opacity){
+    assert.ok(c.cells.some(cell=>cell.id===id),`removed caption ${id} was repainted`)
+    close(value,1)
+  }
+  settle()
+})
+
+test('active rotation handoff exposes one coherent rest pose from the updater state in the layout transaction',()=>{
+  const {c,feed,list,step,settle}=fixture('coverWall')
+  feed.mode='list'
+  c.changed()
+  for(let i=0;i<6;i++)step()
+  const id=c.center().id
+  const being=c.cells.find(x=>x.id===id&&x.rig.active)
+  assert.ok(being,'the selected card is still flying before the window update')
+  const before={capWidth:being.rig.captionSurface.clipSpec.width,coverWidth:being.rig.cover.w}
+  let during=null
+  const applySync=mockArkUi.UIUtils.applySync
+  mockArkUi.UIUtils.applySync=fn=>{
+    fn()
+    const cap=being.rig.captionSurface, cover=being.rig.cover, text=being.rig.staticCaption
+    during={
+      active:being.rig.active,inMotion:being.inMotion,mode:being.box.mode,
+      caption:{x:cap.renderX(),y:cap.renderY(),alpha:cap.renderAlpha(),
+        clipW:cap.renderShape().opts.width,clipH:cap.renderShape().opts.height},
+      cover:{x:cover.renderX(),y:cover.renderY(),w:cover.renderWidth(0),h:cover.renderHeight(0),
+        clipW:cover.renderShape().opts.width,clipH:cover.renderShape().opts.height,
+        alpha:cover.renderAlpha(),bg:cover.renderBackground(0)},
+      text:{x:text.renderX(),y:text.renderY(),alpha:text.renderAlpha()}
+    }
+  }
+  try { c.surfaceSized(c.viewportHeight,c.viewportWidth) }
+  finally { mockArkUi.UIUtils.applySync=applySync }
+  assert.equal(during.active,false)
+  assert.equal(during.inMotion,false)
+  assert.equal(during.mode,'list')
+  const box=being.box
+  const cap=being.rig.captionSurface
+  assert.ok(Math.abs(during.caption.clipW-before.capWidth)>1,'handoff must project the new caption width')
+  close(during.caption.clipW,cap.clipSpec.width)
+  close(during.caption.clipH,cap.clipSpec.height)
+  close(during.caption.x,0)
+  close(during.caption.y,0)
+  close(during.caption.alpha,1)
+  assert.ok(Math.abs(during.cover.w-before.coverWidth)>1,'handoff must project the new cover size')
+  close(during.cover.w,box.coverWidth)
+  close(during.cover.h,box.coverHeight)
+  close(during.cover.clipW,box.coverWidth)
+  close(during.cover.clipH,box.coverHeight)
+  close(during.cover.x,0)
+  close(during.cover.y,0)
+  close(during.cover.alpha,1)
+  assert.equal(during.cover.bg,being.rig.cover.bg)
+  close(during.text.x,0)
+  close(during.text.y,0)
+  close(during.text.alpha,1)
+  settle()
+})
+
+test('native current cover boundary and projected child pose stay coherent inside an active rotation handoff',()=>{
+  const {c,feed,list,step,settle}=fixture('coverWall')
+  feed.mode='list'
+  c.changed()
+  for(let i=0;i<6;i++)step()
+  const id=c.center().id
+  const being=c.cells.find(x=>x.id===id&&x.rig.active)
+  assert.ok(being)
+  const writes=[]
+  const nativeAttr=(name)=>({
+    width:v=>writes.push([name,'width',v]),height:v=>writes.push([name,'height',v]),
+    translate:v=>writes.push([name,'translate',v.x,v.y]),scale(){},rotate(){},opacity(){},
+    zIndex(){},backgroundColor(){},
+    borderRadius:r=>writes.push([name,'radius',r.topLeft,r.topRight,r.bottomLeft,r.bottomRight]),
+    clipShape:s=>writes.push([name,'clip',s?.opts?.width,s?.opts?.height]),
+  })
+  being.rig.cover.attribute=nativeAttr('cover')
+  being.rig.cover.initializeModifier(being.rig.cover.attribute)
+  being.rig.thumbClip.attribute=nativeAttr('thumb')
+  being.rig.thumbClip.initializeModifier(being.rig.thumbClip.attribute)
+  writes.length=0
+  let during=null
+  const applySync=mockArkUi.UIUtils.applySync
+  mockArkUi.UIUtils.applySync=fn=>{
+    fn()
+    const r=being.rig
+    const image=r.image,cached=r.cachedImage,bg=r.coverBg,overlay=r.coverOverlay
+    const badge=r.badge,count=r.coverCount,compact=r.compactOverlay
+    during={
+      cover:{w:r.cover.renderBoundaryWidth(0),h:r.cover.renderBoundaryHeight(0),
+        radius:r.cover.renderBorderRadius()},
+      thumb:{w:r.thumbClip.renderBoundaryWidth(0),h:r.thumbClip.renderBoundaryHeight(0),
+        radius:r.thumbClip.renderRadius(0)},
+      image:{w:image.renderWidth(0),h:image.renderHeight(0),x:image.renderX(),y:image.renderY(),
+        sx:image.renderScaleX(),sy:image.renderScaleY()},
+      cached:{w:cached.renderWidth(0),h:cached.renderHeight(0),x:cached.renderX(),y:cached.renderY(),
+        sx:cached.renderScaleX(),sy:cached.renderScaleY()},
+      bg:{x:bg.renderX(),y:bg.renderY(),sx:bg.renderScaleX(),sy:bg.renderScaleY(),alpha:bg.renderAlpha()},
+      overlay:{x:overlay.renderX(),y:overlay.renderY()},
+      badge:{x:badge.renderX(),y:badge.renderY(),alpha:badge.renderAlpha()},
+      count:{x:count.renderX(),y:count.renderY(),alpha:count.renderAlpha()},
+      compact:{w:compact.renderWidth(0),h:compact.renderHeight(0),x:compact.renderX(),y:compact.renderY(),
+        sx:compact.renderScaleX(),sy:compact.renderScaleY(),alpha:compact.renderAlpha()},
+    }
+  }
+  try { c.surfaceSized(c.viewportHeight,c.viewportWidth) }
+  finally { mockArkUi.UIUtils.applySync=applySync }
+  const box=being.box
+  assert.equal(being.rig.cover.nativeBoundary,true)
+  assert.equal(being.rig.thumbClip.nativeBoundary,true)
+  close(during.cover.w,box.coverWidth)
+  close(during.cover.h,box.coverHeight)
+  const cc=GalleryFeedPlane.modeCoverCorners('list')
+  close(during.cover.radius.topLeft,cc[0])
+  close(during.cover.radius.topRight,cc[1])
+  close(during.cover.radius.bottomLeft,cc[2])
+  close(during.cover.radius.bottomRight,cc[3])
+  close(during.thumb.w,box.coverWidth)
+  close(during.thumb.h,box.coverHeight)
+  close(during.thumb.radius,0)
+  for(const [name,p] of [['image',during.image],['cached',during.cached]]){
+    close(p.w,box.imageWidth,name+' width')
+    close(p.h,box.imageHeight,name+' height')
+    close(p.x,0,name+' x')
+    close(p.y,0,name+' y')
+    close(p.sx,1,name+' scaleX')
+    close(p.sy,1,name+' scaleY')
+  }
+  close(during.bg.x,0);close(during.bg.y,0);close(during.bg.sx,1);close(during.bg.sy,1)
+  close(during.bg.alpha,0,'list cover background fades out')
+  close(during.overlay.x,0);close(during.overlay.y,0)
+  close(during.badge.x,0);close(during.badge.y,0);close(during.badge.alpha,1)
+  close(during.count.x,0);close(during.count.y,0);close(during.count.alpha,1)
+  close(during.compact.w,box.coverWidth);close(during.compact.h,box.coverHeight)
+  close(during.compact.x,0);close(during.compact.y,0)
+  close(during.compact.sx,1);close(during.compact.sy,1);close(during.compact.alpha,1)
+  const coverWrites=writes.filter(w=>w[0]==='cover')
+  const thumbWrites=writes.filter(w=>w[0]==='thumb')
+  assert.ok(coverWrites.some(w=>w[1]==='width'&&Math.abs(w[2]-box.coverWidth)<1e-6),'native cover boundary writes live rest width')
+  assert.ok(coverWrites.some(w=>w[1]==='height'&&Math.abs(w[2]-box.coverHeight)<1e-6),'native cover boundary writes live rest height')
+  assert.ok(coverWrites.some(w=>w[1]==='radius'),'native cover boundary writes borderRadius')
+  assert.ok(!coverWrites.some(w=>w[1]==='clip'),'native cover must not keep a fixed RectShape clip')
+  assert.ok(thumbWrites.some(w=>w[1]==='width'&&Math.abs(w[2]-box.coverWidth)<1e-6),'native thumb boundary writes live rest width')
+  assert.ok(thumbWrites.some(w=>w[1]==='radius'),'native thumb boundary writes thumbRadius')
+  assert.ok(!thumbWrites.some(w=>w[1]==='clip'),'native thumb must not keep a fixed RectShape clip')
+  settle()
+})
+
+test('rotation handoff keeps the complete rest caption ink available while the merged nodes stay mounted',()=>{
+  const {c,feed,list,step,settle}=fixture('coverWall')
+  settle()
+  const row=feed.rows.get('4417407')
+  Object.assign(row,{postTime:'2026.01.02',category:'Non-H',fileCount:'12',
+    ratingFallBack:4.5,rating:4.5,regular:1,favcat:[],translated:'中文',favNote:'note',
+    displayUploader:()=> 'Author',simpleTags:[1,2]})
+  feed.mode='list'
+  c.changed()
+  for(let i=0;i<6;i++)step()
+  const cell=c.cells.find(x=>x.id==='4417407')
+  assert.ok(cell && cell.rig.active)
+  c.surfaceSized(c.viewportHeight,c.viewportWidth)
+  assert.equal(cell.holdHeading,true)
+  assert.equal(cell.inMotion,false)
+  assert.equal(cell.box.mode,'list')
+  const ink=cell.box.ink
+  assert.ok(ink && ink.date && ink.rating && ink.author && ink.pages && ink.category)
+  assert.ok(ink.tags && ink.tags.length>=2 && ink.note)
+  assert.ok(ink.alpha>0)
+  // A following layout pass in the same rotation hold builds fresh plane boxes;
+  // the held merged nodes must still receive complete rest ink instead of geometry only.
+  const firstBox=cell.box
+  c.surfaceSized(c.viewportWidth-8,c.viewportHeight)
+  assert.notEqual(cell.box,firstBox)
+  assert.equal(cell.holdHeading,true)
+  const nextInk=cell.box.ink
+  assert.ok(nextInk && nextInk.date && nextInk.rating && nextInk.author && nextInk.pages && nextInk.category)
+  assert.ok(nextInk.tags && nextInk.tags.length>=2 && nextInk.note)
+})
+
+test('rotation uses real pane bounds and never keeps a keyboard focus or a stale flight',()=>{
+  const {c,feed,runtime,step,settle}=fixture('grid')
+  const w=c.viewportWidth,h=c.viewportHeight
+  c.layout.keyboardHeight=180
+  const y=runtime.y
+  c.surfaceSized(w,h-180)
+  close(runtime.y,y)
+  assert.equal(c.resizeFocus,undefined)
+  c.layout.keyboardHeight=0
+  c.surfaceSized(w,h)
+  close(runtime.y,y)
+  assert.equal(c.resizeFocus,undefined)
+  c.surfaceSized(w-72,h)
+  c.layout.mainWindowWidthPx=2848
+  c.layout.mainWindowHeightPx=1276
+  c.windowResized()
+  close(c.viewportWidth,w-72)
+  c.surfaceSized(h-72,w)
+  close(c.viewportWidth,h-72)
+  feed.mode='waterfall'
+  c.changed()
+  step()
+  assert.ok(c.moving)
+  c.surfaceSized(w,h)
+  settle()
+  assert.ok(c.cells.every(cell=>!cell.rig.active))
+  runtime.animated=false
+  feed.mode='grid'
+  c.changed()
+  const context=c.getUIContext(), durations=[]
+  c.getUIContext=()=>({...context,animateTo:({duration},apply)=>{durations.push(duration);apply()}})
+  c.surfaceSized(h,w)
+  assert.equal(c.moving,false)
+  assert.equal(c.columns,6)
+  runtime.y=0
+  c.scroll(0)
+  c.surfaceSized(w,h)
+  close(c.scrollY,0)
+  // Turning off app springs must not cancel the OS rotation itself.
+  assert.deepEqual(durations,[])
+})
+
+test('split resize notifications, inset changes and scrolling keep the current work',()=>{
+  for (const order of ['height-first','width-first','late-height']) {
+    const {c,runtime,step,settle}=fixture('grid')
+    settle()
+    if(order==='late-height'){
+      c.resize(500,800)
+      settle()
+      runtime.y+=250
+      c.scroll(0)
+    }
+    const w=c.viewportWidth,h=c.viewportHeight
+    const original=c.center()
+    const screenY=a=>{
+      const box=c.current().get(a.id)
+      return box.y+box.insetY+box.coverHeight*a.fraction-c.scrollY
+    }
+    if(order==='height-first'){
+      c.resize(w,w)
+      assert.equal(c.moving,false)
+      close(screenY(original),original.y*w/h)
+    }else{
+      c.resize(h,h)
+      if(order==='late-height') settle()
+      else { step();step() }
+    }
+    c.resize(h,w)
+
+    const before=screenY(original)
+    c.layout.topAvoidHeight+=12
+    c.reloaded()
+    close(screenY(original),before)
+    settle()
+    close(screenY(original),original.y*w/h)
+    runtime.y+=3*w
+    c.scroll(0)
+    const scrolled=c.center()
+    assert.notEqual(scrolled.id,original.id)
+    if(order==='height-first'){
+      c.resize(h,h)
+      close(screenY(scrolled),scrolled.y*h/w)
+    }
+    c.resize(w,h)
+    settle()
+    close(screenY(scrolled),scrolled.y*h/w)
+  }
+})
+
+test('rotating a fixed list preserves height in the preceding prefetch rows',()=>{
+  const {c,list,runtime,settle}=fixture('list')
+  runtime.natural=(input,bounds)=>({width:bounds.minSize.width,height:828})
+  c.changed()
+  settle()
+  const w=c.viewportWidth,h=c.viewportHeight
+  for(const [width,height] of [[h,w],[w,h]]){
+    c.resize(width,height)
+    settle()
+    const previous=c.plane.window(c.scrollY-height,height)
+    assert.ok(previous.length>1)
+    for(const id of previous) close(c.plane.boxes.get(id).height,204)
+  }
+})
+
+test('continuous resizing follows intermediate widths and a scrolling inset does not cancel inertia',()=>{
+  const {c,runtime,settle}=fixture()
+  settle()
+  const w=c.viewportWidth,h=c.viewportHeight
+  const start=c.center()
+  for(let i=1;i<=72;i++){
+    const width=w+(h-w)*i/72
+    c.resize(width,h+(w-h)*i/72)
+    close(c.viewportWidth,width)
+    assert.ok(c.current().has(start.id))
+    assert.equal(c.moving,false)
+    if(i===24)assert.ok(c.columns>2 && c.columns<6)
+  }
+  c.scrolling=true
+  const writes=[]
+  c.scroller.scrollTo=p=>writes.push(p)
+  c.layout.topAvoidHeight+=38
+  c.reloaded()
+  assert.deepEqual(writes,[])
+  runtime.y+=140
+  c.scroll(0)
+  assert.equal(c.resizeFocus,undefined)
+  assert.deepEqual(writes,[])
+})
 
 test('cancel restores the original width and work from the live pose without committing',()=>{
   for(const mode of ['grid','waterfall']) for(const scale of [1.01,1.4]) {
@@ -202,11 +585,10 @@ test('r25 4419176 caption measurements cannot leak between grid, waterfall and l
   feed.mode='list';c.changed();settle()
   assert.equal(cell(id),initial)
   close(cell(id).box.height,204)
-  list.fixedHeight=false;c.changed();settle()
   c.record(cell(id).measureKey,268)
   c.record(gridKey,66);c.record(key,66)
   await Promise.resolve()
-  close(cell(id).box.height,268)
+  close(cell(id).box.height,204)
   feed.mode='grid';c.changed();settle()
   close(cell(id).box.height-cell(id).box.textY,66)
   assert.equal(cell(id),initial)
@@ -218,8 +600,10 @@ test('r26 pool cover and captions use the same frame through both menu crossings
   const endpoint=mode=>new FeedPlane([{id:'4417807',source,ratio:1.35,caption:(mode==='list'?738:444)/3.5}],
     mode,1276/3.5,2,0,0).boxes.get('4417807')
   const grid=endpoint('grid'),fall=endpoint('waterfall'),list=endpoint('list')
+  // Preserve the old adaptive endpoint as a historical counterexample.
+  const legacyList = {...list, height:738/3.5, coverHeight:738/3.5}
   // r26 selected Cover in the old clip as soon as the destination changed.
-  for(const [from,factor] of [[grid,1.895],[list,2.47]]) {
+  for(const [from,factor] of [[grid,1.895],[legacyList,2.47]]) {
     const prior=source*from.coverHeight/from.coverWidth
     assert.ok(Math.abs(prior-factor)<.02)
   }
@@ -250,9 +634,8 @@ test('r26 f688 stagger holds caption without displacing the anchor',()=>{
   assert.ok(before.focused)
 })
 
-test('r27 adaptive neighbour must not restart a live spring or starve its stable sibling',async()=>{
+test('r27 retired adaptive reports cannot restart a fixed-list spring',async()=>{
   const {c,feed,list,cell,runtime,step}=fixture('waterfall')
-  list.fixedHeight=false
   feed.mode='list';c.changed()
   const rev=c.revision
   const key=cell('4417407').measureKey
@@ -274,7 +657,7 @@ test('r27 adaptive neighbour must not restart a live spring or starve its stable
   console.log('adaptive replay revisions',rev,c.revision,'held',runtime.held)
   assert.equal(runtime.held,0)
   assert.equal(c.revision,rev+1)
-  close(cell('4419176').box.coverHeight,738/3.5)
+  close(cell('4419176').box.coverHeight,204)
 })
 
 test('r28 waterfall natural height survives a short parent when the caption changes mode',async()=>{
@@ -368,17 +751,16 @@ test('r29 wrapping waterfall borrows only the cover gap and reuses a known targe
   assert.equal(measures,5)
 })
 
-test('r32 rev9 batches separate caption callbacks before advancing the same spring',async()=>{
-  const {c,list,feed,step,settle}=fixture('waterfall')
-  list.fixedHeight=false
-  feed.mode='list'
+test('r32 rev9 batches separate waterfall caption callbacks before advancing the same spring',async()=>{
+  const {c,list,feed,step,settle}=fixture('list')
+  feed.mode='waterfall'
   c.changed()
   const revision=c.revision
   let planes=0
   const make=c.makePlane.bind(c)
   c.makePlane=()=>{planes++;return make()}
   // rev9 had 8 retargets in one tick, then 5 more. Separate microtask
-  // turns reproduce the delivery pattern, using recorded list heights.
+  // turns reproduce the delivery pattern, keeping the recorded callback cadence.
   const heights=[648,626.029846,571,559.62439,671.23126,571]
   const rows=c.cells.slice(0,13)
   assert.equal(rows.length,13)
@@ -389,15 +771,15 @@ test('r32 rev9 batches separate caption callbacks before advancing the same spri
   const caption=vm.runInNewContext(ts.transpile('class Caption { '+code+' }\nnew Caption()', {target:ts.ScriptTarget.ES2020}))
   for(let i=0;i<13;i++){
     const cell=rows[i]
-    assert.equal(cell.incoming,'list')
+    assert.equal(cell.incoming,'waterfall')
     // If detached measurement is unavailable the actual incoming row
-    // still reports its height, independently of the drawing width.
+    // still reports its natural height, independently of the drawing width.
     Object.assign(caption,{available:cell.textWidth,target:cell.measureWidth,
       measurement:cell.measureKey,measured:(key,h)=>c.record(key,h),room:200,clearance:0})
     const displayed=caption.onMeasureSize({},[
       {measure:o=>{
         if(o.maxWidth===cell.textWidth)return {width:cell.textWidth,height:387/3.5}
-        close(o.maxWidth,1192/3.5*2/3)
+        close(o.maxWidth,cell.measureWidth)
         return {width:o.maxWidth,height:heights[i%heights.length]/3.5}
       }}
     ],{})
@@ -406,12 +788,22 @@ test('r32 rev9 batches separate caption callbacks before advancing the same spri
     await Promise.resolve()
     if(i===7 || i===12){
       step()
-      if(i===7) rows.forEach((cell,j)=>close(cell.box.y-c.scrollY,old[j]))
+      if(i===7) {
+        assert.notEqual(c.scrollY,before)
+        assert.ok(rows.some(cell=>cell.rig.active))
+        rows.forEach((cell,j)=>{
+          close(cell.box.y-c.scrollY,old[j])
+          if(cell.rig.active) {
+            close(cell.rig.liveBox.y-c.scrollY,old[j])
+            close(cell.rig.host.ty-c.scrollY,old[j])
+          }
+        })
+      }
     }
   }
   assert.equal(planes,2)
   assert.equal(c.revision,revision)
-  rows.forEach((cell,i)=>close(c.plane.boxes.get(cell.id).height,Math.max(1192/10.5/.71,heights[i%heights.length]/3.5)))
+  rows.forEach((cell,i)=>close(c.plane.boxes.get(cell.id).height,c.plane.boxes.get(cell.id).textY+heights[i%heights.length]/3.5))
   settle()
 })
 
@@ -458,7 +850,6 @@ test('r35 f1377 only the current caption receives a visible placement',()=>{
   const {c,feed,list,runtime,step,settle,cell}=fixture('waterfall')
   const id='4419176',card=cell(id),old=card.box
   const seen=[]
-  list.fixedHeight=false
   runtime.natural=(input,bounds)=>{
     seen.push([input.gallery.gid,input.mode,bounds.minSize.width,bounds.maxSize.width,bounds.maxSize.height])
     if(input.gallery.gid==='4417407')throw Error('native measure failed')
@@ -473,7 +864,7 @@ test('r35 f1377 only the current caption receives a visible placement',()=>{
   step()
   assert.equal(card.mode,'waterfall')
   close(card.box.coverWidth,old.coverWidth)
-  close(c.plane.boxes.get(id).height,738/3.5)
+  close(c.plane.boxes.get(id).height,204)
   settle()
   feed.mode='waterfall';c.changed();settle()
   close(card.box.height-card.box.textY,444/3.5)
@@ -1041,6 +1432,317 @@ test('R124 pinch shrink centers coverOverlay inside the clipped cover and sizes 
   close(rig.coverOverlay.ty,0)
 })
 
+test('waterfall tag flight keeps chips natural and clips the whole tag area at the live caption boundary',()=>{
+  const {FeedPlane,feedInk,feedInterpolate}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const work=[{id:'1',source:0.5,ratio:0.5,caption:110}]
+  const two=new FeedPlane(work,'waterfall',420,2,0,0).boxes.get('1')
+  const three=new FeedPlane(work,'waterfall',420,3,0,0).boxes.get('1')
+  const ti=feedInk(two,0,0),hi=feedInk(three,0,0)
+  two.ink={...ti,surfaceHeight:96,tags:[
+    {x:ti.x,y:two.textY+34,size:12,alpha:1},
+    {x:ti.x+86,y:two.textY+34,size:12,alpha:1},
+    {x:ti.x,y:two.textY+54,size:12,alpha:1}]}
+  three.ink={...hi,surfaceHeight:118,tags:[
+    {x:hi.x,y:three.textY+34,size:12,alpha:1},
+    {x:hi.x+74,y:three.textY+34,size:12,alpha:1},
+    {x:hi.x,y:three.textY+54,size:12,alpha:1}]}
+  const rig=new FeedCardRig()
+  rig.arm(two,three,false,'#ffffff',{},metrics)
+  close(rig.tagClip.clipSpec.width,two.ink.x-two.ink.metaX+two.ink.width)
+  close(rig.tagClip.clipSpec.height,two.ink.surfaceHeight)
+  assert.equal(rig.tags[0].hasMaxW,false)
+  const mid=feedInterpolate(two,three,0.5)
+  rig.apply(mid)
+  assert.equal(rig.tags[0].hasMaxW,false,'flight chips must not carry a per-chip maxWidth')
+  assert.equal(rig.tags[1].hasMaxW,false)
+  assert.equal(rig.tagClip.hasClip,true,'the whole tag area owns the live clip')
+  close(rig.tagClip.clipSpec.width,mid.ink.x-mid.ink.metaX+mid.ink.width)
+  close(rig.tagClip.clipSpec.height,mid.ink.surfaceHeight)
+  assert.deepEqual([rig.tagClip.clipSpec.topLeft,rig.tagClip.clipSpec.topRight,
+    rig.tagClip.clipSpec.bottomLeft,rig.tagClip.clipSpec.bottomRight],[0,0,0,0])
+  close(rig.tags[0].tx,mid.ink.tags[0].x-mid.ink.metaX)
+  close(rig.tags[1].tx,mid.ink.tags[1].x-mid.ink.metaX)
+  const back=feedInterpolate(mid,two,0.5)
+  rig.apply(back)
+  close(rig.tagClip.clipSpec.width,back.ink.x-back.ink.metaX+back.ink.width)
+  close(rig.tagClip.clipSpec.height,back.ink.surfaceHeight)
+  assert.equal(rig.tags[0].hasMaxW,false)
+  rig.reset(two)
+  assert.equal(rig.tagClip.hasClip,false,'reset clears the flight-only tag clip')
+
+  const list=new FeedPlane([{id:'1',source:0.5,ratio:0.5,caption:180}],'list',420,1,0,0).boxes.get('1')
+  const li=feedInk(list,0,0)
+  list.ink={...li,surfaceHeight:list.height,tags:[
+    {x:li.x,y:list.textY+40,size:12,alpha:1},
+    {x:li.x+86,y:list.textY+40,size:12,alpha:1}]}
+  const rig2=new FeedCardRig()
+  rig2.arm(two,list,false,'#ffffff',{},metrics)
+  const across=feedInterpolate(two,list,0.5)
+  rig2.apply(across)
+  close(rig2.tagClip.clipSpec.width,across.ink.x-across.ink.metaX+across.ink.width)
+  close(rig2.tagClip.clipSpec.height,across.ink.surfaceHeight)
+  assert.equal(rig2.tags[0].hasMaxW,false)
+  assert.ok(rig2.tagClip.clipSpec.width<rig2.baseMetaW,'clip follows the live caption boundary, not the reserved peak width')
+})
+
+test('real caption tag updaters rebase on the retained static layout and refresh when rearmed',()=>{
+  const {FeedPlane,feedInk,feedInterpolate}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const work=[{id:'1',source:0.5,ratio:0.5,caption:110}]
+  const two=new FeedPlane(work,'waterfall',420,2,0,0).boxes.get('1')
+  const three=new FeedPlane(work,'waterfall',420,3,0,0).boxes.get('1')
+  const ti=feedInk(two,0,0),hi=feedInk(three,0,0)
+  two.ink={...ti,surfaceHeight:96,tags:[
+    {x:ti.x,y:two.textY+34,size:12,alpha:1},
+    {x:ti.x+86,y:two.textY+34,size:12,alpha:1}]}
+  three.ink={...hi,surfaceHeight:118,tags:[
+    {x:hi.x,y:three.textY+54,size:12,alpha:1},
+    {x:hi.x+74,y:three.textY+54,size:12,alpha:1}]}
+  const rig=new FeedCardRig()
+  rig.arm(two,three,false,'#ffffff',{},metrics)
+  assert.equal(rig.tagLayoutMode,'waterfall')
+  const writes=[]
+  const attr={
+    translate:v=>writes.push([v.x,v.y]),
+    opacity(){},scale(){},rotate(){},fontColor(){},fontWeight(){},lineHeight(){},width(){},
+    constraintSize(){},textAlign(){},zIndex(){},
+  }
+  const firstUpdater=rig.tags[0]
+  firstUpdater.attribute=attr
+  firstUpdater.initializeModifier(attr)
+  close(firstUpdater.baseX,three.ink.tags[0].x-three.ink.metaX)
+  close(firstUpdater.baseY,three.ink.tags[0].y-three.ink.metaY)
+  const initial=writes.at(-1)
+  close(initial[0],(two.ink.tags[0].x-two.ink.metaX)-(three.ink.tags[0].x-three.ink.metaX))
+  close(initial[1],(two.ink.tags[0].y-two.ink.metaY)-(three.ink.tags[0].y-three.ink.metaY))
+  writes.length=0
+  const mid=feedInterpolate(two,three,0.5)
+  rig.apply(mid)
+  close(writes.at(-1)[0],(mid.ink.tags[0].x-mid.ink.metaX)-(three.ink.tags[0].x-three.ink.metaX))
+  // Fast reversal reuses the same mounted updaters but rebases them when the
+  // retained static caption grows to the new target width.
+  rig.arm(three,two,false,'#ffffff',{},metrics,true)
+  assert.equal(rig.tags[0],firstUpdater,'in-place reversal must keep the mounted tag updater')
+  close(firstUpdater.baseX,two.ink.tags[0].x-two.ink.metaX)
+  rig.apply(three)
+  close(writes.at(-1)[0],(three.ink.tags[0].x-three.ink.metaX)-(two.ink.tags[0].x-two.ink.metaX))
+  // A shape-changing rearm refreshes the binding instead of leaving a keyed
+  // node on the previous updater object.
+  const oldUpdater=rig.tags[0]
+  const oldTx=oldUpdater.tx
+  rig.arm(two,three,false,'#ffffff',{},metrics,false)
+  assert.notEqual(rig.tags[0],oldUpdater,'new flight must bind fresh tag updaters')
+  rig.apply(mid)
+  assert.equal(oldUpdater.tx,oldTx,'detached updater must receive no new frame values')
+  close(rig.tags[0].baseX,three.ink.tags[0].x-three.ink.metaX)
+  rig.tagClip.setClipRect({width:10,height:10,topLeft:0,topRight:0,bottomLeft:0,bottomRight:0})
+  rig.reset(two)
+  assert.equal(rig.tagLayoutMode,'')
+  assert.equal(rig.tagClip.hasClip,false)
+  assert.equal(rig.tags[0].hasTx,false)
+  assert.equal(rig.tags[0].baseX,0)
+})
+
+test('real caption title/date/author/footer updaters follow live ink from the retained layout base and reset cleanly',()=>{
+  const {FeedPlane,feedInk,feedInterpolate}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const list=new FeedPlane([{id:'1',source:0.5,ratio:0.5,caption:140}],'list',420,1,0,0).boxes.get('1')
+  const wf=new FeedPlane([{id:'1',source:0.5,ratio:0.5,caption:120}],'waterfall',420,2,0,0).boxes.get('1')
+  const li=feedInk(list,0,0),wi=feedInk(wf,0,0)
+  list.ink={...li,date:{x:li.x+60,y:li.y+70,size:12,alpha:1},author:{x:li.x,y:li.y+30,size:12,alpha:1},
+    pages:{x:li.x+100,y:li.y+80,size:12,alpha:1}}
+  wf.ink={...wi,date:{x:wi.x+40,y:wi.y+18,size:12,alpha:1},
+    pages:{x:wi.x+90,y:wi.y+70,size:12,alpha:1}}
+  const rig=new FeedCardRig()
+  rig.arm(list,wf,false,'#ffffff',{},metrics)
+  const writes={title:[],date:[],author:[],pages:[]}
+  const attach=(name,updater)=>{
+    const attr={translate:v=>writes[name].push(['translate',v.x,v.y]),scale(){},rotate(){},opacity(){},zIndex(){},
+      fontColor(){},fontWeight(){},lineHeight(){},width(){},constraintSize(){},textAlign(){}}
+    updater.attribute=attr
+    updater.initializeModifier(attr)
+  }
+  attach('title',rig.title);attach('date',rig.date);attach('author',rig.author);attach('pages',rig.pages)
+  const mid=feedInterpolate(list,wf,0.5)
+  rig.apply(mid)
+  // The real component retains its endpoint flow base inside the moving
+  // wrapper; each write lands on the live ink minus that base, not on the
+  // absolute card coordinate again.
+  const expected=(inkField,baseField)=>[
+    (inkField.x-mid.ink.metaX)-(baseField.x-wf.ink.metaX),
+    (inkField.y-mid.ink.metaY)-(baseField.y-wf.ink.metaY),
+  ]
+  const check=(name,inkField,baseField)=>{
+    const last=writes[name].filter(w=>w[0]==='translate').at(-1)
+    const want=expected(inkField,baseField)
+    close(last[1],want[0]);close(last[2],want[1])
+  }
+  check('title',{x:mid.ink.x,y:mid.ink.y},{x:wf.ink.x,y:wf.ink.y})
+  check('date',mid.ink.date,wf.ink.date)
+  check('author',mid.ink.author,list.ink.author)
+  check('pages',mid.ink.pages,wf.ink.pages)
+  rig.reset(wf)
+  for(const name of ['title','date','author','pages']){
+    const last=writes[name].at(-1)
+    assert.deepEqual([last[0],last[1],last[2]],['translate',0,0],name+' must reset to its flow layout')
+  }
+  assert.equal(rig.date.originX,0)
+  assert.equal(rig.date.originY,0)
+})
+
+test('rotation hold keeps the real caption route and natural height available without another event',()=>{
+  const {c,feed,step,cell}=fixture('waterfall')
+  const row=feed.rows.get('4417407')
+  row.simpleTags=[1,2]
+  c.beginPinch(95,1587/3.5)
+  c.updatePinch(1.4)
+  c.changed()
+  for(let i=0;i<6;i++)step()
+  const target=cell('4417407')
+  assert.ok(target && target.rig.active)
+  c.surfaceSized(c.viewportHeight,c.viewportWidth)
+  assert.equal(target.holdHeading,true)
+  assert.equal(target.inMotion,false)
+  assert.equal(target.rig.active,false)
+  assert.equal(target.rig.tagLayoutMode,'')
+  assert.equal(target.rig.tagClip.hasClip,false)
+  assert.equal(GalleryFeedCard.feedShowsStaticCaption(false,target.rig.tagLayoutMode,target.mode,false),true)
+  assert.equal(GalleryFeedCard.feedCaptionMode(false,target.rig.tagLayoutMode,target.mode),target.mode)
+  const measurement=GalleryFeedCard.feedCaptionMeasurementKey(false,target.measureKey,target.mode)
+  assert.ok(measurement.length>0,'the real caption must still report its natural height after rotation handoff')
+  const firstBox=target.box
+  c.surfaceSized(c.viewportWidth-8,c.viewportHeight)
+  assert.equal(target.holdHeading,true,'a split window update keeps the handoff state')
+  assert.notEqual(target.box,firstBox)
+  assert.ok(GalleryFeedCard.feedCaptionMeasurementKey(false,target.measureKey,target.mode).length>0)
+  c.changed()
+  assert.equal(target.holdHeading,false,'ordinary changed clears the stale hold')
+  assert.equal(c.rotationHold,false)
+})
+
+test('first scroll and settle after rotation handoff release the hold without dropping the same cell',()=>{
+  for(const action of ['scroll','settle']){
+    const {c,feed,step,cell,runtime}=fixture('waterfall')
+    const row=feed.rows.get('4417407')
+    row.simpleTags=[1,2]
+    c.beginPinch(95,1587/3.5)
+    c.updatePinch(1.4)
+    c.changed()
+    for(let i=0;i<6;i++)step()
+    const target=cell('4417407')
+    c.surfaceSized(c.viewportHeight,c.viewportWidth)
+    assert.equal(target.holdHeading,true)
+    if(action==='scroll'){
+      runtime.y+=80
+      c.scroll(0)
+    } else {
+      c.settleStep()
+    }
+    assert.equal(target.holdHeading,false,action+' must clear the hold')
+    assert.equal(c.rotationHold,false)
+    assert.ok(c.cells.every(item=>!item.holdHeading))
+    assert.equal(cell('4417407'),target)
+  }
+})
+
+test('rotation hold leaves the real interactive caption active and compact flights mount one tag source',()=>{
+  for(const mode of ['list','simpleList']){
+    const {c,feed,step,cell}=fixture('waterfall')
+    const row=feed.rows.get('4417407')
+    Object.assign(row,{postTime:'2026.01.02',category:'Non-H',fileCount:'12',
+      ratingFallBack:4.5,rating:4.5,regular:1,favcat:[],translated:'中文',favNote:'note',
+      displayUploader:()=> 'Author',simpleTags:[1,2]})
+    feed.mode=mode
+    c.changed()
+    for(let i=0;i<6;i++)step()
+    const target=cell('4417407')
+    assert.ok(target && target.rig.active)
+    c.surfaceSized(c.viewportHeight,c.viewportWidth)
+    assert.equal(target.holdHeading,true)
+    assert.equal(target.inMotion,false)
+    assert.equal(target.rig.active,false)
+    const moving=GalleryFeedCard.feedHeadingMoving(
+      target.rigEpoch>=0 && target.inMotion && target.rig.active,
+      target.flightBox?.travelling===true,target.box.travelling===true,target.holdHeading)
+    assert.equal(moving,false,mode+' hold must show its real caption fields and handlers')
+    assert.equal(GalleryFeedCard.feedCaptionMode(false,target.rig.tagLayoutMode,target.mode),target.mode)
+    assert.equal(GalleryFeedCard.feedShowsStaticCaption(false,target.rig.tagLayoutMode,target.mode,
+      target.mode==='simpleList'),target.mode!=='simpleList')
+  }
+  assert.equal(GalleryFeedCard.feedHeadingMoving(true,true,false,false),true,
+    'active flight still uses its moving caption')
+
+  const {FeedPlane,feedInk}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const wf=new FeedPlane([{id:'1',source:0.5,ratio:0.5,caption:90}],'waterfall',420,2,0,0).boxes.get('1')
+  const compact=new FeedPlane([{id:'1',source:0.5,ratio:1.4,caption:0}],'waterfallCompact',420,2,0,0).boxes.get('1')
+  const grid=new FeedPlane([{id:'1',source:0.5,ratio:0.5,caption:66}],'grid',420,2,0,0).boxes.get('1')
+  wf.ink={...feedInk(wf,0,0),tags:[{x:8,y:70,size:10,alpha:1}]}
+  compact.ink=feedInk(compact,0,0)
+  grid.ink=feedInk(grid,0,0)
+  const toCompact=new FeedCardRig()
+  toCompact.arm(wf,compact,false,'#ffffff',{},metrics)
+  assert.equal(toCompact.rigMode,'waterfallCompact')
+  assert.equal(toCompact.tagLayoutMode,'waterfall')
+  assert.equal(GalleryFeedCard.feedCaptionMode(true,toCompact.tagLayoutMode,toCompact.rigMode),'waterfall')
+  assert.equal(GalleryFeedCard.feedShowsStaticCaption(true,toCompact.tagLayoutMode,toCompact.rigMode,false),true)
+  assert.equal(GalleryFeedCard.feedHidesCompactTags(true,true,toCompact.tagLayoutMode),true,
+    'waterfall to compact must keep only the real waterfall tags mounted')
+  const toWaterfall=new FeedCardRig()
+  toWaterfall.arm(compact,wf,false,'#ffffff',{},metrics)
+  assert.equal(toWaterfall.tagLayoutMode,'waterfall')
+  assert.equal(GalleryFeedCard.feedHidesCompactTags(true,true,toWaterfall.tagLayoutMode),true)
+  const gridToCompact=new FeedCardRig()
+  gridToCompact.arm(grid,compact,false,'#ffffff',{},metrics)
+  assert.equal(gridToCompact.tagLayoutMode,'grid')
+  assert.equal(GalleryFeedCard.feedHidesCompactTags(true,true,gridToCompact.tagLayoutMode),false,
+    'grid to compact keeps compact tags because grid has no real tag caption')
+  assert.equal(GalleryFeedCard.feedHidesCompactTags(false,false,'waterfall'),false,
+    'rest compact overlays keep their own tags')
+})
+
+test('captionSurface stays the single backing at the live frame width, corners and opacity',()=>{
+  const {FeedPlane,feedInk,feedInterpolate,modeCaptionCorners}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const TC=ThemeConstants.ThemeConstants
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  // Grid -> compact waterfall is a real flight, not a rest compact card: the
+  // caption plate must shrink/fade with the live ink rather than exposing
+  // the reserved peak box or keeping the static compact's zero opacity.
+  const grid=new FeedPlane([{id:'1',source:0.4,ratio:0.4,caption:66}],'grid',364,2,0,0).boxes.get('1')
+  const compact=new FeedPlane([{id:'1',source:0.4,ratio:0.4,caption:0}],'waterfallCompact',364,2,0,0).boxes.get('1')
+  grid.ink=feedInk(grid,14,40)
+  compact.ink=feedInk(compact,0,0)
+  const rig=new FeedCardRig()
+  rig.arm(grid,compact,false,'#ffffff',{},metrics)
+  const mid=feedInterpolate(grid,compact,0.5)
+  rig.apply(mid)
+  assert.equal(rig.captionSurface.hasClip,true,'compact flight must drive captionSurface clip')
+  close(rig.captionSurface.clipSpec.width,mid.ink.metaWidth,'live caption width, not baseMetaW')
+  const midCorners=mid.ink.captionCorners??modeCaptionCorners('waterfallCompact')
+  close(rig.captionSurface.clipSpec.topLeft,midCorners[0])
+  close(rig.captionSurface.clipSpec.topRight,midCorners[1])
+  close(rig.captionSurface.clipSpec.bottomLeft,midCorners[2])
+  close(rig.captionSurface.clipSpec.bottomRight,midCorners[3])
+  close(rig.captionSurface.alpha,mid.ink.tile,'plate fades with the live compact progress')
+  assert.ok(rig.captionSurface.alpha<1&&rig.captionSurface.alpha>0)
+  // Rotation handoff rests the same surface at the real list row: the right
+  // pair keeps its rounded corners instead of a straight inner plate.
+  const list=new FeedPlane([{id:'1',source:0.4,ratio:0.4,caption:180}],'list',364,1,0,0).boxes.get('1')
+  list.ink=feedInk(list,14,40)
+  rig.applyRest(list,false,'#ffffff')
+  close(rig.captionSurface.clipSpec.width,list.ink.metaWidth)
+  assert.deepEqual(Array.from([rig.captionSurface.clipSpec.topLeft,rig.captionSurface.clipSpec.topRight,
+    rig.captionSurface.clipSpec.bottomLeft,rig.captionSurface.clipSpec.bottomRight]),
+    [0,TC.RADIUS_MD,0,TC.RADIUS_MD],'list caption plate keeps its right rounded corners')
+  close(rig.captionSurface.alpha,1)
+})
+
 test('R127 rest cover policies match origin/main 0ca09528 with 1e-3 epsilon and zero-size safety',()=>{
   const {feedModeUsesLetterbox,feedModeIsContain,feedBoxIsContain,modeCoverCorners,modeThumbRadius,modeDetailSourceRadius,FeedPlane}=GalleryFeedPlane
   // WATERFALL_COMPACT: unclamped ratio, always contain=true, NEVER letterboxBackground
@@ -1190,6 +1892,211 @@ test('R127 same-mode pinch column changes keep mixInk active, fields continuous,
     close(rig.cover.clipSpec.width,three.coverWidth)
     close(rig.cover.clipSpec.height,three.coverHeight)
   }
+})
+
+test('waterfall date constraint and End alignment follow the live interpolated slot and clear on reuse',()=>{
+  const {FeedPlane,feedInk,feedInterpolate}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const two=new FeedPlane([{id:'1',source:0.4,ratio:0.5,caption:110}],'waterfall',420,2,0,0).boxes.get('1')
+  const three=new FeedPlane([{id:'1',source:0.4,ratio:0.5,caption:120}],'waterfall',420,3,0,0).boxes.get('1')
+  const twoBase=feedInk(two,0,0),threeBase=feedInk(three,0,0)
+  const twoRight=twoBase.x+twoBase.width,threeRight=threeBase.x+threeBase.width
+  two.ink={...twoBase,date:{x:twoRight-120,y:two.textY,size:12,alpha:1,maxWidth:120}}
+  three.ink={...threeBase,date:{x:threeRight-110,y:three.textY,size:12,alpha:1,maxWidth:110}}
+  // Detached start uses the content-width box ending at the card right edge;
+  // live end uses the rating-to-edge slot ending at the same kind of edge.
+  close(two.ink.date.x+two.ink.date.maxWidth,two.ink.x+two.ink.width)
+  close(three.ink.date.x+three.ink.date.maxWidth,three.ink.x+three.ink.width)
+  const mixedStart=feedInterpolate(two,three,1e-6)
+  const mid=feedInterpolate(two,three,0.5)
+  close(mid.ink.date.x+mid.ink.date.maxWidth,
+    (two.ink.date.x+two.ink.date.maxWidth+three.ink.date.x+three.ink.date.maxWidth)/2)
+  const rig=new FeedCardRig()
+  const writes=[]
+  const attr={
+    translate(){},scale(){},rotate(){},opacity(){},zIndex(){},
+    fontColor(){},fontWeight(){},lineHeight(){},width(){},
+    constraintSize:v=>writes.push(['constraint',v.minWidth,v.maxWidth]),
+    textAlign:v=>writes.push(['align',v]),
+  }
+  rig.arm(mixedStart,three,false,'#ffffff',{},metrics)
+  rig.date.attribute=attr
+  rig.date.initializeModifier(attr)
+  const lastRange=()=>[...writes].reverse().find(w=>w[0]==='constraint')
+  const lastAlign=()=>[...writes].reverse().find(w=>w[0]==='align')
+  assert.ok(lastRange()&&lastAlign(),'frame 0 must write both bounds and alignment')
+  close(lastRange()[1],mixedStart.ink.date.maxWidth)
+  close(lastRange()[2],mixedStart.ink.date.maxWidth)
+  assert.equal(lastAlign()[1],'end')
+  writes.length=0
+  rig.apply(mid)
+  assert.ok(lastRange()&&lastAlign(),'mid frame must write both bounds and alignment')
+  close(lastRange()[1],mid.ink.date.maxWidth,'mid frame keeps minWidth in sync, not just maxWidth')
+  close(lastRange()[2],mid.ink.date.maxWidth)
+  assert.equal(lastAlign()[1],'end')
+  writes.length=0
+  rig.date.applyNormalAttribute(attr)
+  assert.ok(lastRange()&&lastAlign(),'normal attribute reapply must preserve the live range')
+  close(lastRange()[1],mid.ink.date.maxWidth)
+  assert.equal(lastAlign()[1],'end')
+  rig.reset(three)
+  assert.equal(rig.date.hasRange,false)
+  assert.equal(rig.date.hasAlign,false)
+  assert.equal(rig.date.hasMaxW,false)
+
+  // Reusing the same date updater for a non-waterfall flight must explicitly
+  // switch back to the unconstrained Start pose, not retain minWidth/End.
+  const grid=new FeedPlane([{id:'1',source:0.4,ratio:0.5,caption:66}],'grid',420,2,0,0).boxes.get('1')
+  const list=new FeedPlane([{id:'1',source:0.4,ratio:0.5,caption:180}],'list',420,1,0,0).boxes.get('1')
+  grid.ink={...feedInk(grid,0,0),date:{x:grid.textX+8,y:grid.textY+40,size:12,alpha:1}}
+  list.ink={...feedInk(list,0,0),date:{x:list.textX+8,y:list.textY+20,size:12,alpha:1}}
+  writes.length=0
+  rig.arm(grid,list,false,'#ffffff',{},metrics)
+  rig.date.attribute=attr
+  rig.date.initializeModifier(attr)
+  rig.apply(feedInterpolate(grid,list,0.5))
+  assert.ok(lastRange()&&lastAlign())
+  assert.equal(lastRange()[1],0,'non-waterfall minWidth clears the old slot')
+  assert.equal(lastRange()[2],10000,'non-waterfall maxWidth matches the prior grid/list pose')
+  assert.equal(lastAlign()[1],'start','non-waterfall alignment clears End')
+})
+
+test('R135 coverWall caption fields stay attached to the moving card instead of jumping to their future row',()=>{
+  const {FeedPlane,feedInk,feedInterpolate}=GalleryFeedPlane
+  const near=(a,b)=>assert.ok(Math.abs(a-b)<1e-3,a+' vs '+b)
+  const wall=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:0}],'coverWall',364,2,0,0).boxes.get('1')
+  const list=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:204}],'list',364,1,0,0).boxes.get('1')
+  wall.ink=feedInk(wall,14,40)
+  list.ink={
+    ...feedInk(list,14,40),
+    date:{x:250,y:40,size:12,alpha:1},
+    rating:{x:180,y:70,size:16,alpha:1},
+    author:{x:180,y:96,size:12,alpha:1},
+    category:{x:180,y:118,size:12,alpha:1},
+  }
+  const first=feedInterpolate(wall,list,1e-6).ink
+  const mid=feedInterpolate(wall,list,0.5).ink
+  const last=feedInterpolate(wall,list,1-1e-6).ink
+  const wm=wall.ink
+  const lm=list.ink
+  const dx=lm.x-lm.metaX
+  const dy=lm.y-lm.metaY
+  const fdx=lm.date.x-lm.metaX
+  const fdy=lm.date.y-lm.metaY
+  near(first.x,wm.metaX+dx)
+  near(first.y,wm.metaY+dy)
+  near(first.date.x,wm.metaX+fdx)
+  near(first.date.y,wm.metaY+fdy)
+  assert.ok(first.alpha<1e-3&&first.date.alpha<1e-3)
+  near(mid.x,(wm.metaX+dx+lm.x)/2)
+  near(mid.date.x,(wm.metaX+fdx+lm.date.x)/2)
+  near(mid.date.y,(wm.metaY+fdy+lm.date.y)/2)
+  near(last.x,lm.x)
+  near(last.date.x,lm.date.x)
+  near(last.date.y,lm.date.y)
+  assert.ok(last.alpha>0.999&&last.date.alpha>0.999)
+  // Keep per-field offsets stable relative to the shared meta origin at every step.
+  for(const ink of [first,mid,last]){
+    near(ink.date.x-ink.metaX,lm.date.x-lm.metaX)
+    near(ink.date.y-ink.metaY,lm.date.y-lm.metaY)
+    near(ink.rating.x-ink.metaX,lm.rating.x-lm.metaX)
+    near(ink.author.x-ink.metaX,lm.author.x-lm.metaX)
+    assert.ok(ink.tags===undefined)
+  }
+  const back0=feedInterpolate(list,wall,1e-6).ink
+  const backMid=feedInterpolate(list,wall,0.5).ink
+  const back1=feedInterpolate(list,wall,1-1e-6).ink
+  near(back0.x,lm.x)
+  near(backMid.x,(lm.x+wm.metaX+dx)/2)
+  near(back1.x,wm.metaX+dx)
+  near(back1.date.x,wm.metaX+fdx)
+  near(back1.date.y,wm.metaY+fdy)
+  assert.ok(back0.alpha>0.999&&back0.date.alpha>0.999)
+  assert.ok(back1.alpha<1e-3&&back1.date.alpha<1e-3)
+  // Canvas measureInk sets the real list surfaceHeight from the measured caption
+  // (max with coverHeight). The empty wall end has no surfaceHeight; its generic
+  // fallback is box.height - metaY (0 for the wall box), never the visible end's
+  // terminal height. Verify the shared interpolation at real high/short rows,
+  // both directions and from an interrupted mid-flight pose.
+  for(const captionHeight of [120,480]){
+    const hWall=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:0}],'coverWall',364,2,0,0).boxes.get('1')
+    const hList=new FeedPlane([{id:'1',source:0.7,ratio:0.7,caption:captionHeight}],'list',364,1,0,0).boxes.get('1')
+    hWall.ink=feedInk(hWall,14,40)
+    hList.ink={...feedInk(hList,14,40),surfaceHeight:Math.max(captionHeight,hList.coverHeight)}
+    const H=hList.ink.surfaceHeight
+    const wallMeta=hWall.ink.metaY
+    const listMeta=hList.ink.metaY
+    const f0=feedInterpolate(hWall,hList,1e-6).ink
+    const fm=feedInterpolate(hWall,hList,0.5).ink
+    const f1=feedInterpolate(hWall,hList,1-1e-6).ink
+    const nearH=(a,b,msg)=>assert.ok(Math.abs(a-b)<0.05,msg+' '+a+' vs '+b)
+    nearH(f0.surfaceHeight,H*1e-6,'short/tall forward first surfaceHeight starts at empty wall baseline')
+    nearH(fm.surfaceHeight,H*0.5,'forward mid surfaceHeight follows row height')
+    nearH(f1.surfaceHeight,H*(1-1e-6),'forward last surfaceHeight reaches list terminal')
+    assert.ok(f0.surfaceHeight<1,'forward first frame does not use terminal caption plate')
+    nearH(f0.metaY,wallMeta,'forward first metaY anchored at wall')
+    nearH(fm.metaY,(wallMeta+listMeta)/2,'forward mid metaY')
+    nearH(f1.metaY,listMeta,'forward last metaY')
+    const b0=feedInterpolate(hList,hWall,1e-6).ink
+    const bm=feedInterpolate(hList,hWall,0.5).ink
+    const b1=feedInterpolate(hList,hWall,1-1e-6).ink
+    nearH(b0.surfaceHeight,H,'reverse first surfaceHeight stays at list terminal')
+    nearH(bm.surfaceHeight,H*0.5,'reverse mid surfaceHeight')
+    nearH(b1.surfaceHeight,H*1e-6,'reverse last surfaceHeight returns to empty wall baseline')
+    assert.ok(b1.surfaceHeight<1,'reverse last frame does not keep terminal caption plate')
+    // Interrupting mid-flight must start from the currently painted height, not reset.
+    const midBox=feedInterpolate(hWall,hList,0.4)
+    const toWall=feedInterpolate(midBox,hWall,0.5).ink
+    const toList=feedInterpolate(midBox,hList,0.5).ink
+    nearH(toWall.surfaceHeight,H*0.2,'interrupted reverse starts from painted 0.4H and moves toward wall')
+    nearH(toList.surfaceHeight,H*0.7,'interrupted continuation starts from painted 0.4H toward list')
+    assert.ok(toWall.surfaceHeight>0.1&&toWall.surfaceHeight<H,'reverse interruption retains partial background')
+    assert.ok(toList.surfaceHeight>H*0.4&&toList.surfaceHeight<H,'list interruption retains partial background')
+  }
+})
+
+test('grid to waterfall single-sided value follows flight opacity while parent-faded star and tags do not double fade',()=>{
+  const {FeedPlane,feedInk,feedInterpolate}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const grid=new FeedPlane([{id:'1',source:0.5,ratio:0.5,caption:66}],'grid',420,2,0,0).boxes.get('1')
+  const wf=new FeedPlane([{id:'1',source:0.5,ratio:0.5,caption:110}],'waterfall',420,2,0,0).boxes.get('1')
+  const gi=feedInk(grid,0,0),wi=feedInk(wf,0,0)
+  grid.ink={...gi,date:{x:gi.x+8,y:gi.y,size:12,alpha:1}}
+  wf.ink={...wi,date:{x:wi.x+8,y:wi.y,size:12,alpha:1},
+    rating:{x:wi.x,y:wi.y+14,size:12,alpha:1},
+    value:{x:wi.x+18,y:wi.y+14,size:12,alpha:1},
+    tags:[{x:wi.x,y:wi.y+30,size:10,alpha:1}],
+    note:{x:wi.x,y:wi.y+44,size:10,alpha:1}}
+  const rig=new FeedCardRig()
+  rig.arm(grid,wf,false,'#ffffff',{},metrics)
+  const first=feedInterpolate(grid,wf,1e-6)
+  rig.apply(first)
+  assert.ok(rig.value.alpha<1e-3,'first frame value is not already opaque: '+rig.value.alpha)
+  close(rig.value.alpha,1e-6)
+  close(rig.tags[0].alpha,1e-6)
+  close(rig.note.alpha,1e-6)
+  const mid=feedInterpolate(grid,wf,0.5)
+  rig.apply(mid)
+  close(rig.value.alpha,0.5,'mid value follows the shared flight progress')
+  close(rig.ratingRegular.alpha,mid.ink.regular,'star fades once through regular, not regular * mixed alpha')
+  close(rig.tags[0].alpha,mid.ink.regular,'tags fade once on the real caption node')
+  close(rig.note.alpha,mid.ink.regular,'note fades once on the real caption node')
+  close(rig.staticCaption.alpha,1,'real caption wrapper does not multiply node opacity')
+  const back=feedInterpolate(mid,grid,0.5)
+  rig.apply(back)
+  close(rig.value.alpha,0.25,'in-flight reverse value continues from the painted alpha')
+  close(rig.ratingRegular.alpha,back.ink.regular,'reverse star still fades once through regular')
+  close(rig.tags[0].alpha,back.ink.regular)
+  close(rig.note.alpha,back.ink.regular)
+  close(rig.staticCaption.alpha,1)
+  const end=feedInterpolate(mid,grid,1-1e-6)
+  rig.apply(end)
+  assert.ok(rig.value.alpha<1e-3,'reverse value reaches zero before rest instead of popping: '+rig.value.alpha)
+  assert.ok(rig.ratingRegular.alpha<1e-3)
+  rig.apply(feedInterpolate(grid,wf,1-1e-6))
+  assert.ok(rig.value.alpha>0.999,'forward value reaches opaque at the waterfall end')
 })
 
 test('R127 static contracts prevent clipShape/padding/letterbox/pinch regressions',()=>{
@@ -1502,89 +2409,35 @@ test('a caption or gutter under the focus cannot move an unchanged plane',()=>{
   }
 })
 
-test('adaptive list reserves the full caption before settling and during a fling',async()=>{
-  const {c,feed,list,runtime,step,settle}=fixture('list')
-  // 201 Non-H R134p, layout_cand_list: four consecutive measured captions.
-  // 4426022 has a 154px title and 360px of chips in a 1192px wide card.
-  const heights=new Map([['4426134',560],['4426116',648],['4426022',828],['4425755',648]])
-  feed.replace([...heights.keys()].map(gid=>({gid,title:()=>'',simpleTags:[],favNote:''})))
-  c.scrollY=runtime.y=0
-  c.reloaded()
-  runtime.natural=(input,bounds)=>{
-    assert.equal(input.mode,'list')
-    close(bounds.minSize.width,1192*2/3)
-    return {width:bounds.minSize.width,height:heights.get(input.gallery.gid)}
-  }
-  const tall=()=>c.plane.boxes.get('4426022')
-  const check=(height)=>{
-    close(tall().height*3.5,height)
-    close(tall().coverHeight*3.5,height)
-    close((c.plane.boxes.get('4425755').y-tall().y)*3.5,height+28)
-  }
-  check(714)
-  list.fixedHeight=false
-  c.changed()
-  const row=c.cells.find(v=>v.id==='4426022')
-  assert.ok(row.rig.maxCoverH*3.5>=828-1e-6,'cover reserve at launch: '+row.rig.maxCoverH*3.5)
-  step()
-  check(828)
+test('old disabled fixed-height preference remains stored and leaves list at 204vp', async () => {
+  const {c, list, runtime, settle} = fixture('list')
+  const oldKey = 'layout.fixedHeightOfListItems'
+  const preferences = new Map([[oldKey, false], ['mode', 'list']])
+  const reads = []
+  const writes = []
+  const {ListModeSettings} = module('settings/ListModeSettings', {
+    ListModeState: {...ListModeState, connectListMode: () => list},
+    StorageKeys: {StorageKeys: {STORE_SETTINGS: 'settings', LIST_MODE: 'mode', LIST_ITEM_FIXED_HEIGHT: oldKey}},
+    TestLayoutIsolation: {TestLayoutIsolation: {getString: () => undefined, getNumber: () => undefined}},
+    '@kit.ArkData': {preferences: {getPreferences: async () => ({
+      getSync(key, fallback) { reads.push(key); return preferences.get(key) ?? fallback },
+      putSync(key, value) { writes.push(key); preferences.set(key, value) },
+    })}},
+  })
+  await ListModeSettings.restore({})
+  assert.ok(!reads.includes(oldKey))
+  assert.deepEqual(writes, [])
+  assert.equal(preferences.get(oldKey), false)
+  runtime.natural = (_input, bounds) => ({width: bounds.minSize.width, height: 1008})
+  c.resize(712, 650)
   settle()
-  const writes=[]
-  c.scroller.scrollTo=o=>writes.push(o.yOffset)
-  c.scrolling=true
-  for(const h of [648,828]){
-    heights.set('4426022',h)
-    c.recordLive(row.measureKey,h/3.5)
-    await Promise.resolve()
-    check(h)
-    close(row.box.height*3.5,h)
+  assert.equal(c.columns, 2)
+  for (const cell of c.cells) {
+    close(cell.box.height, 204)
+    close(cell.box.coverHeight, 204)
   }
-  c.scrollStopped()
-  await Promise.resolve()
-  check(828)
-  assert.deepEqual(writes,[])
-  // A page append can make the row visible before any live callback.
-  const rows=[...feed.rows.values()]
-  feed.replace([])
-  c.reloaded()
-  feed.replace(rows.slice(0,2))
-  c.reloaded()
-  c.scrolling=true
-  feed.replace(rows)
-  c.reloaded()
-  check(828)
-  close(c.plane.boxes.get('4426134').height*3.5,560)
-  c.scrollStopped()
-  assert.deepEqual(writes,[])
-  // On 201 the live Row of a prefetched item reported the parent's
-  // 560px ceiling, even with its footer 420px below the card (4429116).
-  feed.replace([])
-  c.reloaded()
-  c.viewportHeight=1450/3.5
-  heights.set('4429116',1008)
-  feed.replace([...rows.slice(0,2),{...rows[2],gid:'4429116'},rows[3]])
-  c.reloaded()
-  settle()
-  const prefetched=c.cells.find(v=>v.id==='4429116')
-  assert.ok(prefetched.box.y>c.viewportHeight)
-  c.scrolling=true
-  c.recordLive(prefetched.measureKey,159.89268275669642)
-  await Promise.resolve()
-  close(prefetched.box.height*3.5,1008)
-  close((c.plane.boxes.get('4425755').y-prefetched.box.y)*3.5,1036)
-  // A delayed, pixel-rounded callback from the old parent must not shrink it.
-  c.recordLive(prefetched.measureKey,559/3.5)
-  await Promise.resolve()
-  close(prefetched.box.height*3.5,1008)
-  // Same id and same constrained height after the tag text changes.
-  feed.rows.get('4429116').simpleTags=[{text:'LoveLive!Days'}]
-  heights.set('4429116',828)
-  c.recordLive(prefetched.measureKey,1008/3.5)
-  await Promise.resolve()
-  close(prefetched.box.height*3.5,828)
-  assert.deepEqual(writes,[])
-  c.scrollStopped()
 })
+
 
 test('fling maintains native ownership through caption batches and a page append',async()=>{
   const {c,runtime,feed,settle}=fixture('waterfall')
@@ -1654,4 +2507,445 @@ test('reversing after a fling releases distant cards without losing either visib
     step()
   }
   settle()
+})
+
+test('deferred rig reset flushes neutral render attributes instead of dropping them',()=>{
+  const calls=[]
+  const attr={
+    width(){},height(){},
+    translate:v=>calls.push(['translate',v.x,v.y]),
+    scale:v=>calls.push(['scale',v.x,v.y]),
+    rotate:v=>calls.push(['rotate',v.angle]),
+    opacity:v=>calls.push(['opacity',v]),
+    zIndex:v=>calls.push(['z',v]),
+    backgroundColor(){},
+    clipShape:v=>calls.push(['clip',v]),
+  }
+  const cu=new GalleryFeedMotionRig.FeedCommonUpdater()
+  cu.attribute=attr
+  cu.initializeModifier(attr)
+  cu.setTranslate(12,34)
+  cu.setScale(2,1.5)
+  cu.setRotate(10)
+  cu.setOpacity(0.4)
+  cu.setZIndex(3)
+  cu.setClipRect({width:10,height:10,topLeft:0,topRight:0,bottomLeft:0,bottomRight:0})
+  calls.length=0
+  cu.setDeferred(true)
+  cu.reset(false)
+  cu.setDeferred(false)
+  cu.flushNow()
+  const by={}
+  for(const c of calls) by[c[0]]=c
+  assert.deepEqual(by.translate,['translate',0,0])
+  assert.deepEqual(by.scale,['scale',1,1])
+  assert.deepEqual(by.rotate,['rotate',0])
+  assert.deepEqual(by.opacity,['opacity',1])
+  assert.deepEqual(by.z,['z',0])
+  assert.deepEqual(by.clip,['clip',undefined])
+
+  const tcall=[]
+  const tattr={
+    translate:v=>tcall.push(['translate',v.x,v.y]),
+    scale:v=>tcall.push(['scale',v.x,v.y]),
+    rotate:v=>tcall.push(['rotate',v.angle]),
+    opacity:v=>tcall.push(['opacity',v]),
+    zIndex:v=>tcall.push(['z',v]),
+    fontColor(){},fontWeight(){},lineHeight(){},width(){},
+  }
+  const tu=new GalleryFeedMotionRig.FeedTextUpdater()
+  tu.attribute=tattr
+  tu.initializeModifier(tattr)
+  tu.setTranslate(8,9)
+  tu.setScale(1.2,1.2)
+  tu.setRotate(6)
+  tu.setOpacity(0.3)
+  tu.setZIndex(2)
+  tcall.length=0
+  tu.setDeferred(true)
+  tu.reset()
+  tu.setDeferred(false)
+  tu.flushNow()
+  const tby={}
+  for(const c of tcall) tby[c[0]]=c
+  assert.deepEqual(tby.translate,['translate',0,0])
+  assert.deepEqual(tby.scale,['scale',1,1])
+  assert.deepEqual(tby.rotate,['rotate',0])
+  assert.deepEqual(tby.opacity,['opacity',1])
+  assert.deepEqual(tby.z,['z',0])
+})
+
+test('inactive reorder leaves ordinary attributes alone and resets the Canvas rig host',()=>{
+  const {GalleryListReorderState}=module('state/GalleryListReorderState',{
+    setTimeout:()=>{},
+    '@kit.ArkUI':{curves:{springMotion:()=>1}},
+    MotionSettings:{connectMotionSettings:()=>({layoutMotion:'staggered'}),appMotion:()=>({duration:v=>v}),
+      MotionPolicy:{delayFor:i=>i*22,totalWindowMs:()=>1120}}
+  })
+  const reorder=new GalleryListReorderState()
+  const pose={x:12,y:34,alpha:0.5}
+  const node={
+    translate:v=>{pose.x=v.x;pose.y=v.y},
+    opacity:a=>pose.alpha=a,
+    responseRegion(){assert.fail('item modifier must preserve the existing touch region')},
+  }
+  reorder.modifierFor('ordinary:1').applyNormalAttribute(node)
+  assert.deepEqual(pose,{x:12,y:34,alpha:0.5})
+
+  const item=reorder.modifierFor('canvas:1')
+  let receipts=0
+  item.onApplied=()=>receipts++
+  const canvas=reorder.canvasItemModifierFor('canvas:1')
+  assert.equal(canvas,item)
+  canvas.applyNormalAttribute(node)
+  assert.deepEqual(pose,{x:0,y:0,alpha:1})
+  assert.equal(receipts,0)
+  reorder.poseFor('canvas:1').active=true
+  canvas.applyNormalAttribute(node)
+  assert.equal(receipts,1)
+})
+
+test('rotation handoff flushes flying hosts back to identity and keeps reorder out of zero-duration transactions',()=>{
+  const {c}=fixture('list')
+  const box=c.plane.boxes.get('4417407')
+  const writes=[]
+  const attr={
+    width(){},height(){},
+    translate:v=>writes.push(['translate',v.x,v.y]),
+    scale(){},rotate(){},
+    opacity:v=>writes.push(['opacity',v]),
+    zIndex(){},backgroundColor(){},
+    clipShape:v=>writes.push(['clip',v?.opts?.width,v?.opts?.height]),
+  }
+  const rig=new GalleryFeedMotionRig.FeedCardRig()
+  rig.host.attribute=attr; rig.host.initializeModifier(attr)
+  rig.captionSurface.attribute=attr; rig.captionSurface.initializeModifier(attr)
+  rig.host.setBase(4,10); rig.host.setTranslate(30,50)
+  rig.captionSurface.setClipRect({width:5,height:5,topLeft:0,topRight:0,bottomLeft:0,bottomRight:0})
+  rig.captionSurface.setOpacity(0.4)
+  writes.length=0
+  rig.deferAttributeWrites(true)
+  rig.reset(box)
+  assert.deepEqual(writes,[],'deferred reset must not write the old layout')
+  rig.deferAttributeWrites(false)
+  rig.flushDeferredAttributes()
+  assert.ok(writes.some(w=>w[0]==='translate' && w[1]===0 && w[2]===0))
+  assert.ok(writes.some(w=>w[0]==='opacity' && w[1]===1))
+  assert.ok(writes.some(w=>w[0]==='clip' && w[1]>0))
+
+  // Release the real Canvas cell on a system handoff to a captionless wall.
+  const cell=c.cells.find(cell=>cell.id==='4417407')
+  const wallBox={...box,mode:'coverWall'}
+  const fieldWrites=[]
+  const fieldNode={...attr,translate:v=>fieldWrites.push(['translate',v.x,v.y]),
+    opacity:v=>fieldWrites.push(['opacity',v])}
+  rig.arm(box,wallBox,false,'#ffffff',{}, {})
+  const outgoing=[rig.title,rig.date,rig.staticCaption]
+  for(const field of outgoing){
+    field.attribute=fieldNode
+    field.initializeModifier(fieldNode)
+    field.setTranslate(18,29)
+    field.setOpacity(0.924)
+  }
+  fieldWrites.length=0
+  cell.rig=rig
+  cell.holdHeading=true
+  c.releaseCell(cell,wallBox,true)
+  rig.flushDeferredAttributes()
+  assert.deepEqual(fieldWrites,[])
+  for(const field of outgoing) assert.equal(field.alpha,0.924)
+  assert.notEqual(rig.title,outgoing[0])
+  assert.notEqual(rig.date,outgoing[1])
+  const freshRig=new GalleryFeedMotionRig.FeedCardRig()
+  freshRig.arm(wallBox,box,false,'#ffffff',{}, {})
+  rig.arm(wallBox,box,false,'#ffffff',{}, {})
+  for(const key of ['title','date']){
+    assert.equal(rig[key].alpha,freshRig[key].alpha)
+    assert.equal(rig[key].baseX,freshRig[key].baseX)
+    assert.equal(rig[key].baseY,freshRig[key].baseY)
+  }
+  assert.deepEqual(fieldWrites,[],'reverse flight must not write through retired caption nodes')
+
+  const fixture2=fixture('grid')
+  const c2=fixture2.c, feed2=fixture2.feed
+  let version=0
+  c2.populationVersion=()=>version
+  let prepared=0
+  c2.reorder.prepare=()=>{prepared++;return ()=>{}}
+  c2.reorder.restoreDeparture=()=>{}
+  const context=c2.getUIContext()
+  const durations=[]
+  c2.getUIContext=()=>({...context,animateTo:({duration},apply)=>{durations.push(duration);apply()}})
+  const rows=[...feed2.rows.values()]
+  const a=rows[100], b=rows[101]
+  rows[100]=b; rows[101]=a
+  feed2.replace(rows)
+  version=1
+  const w2=c2.viewportWidth,h2=c2.viewportHeight
+  c2.surfaceSized(h2,w2)
+  assert.ok(prepared>0)
+  assert.deepEqual(durations,[])
+})
+
+test('real field rig keeps split title runs and cross-mode single-sided fields continuous through reversal',()=>{
+  const {FeedPlane,feedInk,feedInterpolate}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const grid=new FeedPlane([{id:'1',source:0.5,ratio:0.5,caption:66}],'grid',420,2,0,0).boxes.get('1')
+  const wf=new FeedPlane([{id:'1',source:0.5,ratio:0.5,caption:110}],'waterfall',420,2,0,0).boxes.get('1')
+  grid.ink={...feedInk(grid,0,0),runs:[{value:'Alpha',x:0,y:0,alpha:1},{value:'Beta',x:18,y:0,alpha:1}]}
+  wf.ink={...feedInk(wf,0,0),runs:[{value:'Alpha',x:0,y:0,alpha:1},{value:'Beta',x:24,y:0,alpha:1}]}
+  const rig=new FeedCardRig()
+  rig.arm(grid,wf,false,'#ffffff',{},metrics)
+  assert.deepEqual(rig.titleRunTexts,['Alpha','Beta'])
+  assert.equal(rig.titleRuns.length,2)
+  close(rig.titleRuns[0].baseX,wf.ink.x+wf.ink.runs[0].x)
+  const writes=[]
+  const attr={
+    translate:p=>writes.push(['translate',p.x,p.y]),scale:p=>writes.push(['scale',p.x,p.y]),
+    opacity:a=>writes.push(['opacity',a]),fontColor(){},fontWeight(){},lineHeight(){},width(){},
+    constraintSize(){},textAlign(){},zIndex(){},
+  }
+  rig.titleRuns[0].attribute=attr
+  rig.titleRuns[0].initializeModifier(attr)
+  writes.length=0
+  const mid=feedInterpolate(grid,wf,0.5)
+  mid.ink.runs=[{value:'Alpha',x:0,y:0,alpha:1},{value:'Beta',x:21,y:0,alpha:1}]
+  rig.apply(mid)
+  assert.equal(rig.title.alpha,0,'single layout title hides only while real split title runs are visible')
+  assert.ok(rig.titleRuns[0].alpha>0.99)
+  const expected=(mid.x+mid.ink.runs[0].x)-rig.titleRuns[0].baseX-(mid.ink.metaX-rig.fieldBaseMetaX)
+  close(writes.filter(w=>w[0]==='translate').at(-1)[1],expected)
+  rig.arm(mid,grid,false,'#ffffff',{},metrics)
+  assert.deepEqual(rig.titleRunTexts,['Alpha','Beta'],'a reversal keeps the split run text identity')
+  rig.apply(feedInterpolate(mid,grid,0.5))
+  assert.equal(rig.title.alpha,0,'reverse split runs also own the visible title')
+
+  const list=new FeedPlane([{id:'2',source:0.5,ratio:1,caption:140}],'list',420,1,0,0).boxes.get('2')
+  const simple=new FeedPlane([{id:'2',source:0.5,ratio:1,caption:0}],'simpleList',420,1,0,0).boxes.get('2')
+  const li=feedInk(list,0,0),si=feedInk(simple,0,0)
+  list.ink={...li,date:{x:li.x+8,y:li.y,size:12,alpha:1},
+    author:{x:li.x,y:li.y+24,size:12,alpha:1},
+    note:{x:li.x,y:li.y+40,size:12,alpha:1},
+    tags:[{x:li.x,y:li.y+56,size:12,alpha:1}],
+    rating:{x:li.x,y:li.y+74,size:16,alpha:1},
+    favorite:{x:li.x+150,y:li.y+74,size:12,alpha:1},
+    category:{x:li.x,y:li.y+92,size:12,alpha:1}}
+  simple.ink={...si,date:{x:si.x+8,y:si.y,size:12,alpha:1},
+    author:{x:si.x,y:si.y+20,size:12,alpha:1},
+    rating:{x:si.x,y:si.y+42,size:12,alpha:1},
+    value:{x:si.x+70,y:si.y+42,size:12,alpha:1},
+    favorite:{x:si.x+150,y:si.y+42,size:12,alpha:1},
+    language:{x:si.x+170,y:si.y+42,size:12,alpha:1},
+    pages:{x:si.x+210,y:si.y+42,size:12,alpha:1},
+    category:{x:si.x,y:si.y+62,size:12,alpha:1}}
+  const cross=new FeedCardRig()
+  cross.arm(list,simple,false,'#ffffff',{},metrics)
+  assert.equal(cross.hasNote,true)
+  assert.equal(cross.hasTags,true)
+  assert.equal(cross.hasAuthor,true)
+  assert.equal(cross.hasValue,true)
+  assert.equal(cross.hasPages,true)
+  assert.equal(cross.hasFavorite,true)
+  assert.equal(cross.hasRatingRow,true)
+  const half=feedInterpolate(list,simple,0.5)
+  cross.apply(half)
+  assert.ok(cross.note.alpha>0&&cross.note.alpha<1,'one-sided note fades across the cross-mode flight')
+  assert.ok(cross.value.alpha>0&&cross.value.alpha<1,'one-sided destination value fades in')
+  assert.ok(cross.tags[0].alpha>0,'one-sided source tags stay mounted and fade')
+  cross.arm(half,list,false,'#ffffff',{},metrics)
+  assert.equal(cross.hasValue,true,'mid-flight reversal keeps the one-sided value identity')
+  assert.equal(cross.hasPages,true)
+  cross.apply(feedInterpolate(half,list,0.5))
+  assert.ok(cross.value.alpha>0,'reversal keeps the destination value node on its own path')
+})
+
+test('rig extra field ownership matches every real caption component and fills waterfall-grid omissions once',()=>{
+  const {FeedPlane,feedInk}=GalleryFeedPlane
+  const {FeedCardRig}=GalleryFeedMotionRig
+  const {feedRigNeedsExtra,feedRigNeedsCategoryExtra}=GalleryFeedCard
+  const fields=['title','tags','note','star','value','ratingRow','author','favorite','language','pages','category']
+  const expected={
+    list:['star','value'],
+    simpleList:['tags','note','star'],
+    waterfall:['ratingRow','author','favorite','language','pages','category'],
+    grid:['tags','note','star','value','ratingRow','author','favorite','language','pages','category'],
+  }
+  for(const [owner,owned] of Object.entries(expected)){
+    for(const field of fields){
+      assert.equal(feedRigNeedsExtra(owner,field),owned.includes(field),
+        owner+' extra ownership for '+field)
+    }
+  }
+  assert.equal(feedRigNeedsExtra('coverWall','note'),false)
+  assert.equal(feedRigNeedsCategoryExtra('grid','',''),false)
+  assert.equal(feedRigNeedsCategoryExtra('grid','today',''),true)
+  assert.equal(feedRigNeedsCategoryExtra('grid','','12'),true)
+  assert.equal(feedRigNeedsCategoryExtra('waterfall','today',''),true)
+  assert.equal(feedRigNeedsCategoryExtra('waterfall','',''),false)
+  assert.equal(feedRigNeedsCategoryExtra('list','today','12'),false)
+
+  const metrics={categoryWidth:36,categoryHeight:14,pagesWidth:24,pagesHeight:12}
+  const rawGrid=()=>{
+    const b=new FeedPlane([{id:'x',source:0.5,ratio:0.5,caption:66}],'grid',420,2,0,0).boxes.get('x')
+    const i=feedInk(b,0,0)
+    b.ink={...i,date:{x:i.x+8,y:i.y,size:12,alpha:1}}
+    return b
+  }
+  const wfNoTags=()=>{
+    const b=new FeedPlane([{id:'x',source:0.5,ratio:0.5,caption:110}],'waterfall',420,2,0,0).boxes.get('x')
+    const i=feedInk(b,0,0)
+    b.ink={...i,regular:1,
+      note:{x:i.x,y:i.y+30,size:12,alpha:1},
+      rating:{x:i.x,y:i.y+54,size:12,alpha:1},
+      value:{x:i.x+20,y:i.y+54,size:12,alpha:1}}
+    return b
+  }
+  const listNoTags=()=>{
+    const b=new FeedPlane([{id:'x',source:0.5,ratio:1,caption:140}],'list',420,1,0,0).boxes.get('x')
+    const i=feedInk(b,0,0)
+    b.ink={...i,note:{x:i.x,y:i.y+30,size:12,alpha:1}}
+    return b
+  }
+  const rigA=new FeedCardRig()
+  rigA.arm(wfNoTags(),rawGrid(),false,'#ffffff',{},metrics)
+  assert.equal(rigA.tagLayoutMode,'grid','tagless waterfall to grid uses the grid component as owner')
+  assert.equal(rigA.hasNote,true)
+  assert.equal(rigA.hasStar,true)
+  assert.equal(feedRigNeedsExtra(rigA.tagLayoutMode,'note'),true,'grid owner must render the waterfall note')
+  assert.equal(feedRigNeedsExtra(rigA.tagLayoutMode,'star'),true,'grid owner must render the waterfall single star')
+
+  const rigB=new FeedCardRig()
+  rigB.arm(listNoTags(),rawGrid(),false,'#ffffff',{},metrics)
+  assert.equal(rigB.tagLayoutMode,'grid','tagless list to grid uses the grid component as owner')
+  assert.equal(rigB.hasNote,true)
+  assert.equal(feedRigNeedsExtra(rigB.tagLayoutMode,'note'),true,'grid owner must render the list note')
+
+  const rigC=new FeedCardRig()
+  rigC.arm(rawGrid(),wfNoTags(),false,'#ffffff',{},metrics)
+  assert.equal(rigC.tagLayoutMode,'waterfall')
+  assert.equal(rigC.hasNote,true)
+  assert.equal(rigC.hasStar,true)
+  assert.equal(feedRigNeedsExtra(rigC.tagLayoutMode,'note'),false,'waterfall native note stays single')
+  assert.equal(feedRigNeedsExtra(rigC.tagLayoutMode,'star'),false,'waterfall native star stays single')
+
+  const tagged=new FeedPlane([{id:'x',source:0.5,ratio:0.5,caption:110}],'waterfall',420,2,0,0).boxes.get('x')
+  const ti=feedInk(tagged,0,0)
+  tagged.ink={...ti,tags:[{x:ti.x,y:ti.y+30,size:12,alpha:1}]}
+  const rigD=new FeedCardRig()
+  rigD.arm(tagged,rawGrid(),false,'#ffffff',{},metrics)
+  assert.equal(rigD.tagLayoutMode,'waterfall','waterfall tags keep the real waterfall owner')
+  assert.equal(rigD.hasTags,true)
+  assert.equal(feedRigNeedsExtra(rigD.tagLayoutMode,'tags'),false,'tagged waterfall keeps one native tag owner')
+})
+
+test('banner grids split at pane thresholds and keep fixed rows and a partial tail', () => {
+  const { FeedPlane, feedRowColumnCount } = GalleryFeedPlane
+  for (const [width, columns] of [[364, 1], [671.99, 1], [672, 2], [1600 / 2.375, 2], [999.99, 2], [1000, 3], [2560 / 2.375, 3]]) {
+    assert.equal(feedRowColumnCount(width), columns)
+    for (const mode of ['list', 'simpleList']) {
+      const works = [204, 250, 170, 310, 180].map((caption, index) =>
+        ({ id: String(index), source: 0.7, ratio: 0.7, caption }))
+      const plane = new FeedPlane(works, mode, width, columns, 20, 10)
+      const boxes = [...plane.boxes.values()]
+      const gap = mode === 'list' ? 8 : 0
+      const cardWidth = (width - 24 - (columns - 1) * 8) / columns
+      let y = 20 + gap
+      for (let start = 0; start < boxes.length; start += columns) {
+        const row = boxes.slice(start, start + columns)
+        row.forEach((box, lane) => {
+          close(box.x, 12 + lane * (cardWidth + 8))
+          close(box.y, y)
+          close(box.width, cardWidth)
+          close(box.height, mode === 'list' ? 204 : 118.5)
+          if (mode === 'list') close(box.coverHeight, 204)
+        })
+        y += Math.max(...row.map(box => box.height)) + gap
+      }
+      close(plane.footer, y)
+      const paged = new FeedPlane([...works, { ...works[0], id: 'next' }], mode, width, columns, 20, 10)
+      for (const id of plane.order) assert.deepEqual(paged.boxes.get(id), plane.boxes.get(id))
+      if (mode === 'list' && columns === 2) {
+        assert.deepEqual([...plane.window(boxes[0].y + 200, 3)].sort(), ['0', '1'])
+        assert.deepEqual([...plane.window(boxes[0].y + 204, 4)], [])
+      }
+    }
+  }
+})
+
+
+test('banner rotation keeps the reading work and split pane uses its measured width', () => {
+  for (const mode of ['list', 'simpleList']) {
+    const { c, settle } = fixture(mode)
+    settle()
+    const original = c.center()
+    const w = c.viewportWidth
+    const h = c.viewportHeight
+    const cell = c.cells.find(cell => cell.id === original.id)
+    for (const [width, height, count] of [[h, w, 2], [w, h, 1]]) {
+      c.surfaceSized(width, height)
+      settle()
+      assert.equal(c.columns, count)
+      assert.equal(c.cells.find(row => row.id === original.id), cell)
+      const box = c.plane.boxes.get(original.id)
+      close(box.y + box.insetY + box.coverHeight * original.fraction - c.scrollY, original.y * height / h)
+    }
+    c.surfaceSized(671, 650)
+    c.layout.mainWindowWidthPx = 3720
+    c.windowResized()
+    assert.equal(c.columns, 1)
+    c.surfaceSized(672, 650)
+    assert.equal(c.columns, 2)
+    c.beginPinch(200, 200)
+    c.updatePinch(2)
+    assert.equal(c.columns, 2)
+  }
+})
+
+test('scrolling into new fixed banner rows keeps the menu flight and native offset', () => {
+  const {c, feed, list, runtime, step, settle} = fixture('waterfall')
+  c.resize(712, 650)
+  settle()
+  const tall = '300'
+  const short = '301'
+  runtime.natural = (input, bounds) => ({width: bounds.minSize.width,
+    height: input.gallery.gid === tall ? 1050 : 700})
+  const ticks = []
+  c.reorder.feedTick = (_scope, _at, _revision, elapsed) => ticks.push(elapsed)
+  feed.mode = 'list'
+  c.changed()
+  step()
+  step()
+  assert.equal(c.moving, true)
+  const lastElapsed = ticks.at(-1)
+  const revision = c.revision
+  const animate = c.retarget
+  const initialCount = c.cells.length
+  assert.ok(!c.cells.some(cell => cell.id === tall || cell.id === short))
+  const initialTop = c.plane.boxes.get(tall).y
+  c.scrolling = true
+  runtime.y = initialTop - 40
+  let scrollWrites = 0
+  c.scroller.scrollTo = () => { scrollWrites++ }
+  c.scroll(0)
+  assert.equal(c.moving, true)
+  assert.equal(c.revision, revision)
+  assert.equal(c.retarget, animate)
+  assert.equal(scrollWrites, 0)
+  const first = c.cells.find(cell => cell.id === tall)
+  const second = c.cells.find(cell => cell.id === short)
+  const next = c.cells.find(cell => cell.id === '302')
+  assert.ok(first && second && next)
+  assert.ok(c.cells.length < initialCount + 40)
+  assert.equal(first.inMotion, false)
+  close(first.box.height, 204)
+  close(second.box.height, 204)
+  close(first.box.y, second.box.y)
+  close(next.box.y, first.box.y + 204 + 8)
+  step()
+  close(ticks.at(-1) - lastElapsed, 16)
+  assert.equal(c.revision, revision)
+  assert.equal(scrollWrites, 0)
+  assert.equal(c.cells.find(cell => cell.id === tall), first)
+  close(first.box.height, 204)
 })

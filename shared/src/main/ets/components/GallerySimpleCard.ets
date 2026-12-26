@@ -6,6 +6,7 @@ import { EhThumbnail } from './EhThumbnail'
 import { RatingStars } from './RatingStars'
 import { connectSearchAction } from '../state/SearchActionState'
 import { connectGalleryListReorder, GalleryListReorderState, ReorderPoseModifier } from '../state/GalleryListReorderState'
+import { FeedFieldRig } from './GalleryFeedMotionRig'
 
 const SIMPLE_THUMB_W: number = ThemeConstants.SIMPLE_THUMB_W
 const SIMPLE_THUMB_H: number = ThemeConstants.SIMPLE_THUMB_H
@@ -47,6 +48,7 @@ export struct GallerySimpleCard {
     return flight.source === id && flight.text !== this.gallery.title() ? '' : id
   }
   @Param reorderKey: string = '';
+  @Param rigFields: FeedFieldRig | undefined = undefined
   private reorder: GalleryListReorderState = connectGalleryListReorder();
 
   private coverReorderModifier(): ReorderPoseModifier {
@@ -64,9 +66,8 @@ export struct GallerySimpleCard {
   @Builder
   private Info() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      // The travelling title and uploader already live in GalleryFeedCard.
-      // The existing flexible space in this fixed-height column keeps both
-      // footer rows bottom-aligned without laying out a second hidden heading.
+      // The real title and uploader stay mounted through flight and handoff;
+      // the flexible space keeps both footer rows bottom-aligned.
       if (!this.headingMoving) {
         Text(this.gallery.title(), { controller: this.headingController })
           .onAppear(() => {
@@ -84,7 +85,7 @@ export struct GallerySimpleCard {
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
-          .attributeModifier(this.titleReorderModifier())
+          .attributeModifier(this.rigFields?.title ?? this.titleReorderModifier())
         // eros_fe's simple item shows the uploader under the title (fills the fixed-height row).
         if (this.gallery.displayUploader().length > 0) {
           Text(this.gallery.displayUploader())
@@ -99,6 +100,7 @@ export struct GallerySimpleCard {
             .onClick(() => {
               connectSearchAction().publishUploader(this.gallery.displayUploader())
             })
+            .attributeModifier(this.rigFields?.author)
         }
       }
       Blank()
@@ -114,16 +116,19 @@ export struct GallerySimpleCard {
             starSize: SIMPLE_STAR_SIZE,
           })
             .id(this.reorderKey ? this.reorderKey + ':rating' : '')
+            .attributeModifier(this.rigFields?.ratingRow)
         }
         Text(this.gallery.ratingFallBack.toFixed(2))
           .id(this.reorderKey ? this.reorderKey + ':value' : '')
           .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.value)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor($r('sys.color.font_tertiary'))
         if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
           SymbolGlyph($r('sys.symbol.heart_fill'))
             .id(this.reorderKey ? this.reorderKey + ':favorite' : '')
             .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+            .attributeModifier(this.rigFields?.favorite)
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontColor([
               this.gallery.favcat.length > 0
@@ -136,6 +141,7 @@ export struct GallerySimpleCard {
           Text(this.gallery.translated)
             .id(this.reorderKey ? this.reorderKey + ':language' : '')
             .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+            .attributeModifier(this.rigFields?.language)
             .fontSize(ThemeConstants.FONT_SIZE_TINY)
             .fontColor($r('sys.color.font_tertiary'))
             .margin({ right: ThemeConstants.SPACE_XS })
@@ -143,6 +149,7 @@ export struct GallerySimpleCard {
         Text(`${this.gallery.fileCount}P`)
           .id(this.reorderKey ? this.reorderKey + ':pages' : '')
           .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.pages)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor($r('sys.color.font_secondary'))
       }
@@ -152,6 +159,7 @@ export struct GallerySimpleCard {
         Text(this.gallery.category)
           .id(this.reorderKey ? this.reorderKey + ':category' : '')
           .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.category)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor(ThemeConstants.TEXT_ON_BRAND)
           .backgroundColor(EhConstants.categoryColor(this.gallery.category))
@@ -174,6 +182,7 @@ export struct GallerySimpleCard {
         Text(this.gallery.postTime)
           .id(this.reorderKey ? this.reorderKey + ':date' : '')
           .visibility(this.headingMoving && this.gallery.postTime.length > 0 ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.date)
           .fontSize(ThemeConstants.FONT_SIZE_TINY)
           .fontColor($r('sys.color.font_tertiary'))
           .decoration({

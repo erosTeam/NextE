@@ -43,6 +43,7 @@ export class ReorderPoseModifier implements AttributeModifier<CommonAttribute> {
 
   // One-shot receipt, deliberately unobserved. A state write is not an attribute application.
   onApplied?: () => void
+  resetsCanvasHost: boolean = false
   private readonly bottomRadius: number
 
   constructor(state: ReorderPoseState, kind: string, baseRadius: number, bottomRadius: number = baseRadius) {
@@ -67,7 +68,15 @@ export class ReorderPoseModifier implements AttributeModifier<CommonAttribute> {
       node.opacity(s.active ? s.alpha : 1)
       return
     }
-    if (!s.active) return
+    if (!s.active) {
+      if (this.resetsCanvasHost) {
+        // Only the Canvas item replaces a rig host on this same node.
+        // Other inactive reorder modifiers leave the node's attributes alone.
+        node.translate({ x: 0, y: 0 })
+        node.opacity(1)
+      }
+      return
+    }
     node.translate({ x: s.x, y: s.y })
     node.opacity(s.alpha)
     if (this.onApplied) {
@@ -210,6 +219,13 @@ export class GalleryListReorderState {
       modifier = new ReorderPoseModifier(this.poseFor(id), feed ? 'feedItem' : 'item', 0)
       this.modifiers.set(key, modifier)
     }
+    return modifier
+  }
+
+  /** Keep the item modifier and its onApplied receipt shared with prepare(). */
+  canvasItemModifierFor(id: string): ReorderPoseModifier {
+    const modifier = this.modifierFor(id)
+    modifier.resetsCanvasHost = true
     return modifier
   }
 

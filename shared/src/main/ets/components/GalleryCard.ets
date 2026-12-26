@@ -1,7 +1,6 @@
-import { FeedInk, CaptionField } from '../state/GalleryFeedPlane'
 import { GalleryHeadingFlight, connectGalleryDetailTransition, GalleryDetailTransitionState } from '../state/GalleryDetailTransitionState'
 import { AttributeUpdater, UIUtils } from '@kit.ArkUI'
-import { FeedTextUpdater } from './GalleryFeedMotionRig'
+import { FeedFieldRig, FeedTextUpdater } from './GalleryFeedMotionRig'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { EhGallery } from '../model/EhGallery'
 import { SimpleTag } from '../model/SimpleTag'
@@ -11,7 +10,6 @@ import { EhThumbnail } from './EhThumbnail'
 import { RatingStars } from './RatingStars'
 import { UserTagStore } from '../state/UserTagStore'
 import { connectUserTagSignal, UserTagSignal } from '../state/UserTagSignal'
-import { connectListMode, ListModeState } from '../state/ListModeState'
 import { connectSearchAction } from '../state/SearchActionState'
 import { connectGalleryListReorder, GalleryListReorderState, ReorderPoseModifier } from '../state/GalleryListReorderState'
 import {
@@ -37,8 +35,8 @@ const CARD_TAG_LIMIT: number = 8
 @ComponentV2
 export struct GalleryCard {
   @Require @Param gallery: EhGallery;
-  @Param flying: FeedInk | undefined = undefined;
   @Param rigTags: FeedTextUpdater[] | undefined = undefined;
+  @Param rigFields: FeedFieldRig | undefined = undefined;
   @Param captionOnly: boolean = false;
   @Local visibleUploader: string = ''
   private boundGallery?: EhGallery
@@ -90,12 +88,7 @@ export struct GalleryCard {
   // Reactive bump from the usertag loader; read while calculating chip colors after a late My Tags load.
   @Local tagSig: UserTagSignal = connectUserTagSignal();
   @Local tagTranslation: TagTranslationSettingsState = connectTagTranslationSettings();
-  // eros_fe `fixedHeightOfListItems` (default true). FIXED → every row is one portrait-cover height with
-  // title/tags clipped and the meta foot-anchored (uniform list rhythm); ADAPTIVE → the row grows with its
-  // content. Read reactively (@Trace) so flipping the setting re-lays the visible cards live.
-  private listMode: ListModeState = connectListMode();
   private reorder: GalleryListReorderState = connectGalleryListReorder();
-  @Local coverSlotHeight: number = 0;
 
   private coverReorderModifier(): ReorderPoseModifier {
     return this.reorder.coverModifierFor(this.reorderKey, 0)
@@ -120,44 +113,20 @@ export struct GalleryCard {
       : ThemeConstants.LIST_CARD_WIDE_COVER_WIDTH
   }
 
-  private adaptiveMinHeight(): number {
-    return this.coverWidth() / ThemeConstants.LIST_CARD_COVER_ASPECT
-  }
-
-  private coverHeight(): number {
-    return this.listMode.fixedHeight
-      ? ThemeConstants.LIST_CARD_FIXED_HEIGHT
-      : this.adaptiveMinHeight()
-  }
-
-  private activeCoverHeight(): number {
-    if (!this.listMode.fixedHeight && this.coverSlotHeight > 0) {
-      return this.coverSlotHeight
-    }
-    const synced: number = this.reorder.coverHeightFor(this.reorderKey)
-    if (!this.listMode.fixedHeight && synced > 0) {
-      return synced
-    }
-    return this.coverHeight()
-  }
-
   // eros_fe cover fit (gallery_item.dart _fit): when the source cover ratio is close to the card cover slot,
   // fill it (Cover, light crop); when it is far (very wide / very tall), letterbox it (Contain) so the whole
-  // cover shows and EhThumbnail fills the gaps with the cover-color gradient (or blur). The slot ratio uses
-  // the actual stretched cover slot when adaptive rows are taller than the initial estimate.
+  // cover shows and EhThumbnail fills the gaps with the cover-color gradient (or blur). The slot ratio
+  // uses the current cover width and the fixed list height.
   private coverFillsSlot(): boolean {
     if (this.gallery.imgWidth <= 0 || this.gallery.imgHeight <= 0) {
       return false
     }
     const imageRatio: number = this.gallery.imgWidth / this.gallery.imgHeight
-    const slotRatio: number = this.coverWidth() / this.activeCoverHeight()
+    const slotRatio: number = this.coverWidth() / ThemeConstants.LIST_CARD_FIXED_HEIGHT
     return imageRatio - slotRatio <= 0.28 && slotRatio - imageRatio <= 0.2
   }
 
-  /**
-   * The store is intentionally a plain Map. Its snapshot version is therefore an explicit render
-   * dependency for the chip colors, while the ForEach key stays tied to the tag item's identity.
-   */
+  // The store is a plain Map; its snapshot version is the explicit render dependency for chip colors.
   private userTagAtSnapshot(t: SimpleTag, _revision: number): EhUsertag | undefined {
     return UserTagStore.getInstance().lookup(t.namespace, t.text)
   }
@@ -202,41 +171,72 @@ export struct GalleryCard {
     return this.tagTranslation.enabled ? t.display() : t.text
   }
 
-  private safeForEachKeyPart(value: string): string {
-    const out: string = value.replace(/[^A-Za-z0-9_]/g, '_')
-    return out.length > 0 ? out : '_'
+  private tagAt(index: number): SimpleTag | undefined {
+    if (index < 0 || index >= CARD_TAG_LIMIT || index >= this.gallery.simpleTags.length) {
+      return undefined
+    }
+    return this.gallery.simpleTags[index]
+  }
+
+  private tagLabelAt(index: number): string {
+    const t = this.tagAt(index)
+    return t === undefined ? '' : this.tagLabel(t)
+  }
+
+  private chipBgAt(index: number): ResourceColor {
+    const t = this.tagAt(index)
+    return t === undefined ? Color.Transparent : this.chipBg(t)
+  }
+
+  private chipTextAt(index: number): ResourceColor {
+    const t = this.tagAt(index)
+    return t === undefined ? Color.Transparent : this.chipText(t)
+  }
+
+  private searchTagAt(index: number): void {
+    const t = this.tagAt(index)
+    if (t !== undefined) {
+      this.searchTag(t)
+    }
   }
 
   // Neutral tag chips (flat light-grey fill, no stroke) wrapping up to CARD_TAG_LIMIT. A chip only colors
-  // when the tag carries the user's own per-tag color value — never by namespace. Shared by both height
-  // modes; the FIXED-mode wrapper clips overflow, the ADAPTIVE-mode card grows to show every row.
+  // when the tag carries the user's own per-tag color value. The fixed wrapper clips extra tag rows.
+  @Builder
+  private TagChipAt(index: number) {
+    if (this.tagAt(index) !== undefined) {
+      Text(this.tagLabelAt(index))
+        .id(this.reorderKey ? this.reorderKey + ':chip' + index : '')
+        .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
+        .fontColor(this.chipTextAt(index))
+        .backgroundColor(this.chipBgAt(index))
+        .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
+        // Snug padding so short tags hug their text (eros_fe TagItem is 4/2; 6/3 is the
+        // native-snug equivalent — 8/4 ballooned short chips into wide pills with grey flanks).
+        .padding({ left: 6, right: 6, top: 3, bottom: 3 })
+        .margin({ right: ThemeConstants.SPACE_XS, bottom: ThemeConstants.SPACE_XS })
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
+        .attributeModifier(this.rigTags?.[index])
+        .onClick(() => {
+          this.searchTagAt(index)
+        })
+    }
+  }
+
   @Builder
   tagChips() {
     if (this.gallery.simpleTags.length > 0) {
       Flex({ wrap: FlexWrap.Wrap }) {
-        ForEach(
-          this.gallery.simpleTags.slice(0, CARD_TAG_LIMIT),
-          (t: SimpleTag, index: number) => {
-            Text(this.tagLabel(t))
-              .id(this.reorderKey ? this.reorderKey + ':chip' + index : '')
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontColor(this.chipText(t))
-              .backgroundColor(this.chipBg(t))
-              .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
-              // Snug padding so short tags hug their text (eros_fe TagItem is 4/2; 6/3 is the
-              // native-snug equivalent — 8/4 ballooned short chips into wide pills with grey flanks).
-              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-              .margin({ right: ThemeConstants.SPACE_XS, bottom: ThemeConstants.SPACE_XS })
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
-              .onClick(() => {
-                this.searchTag(t)
-              })
-          },
-          (t: SimpleTag, index: number) =>
-            `tag_${index}_${this.safeForEachKeyPart(t.namespace)}_${this.safeForEachKeyPart(t.text)}`,
-        )
+        this.TagChipAt(0)
+        this.TagChipAt(1)
+        this.TagChipAt(2)
+        this.TagChipAt(3)
+        this.TagChipAt(4)
+        this.TagChipAt(5)
+        this.TagChipAt(6)
+        this.TagChipAt(7)
       }.width('100%')
     }
   }
@@ -260,7 +260,7 @@ export struct GalleryCard {
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .attributeModifier(this.titleReorderModifier())
+        .attributeModifier(this.rigFields?.title ?? this.titleReorderModifier())
 
       if (this.visibleUploader.length > 0) {
         Text(this.visibleUploader)
@@ -272,6 +272,7 @@ export struct GalleryCard {
           .fontColor($r('sys.color.font_secondary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .attributeModifier(this.rigFields?.author)
           .onClick(() => {
             connectSearchAction().publishUploader(this.gallery.displayUploader())
           })
@@ -284,30 +285,23 @@ export struct GalleryCard {
       if (this.gallery.favNote.length > 0) {
         Text($r('app.string.gallery_fav_note', this.gallery.favNote))
           .id(this.reorderKey ? this.reorderKey + ':note' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor($r('sys.color.font_emphasize'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
           .width('100%')
+          .attributeModifier(this.rigFields?.note)
       }
 
-      // Middle (tags). FIXED: the tag block fills the uniform row's slack and CLIPS overflow so the row
-      // stays one cover height with the meta foot-anchored (eros_fe's fixed-height tag waterfall truncates
-      // the same way). ADAPTIVE: the tags float centered between two springs (eros_fe's two Spacers) and
-      // the card grows to fit every wrapped row.
-      if (this.listMode.fixedHeight) {
-        Column() {
-          this.tagChips()
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .clip(true)
-        .alignItems(HorizontalAlign.Start)
-      } else {
-        Blank()
+      // Keep tags inside the fixed card and leave the metadata anchored at the foot.
+      Column() {
         this.tagChips()
-        Blank()
       }
+      .width('100%')
+      .layoutWeight(1)
+      .clip(this.rigTags === undefined)
+      .alignItems(HorizontalAlign.Start)
       // Meta row 1 — rating stars (left, fills) · favcat heart · translated-language + page count.
       // eros_fe puts the favcat heart here (between rating and filecount), shows stars only (no number).
       Row({ space: ThemeConstants.SPACE_XS }) {
@@ -321,10 +315,13 @@ export struct GalleryCard {
         })
           .id(this.reorderKey ? this.reorderKey + ':rating' : '')
           .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.ratingRow)
         Blank()
         if (this.gallery.favcat.length > 0 || this.gallery.favTitle.length > 0) {
           SymbolGlyph($r('sys.symbol.heart_fill'))
             .id(this.reorderKey ? this.reorderKey + ':favorite' : '')
+            .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+            .attributeModifier(this.rigFields?.favorite)
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontColor([
               this.gallery.favcat.length > 0
@@ -335,11 +332,15 @@ export struct GalleryCard {
         if (this.gallery.translated.length > 0) {
           Text(this.gallery.translated)
             .id(this.reorderKey ? this.reorderKey + ':language' : '')
+            .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+            .attributeModifier(this.rigFields?.language)
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontColor($r('sys.color.font_tertiary'))
         }
         Text(`${this.gallery.fileCount}P`)
           .id(this.reorderKey ? this.reorderKey + ':pages' : '')
+          .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.pages)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor($r('sys.color.font_secondary'))
       }
@@ -350,6 +351,8 @@ export struct GalleryCard {
         if (this.gallery.category.length > 0) {
           Text(this.gallery.category)
             .id(this.reorderKey ? this.reorderKey + ':category' : '')
+            .visibility(this.headingMoving ? Visibility.Hidden : Visibility.Visible)
+            .attributeModifier(this.rigFields?.category)
             .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
             .fontWeight(FontWeight.Medium)
             .fontColor(ThemeConstants.TEXT_ON_BRAND)
@@ -366,6 +369,7 @@ export struct GalleryCard {
         Text(this.gallery.postTime)
           .id(this.reorderKey ? this.reorderKey + ':date' : '')
           .visibility(this.headingMoving && this.gallery.postTime.length > 0 ? Visibility.Hidden : Visibility.Visible)
+          .attributeModifier(this.rigFields?.date)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor($r('sys.color.font_tertiary'))
           // Expunged/replaced galleries show a struck-through date (eros_fe PostTime lineThrough).
@@ -386,34 +390,22 @@ export struct GalleryCard {
       top: ThemeConstants.SPACE_SM,
       bottom: ThemeConstants.SPACE_SM,
     })
-    // FIXED → pin every row to eros_fe's kFixedHeight rhythm (min=max);
-    // ADAPTIVE → floor at a responsive cover slot height so sparse cards don't collapse, but grow past it
-    // for a 2-line title + wrapped tags. The cover stays in its slot instead of driving row height.
-    .constraintSize(
-      this.listMode.fixedHeight
-        ? {
-            minHeight: ThemeConstants.LIST_CARD_FIXED_HEIGHT,
-            maxHeight: ThemeConstants.LIST_CARD_FIXED_HEIGHT,
-          }
-        : { minHeight: this.adaptiveMinHeight() },
-    )
+    .constraintSize({
+      minHeight: ThemeConstants.LIST_CARD_FIXED_HEIGHT,
+      maxHeight: ThemeConstants.LIST_CARD_FIXED_HEIGHT,
+    })
   }
 
   @Builder
   private FullCard() {
-    // Flex with ItemAlign.Stretch: the text column defines the card height (its content, responsive min).
-    // The cover itself is an explicit slot; otherwise a very tall EH cover can feed intrinsic height back
-    // into the row before the right column's fixed-height constraint settles.
     Flex({ direction: FlexDirection.Row, alignItems: ItemAlign.Stretch }) {
-      // Cover: the wrapper is stretched by the row, so adaptive cards compare the image ratio against the
-      // real container height after tags/title have laid out. The thumbnail still receives explicit numbers.
       Stack({ alignContent: Alignment.Center }) {
         EhThumbnail({
           retainCoverBitmap: true,
           imageLayoutModifier: this.imageReorderModifier(),
           url: this.gallery.thumbUrl,
           thumbWidth: this.coverWidth(),
-          thumbHeight: this.activeCoverHeight(),
+          thumbHeight: ThemeConstants.LIST_CARD_FIXED_HEIGHT,
           radius: 0,
           sourceWidth: this.gallery.imgWidth,
           sourceHeight: this.gallery.imgHeight,
@@ -427,15 +419,6 @@ export struct GalleryCard {
       .width(this.coverWidth())
       .id(this.reorderKey.length > 0 ? `${this.reorderKey}:cover` : '')
       .attributeModifier(this.coverReorderModifier())
-      .onAreaChange((_oldArea: Area, area: Area) => {
-        if (this.listMode.fixedHeight) {
-          return
-        }
-        const height: number = area.height as number
-        if (height > 0 && Math.abs(height - this.coverSlotHeight) > 0.5) {
-          this.coverSlotHeight = height
-        }
-      })
       this.ListInfo()
     }
     .width('100%')
@@ -449,50 +432,7 @@ export struct GalleryCard {
   }
 
   build() {
-    if (this.flying) {
-      if (this.rigTags) {
-        Stack({ alignContent: Alignment.TopStart }) {
-          ForEach(this.flying.tags, (_chip: CaptionField, index: number) => {
-            Text(this.tagLabel(this.gallery.simpleTags[index]))
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontColor(this.chipText(this.gallery.simpleTags[index]))
-              .backgroundColor(this.chipBg(this.gallery.simpleTags[index]))
-              .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
-              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
-              .position({ x: this.rigTags![index].baseX, y: this.rigTags![index].baseY })
-              .attributeModifier(this.rigTags![index])
-          }, (_chip: CaptionField, index: number) => index.toString())
-        }
-        .width('100%')
-        .height('100%')
-        .position({ x: 0, y: 0 })
-        .clip(false)
-      } else {
-        Stack({ alignContent: Alignment.TopStart }) {
-          ForEach(this.flying.tags, (chip: CaptionField, index: number) => {
-            Text(this.tagLabel(this.gallery.simpleTags[index]))
-              .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-              .fontColor(this.chipText(this.gallery.simpleTags[index]))
-              .backgroundColor(this.chipBg(this.gallery.simpleTags[index]))
-              .borderRadius(ThemeConstants.LIST_TAG_RADIUS)
-              .padding({ left: 6, right: 6, top: 3, bottom: 3 })
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .lineHeight(ThemeConstants.CHIP_LINE_HEIGHT)
-              .position({ x: this.flying!.tags![index].x - this.flying!.x,
-                y: this.flying!.tags![index].y - this.flying!.metaY })
-              .opacity(this.flying!.tags![index].alpha)
-          }, (_chip: CaptionField, index: number) => index.toString())
-        }
-        .width(this.flying.width)
-        .height(this.flying.surfaceHeight)
-        .position({ x: this.flying.x - this.flying.metaX, y: 0 })
-        .clip(true)
-      }
-    } else if (this.captionOnly) {
+    if (this.captionOnly) {
       this.ListInfo()
     } else {
       this.FullCard()

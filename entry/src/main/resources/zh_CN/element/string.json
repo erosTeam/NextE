@@ -861,10 +861,6 @@
       "value": "向上滚动时收起底部导航"
     },
     {
-      "name": "settings_list_fixed_height",
-      "value": "固定列表行高"
-    },
-    {
       "name": "settings_column_width",
       "value": "网格密度"
     },

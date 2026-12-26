@@ -16,7 +16,7 @@ export class StorageKeys {
   static readonly GALLERY_DETAIL_TRANSITION_ENABLED: string = 'layout.galleryDetailTransitionEnabled'
   static readonly GALLERY_DETAIL_TRANSITION_MODE: string = 'layout.galleryDetailTransitionMode'
   static readonly READER_THUMBNAIL_TRANSITION_ENABLED: string = 'layout.readerThumbnailTransitionEnabled'
-  static readonly LIST_ITEM_FIXED_HEIGHT: string = 'layout.fixedHeightOfListItems' // boolean: fixed(true)/adaptive list rows
+  static readonly LIST_ITEM_FIXED_HEIGHT: string = 'layout.fixedHeightOfListItems' // Legacy key retained for diagnostics snapshots.
   // Motion (animation speed and layout switch mode). See MotionSettings.
   static readonly ANIMATION_SPEED: string = 'motion.animationSpeed'
   static readonly LAYOUT_MOTION: string = 'motion.layoutMotion'

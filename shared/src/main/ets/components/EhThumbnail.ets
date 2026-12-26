@@ -18,6 +18,7 @@ import {
   EH_THUMBNAIL_READ_TIMEOUT_MS,
 } from '../services/ImagePipelineTypes'
 import { EhImageKnifeImage, EH_IMAGE_PRIORITY_LOW } from './EhImageKnifeImage'
+import { FeedCommonUpdater } from './GalleryFeedMotionRig'
 
 export const THUMBNAIL_VISUAL_AUTO: number = 0
 export const THUMBNAIL_VISUAL_LOADING: number = 1
@@ -63,11 +64,13 @@ export struct EhThumbnail {
   @Param feedSlot: boolean = false;
   @Param feedClipId: string = '';
   @Param feedRigActive: boolean = false;
-  @Param feedClipUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
-  @Param feedImageUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
-  @Param feedCachedImageUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
-  @Param feedBgUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
-  @Param feedOverlayUpdater: AttributeUpdater<CommonAttribute> | undefined = undefined;
+  @Param feedClipUpdater: FeedCommonUpdater | undefined = undefined;
+  @Param feedImageUpdater: FeedCommonUpdater | undefined = undefined;
+  @Param feedCachedImageUpdater: FeedCommonUpdater | undefined = undefined;
+  @Param feedBgUpdater: FeedCommonUpdater | undefined = undefined;
+  @Param feedOverlayUpdater: FeedCommonUpdater | undefined = undefined;
+  @Param feedCanvasWidth: number = 0;
+  @Param feedCanvasHeight: number = 0;
   @Param feedKeepLetterbox: boolean = false;
   @Param feedBaseImageWidth: number = 0;
   @Param feedBaseImageHeight: number = 0;
@@ -424,6 +427,15 @@ export struct EhThumbnail {
       }
       .width('100%')
       .height('100%')
+      .translate({ x: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderX() : 0,
+        y: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderY() : 0 })
+      .scale({
+        x: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderScaleX() : 1,
+        y: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderScaleY() : 1,
+        centerX: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderScaleCenterX() : '50%',
+        centerY: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderScaleCenterY() : '50%',
+      })
+      .opacity(this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderAlpha() : 1)
       .attributeModifier(this.feedSlot ? this.feedBgUpdater : undefined)
     } else if (this.coverBgColor !== 0) {
       Column()
@@ -432,6 +444,15 @@ export struct EhThumbnail {
         .height('100%')
         .borderRadius(this.feedSlot ? 0 : this.radius)
         .clip(!this.feedSlot)
+        .translate({ x: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderX() : 0,
+          y: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderY() : 0 })
+        .scale({
+          x: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderScaleX() : 1,
+          y: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderScaleY() : 1,
+          centerX: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderScaleCenterX() : '50%',
+          centerY: this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderScaleCenterY() : '50%',
+        })
+        .opacity(this.feedSlot && this.feedBgUpdater ? this.feedBgUpdater.renderAlpha() : 1)
         .linearGradient({
           direction: GradientDirection.Bottom,
           colors: [
@@ -444,14 +465,81 @@ export struct EhThumbnail {
   }
 
   @Builder
+  private CachedFeedImage() {
+    Image(this.cachedCover)
+      .objectFit(ImageFit.Cover)
+      .borderRadius(0)
+      .width(this.feedCachedImageUpdater ?
+        this.feedCachedImageUpdater.renderWidth(this.feedBaseImageWidth > 0 ?
+          this.feedBaseImageWidth : (this.feedBox ? this.feedBox.imageWidth : this.thumbWidth)) : '100%')
+      .height(this.feedCachedImageUpdater ?
+        this.feedCachedImageUpdater.renderHeight(this.feedBaseImageHeight > 0 ?
+          this.feedBaseImageHeight : (this.feedBox ? this.feedBox.imageHeight : this.thumbHeight)) : '100%')
+      .translate({ x: this.feedCachedImageUpdater ? this.feedCachedImageUpdater.renderX() : 0,
+        y: this.feedCachedImageUpdater ? this.feedCachedImageUpdater.renderY() : 0 })
+      .scale({
+        x: this.feedCachedImageUpdater ? this.feedCachedImageUpdater.renderScaleX() : 1,
+        y: this.feedCachedImageUpdater ? this.feedCachedImageUpdater.renderScaleY() : 1,
+        centerX: this.feedCachedImageUpdater ? this.feedCachedImageUpdater.renderScaleCenterX() : '50%',
+        centerY: this.feedCachedImageUpdater ? this.feedCachedImageUpdater.renderScaleCenterY() : '50%',
+      })
+      .opacity(this.transitionForegroundOpacity())
+      .attributeModifier(this.feedCachedImageUpdater)
+  }
+
+  @Builder
+  private FeedSlotImage() {
+    Stack({ alignContent: Alignment.Center }) {
+      EhImageKnifeImage({
+        src: EhConstants.cdnThumb(this.url),
+        widthValue: '100%',
+        heightValue: '100%',
+        objectFit: this.coverRatioSurfaceObjectFit(),
+        radius: 0,
+        contentTransition: ContentTransitionType.OPACITY,
+        maxRetries: THUMBNAIL_MAX_RETRIES,
+        retryDelayMs: THUMBNAIL_RETRY_DELAY_MS,
+        settleTimeoutMs: THUMBNAIL_SETTLE_TIMEOUT_MS,
+        connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
+        readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
+        reloadToken: this.reloadToken,
+        retainBitmap: this.retainCoverBitmap,
+        onComplete: () => {
+          this.loaded = true
+          this.onCoverReady()
+          this.failed = false
+        },
+        onError: () => {
+          this.loaded = true
+          this.onCoverFailed()
+          this.failed = true
+        },
+      })
+        .id(this.surfaceId)
+    }
+    .width(this.feedImageUpdater ?
+      this.feedImageUpdater.renderWidth(this.feedBaseImageWidth > 0 ?
+        this.feedBaseImageWidth : (this.feedBox ? this.feedBox.imageWidth : this.thumbWidth)) : '100%')
+    .height(this.feedImageUpdater ?
+      this.feedImageUpdater.renderHeight(this.feedBaseImageHeight > 0 ?
+        this.feedBaseImageHeight : (this.feedBox ? this.feedBox.imageHeight : this.thumbHeight)) : '100%')
+    .translate({ x: this.feedImageUpdater ? this.feedImageUpdater.renderX() : 0,
+      y: this.feedImageUpdater ? this.feedImageUpdater.renderY() : 0 })
+    .scale({
+      x: this.feedImageUpdater ? this.feedImageUpdater.renderScaleX() : 1,
+      y: this.feedImageUpdater ? this.feedImageUpdater.renderScaleY() : 1,
+      centerX: this.feedImageUpdater ? this.feedImageUpdater.renderScaleCenterX() : '50%',
+      centerY: this.feedImageUpdater ? this.feedImageUpdater.renderScaleCenterY() : '50%',
+    })
+    .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
+    .attributeModifier(this.feedImageUpdater)
+  }
+
+  @Builder
   cachedCoverRatioLayer() {
     if (this.cachedCover !== undefined && (!this.feedSlot || !this.loaded || this.failed)) {
       if (this.feedSlot) {
-        Image(this.cachedCover)
-          .objectFit(ImageFit.Cover)
-          .borderRadius(0)
-          .opacity(this.transitionForegroundOpacity())
-          .attributeModifier(this.feedCachedImageUpdater)
+        this.CachedFeedImage()
       } else {
         Image(this.cachedCover)
           .width(this.coverRatioSurfaceWidth())
@@ -506,38 +594,7 @@ export struct EhThumbnail {
         }
         this.cachedCoverRatioLayer()
         if (this.feedSlot) {
-          Stack({ alignContent: Alignment.Center }) {
-            EhImageKnifeImage({
-              src: EhConstants.cdnThumb(this.url),
-              // The native ContentSlot fills its host. Size, translate, and scale
-              // are owned exclusively by feedImageUpdater with zero declarative competition.
-              widthValue: '100%',
-              heightValue: '100%',
-              objectFit: this.coverRatioSurfaceObjectFit(),
-              radius: 0,
-              contentTransition: ContentTransitionType.OPACITY,
-              maxRetries: THUMBNAIL_MAX_RETRIES,
-              retryDelayMs: THUMBNAIL_RETRY_DELAY_MS,
-              settleTimeoutMs: THUMBNAIL_SETTLE_TIMEOUT_MS,
-              connectTimeoutMs: EH_THUMBNAIL_CONNECT_TIMEOUT_MS,
-              readTimeoutMs: EH_THUMBNAIL_READ_TIMEOUT_MS,
-              reloadToken: this.reloadToken,
-              retainBitmap: this.retainCoverBitmap,
-              onComplete: () => {
-                this.loaded = true
-                this.onCoverReady()
-                this.failed = false
-              },
-              onError: () => {
-                this.loaded = true
-                this.onCoverFailed()
-                this.failed = true
-              },
-            })
-              .id(this.surfaceId)
-          }
-            .opacity(this.transitionForegroundOpacity() * (this.loaded ? 1 : 0))
-            .attributeModifier(this.feedImageUpdater)
+          this.FeedSlotImage()
         } else {
           Stack({ alignContent: Alignment.Center }) {
             EhImageKnifeImage({
@@ -575,13 +632,16 @@ export struct EhThumbnail {
         }
           .width('100%')
           .height('100%')
+          .translate({ x: this.feedSlot && this.feedOverlayUpdater ? this.feedOverlayUpdater.renderX() : 0,
+            y: this.feedSlot && this.feedOverlayUpdater ? this.feedOverlayUpdater.renderY() : 0 })
           .attributeModifier(this.feedSlot ? this.feedOverlayUpdater : undefined)
           .hitTestBehavior(HitTestMode.None)
       }
       // Both feed dimensions come from the same real cover slot. Never
       // compose the native lane position or an old inverse pose with it.
       .constraintSize(this.feedSlot ?
-        { minWidth: '100%', maxWidth: '100%', minHeight: '100%', maxHeight: '100%' } :
+        { minWidth: Math.max(1, this.feedCanvasWidth), maxWidth: Math.max(1, this.feedCanvasWidth),
+          minHeight: Math.max(1, this.feedCanvasHeight), maxHeight: Math.max(1, this.feedCanvasHeight) } :
         { minWidth: '100%', maxWidth: '100%' })
       .id(this.feedClipId)
       .aspectRatio(this.feedSlot ? undefined : this.coverRatio)
@@ -590,7 +650,7 @@ export struct EhThumbnail {
       .clip(this.feedSlot ? false : true)
       // Feed slots keep their permanent clipShape updater attached across rest and flight so
       // ArkUI never toggles between clipShape(undefined) and declarative borderRadius.
-      .attributeModifier(this.feedSlot ? this.feedClipUpdater : this.imageLayoutModifier)
+      .attributeModifier(this.feedSlot ? undefined : this.imageLayoutModifier)
     } else if (this.containFit && this.hasSourceSize() && !this.fillHeight && !this.stretchHeight) {
       // Transparent layout slot. Only the REAL image surface is visible; its size follows the EH cover
       // dimensions, and the radius clips that visible image instead of a permanent grey frame. When the

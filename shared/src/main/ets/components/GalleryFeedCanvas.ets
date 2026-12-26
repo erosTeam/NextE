@@ -10,7 +10,7 @@ import { connectGalleryListReorder, ReorderRect } from '../state/GalleryListReor
 import { UserTagSignal } from '../state/UserTagSignal'
 import { TagTranslationSettingsState } from '../state/TagTranslationSettingsState'
 import { MotionPolicy, appMotion } from '../state/MotionSettings'
-import { CaptionField, FeedAnchor, FeedBox, feedInk, FeedPlane, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside, feedSameSlot } from '../state/GalleryFeedPlane'
+import { CaptionField, FeedAnchor, FeedBox, feedInk, FeedPlane, feedCardWidth, feedRowColumnCount, FeedWork, feedAt, feedAnchor, feedInterpolate, feedOrigins, feedOutside, feedSameSlot } from '../state/GalleryFeedPlane'
 import { galleryCompactCoverRatio, galleryClampedCoverRatio, galleryWaterfallColumnCount, clampColumnWidth } from '../utils/GalleryColumns'
 import { isUserScrollSource } from '../utils/ScrollUserInput'
 import { FeedCell, GalleryFeedCard, GalleryFeedLayout, measureFeedCaption, measureTitleRuns, TitleRunPairCache } from './GalleryFeedCard'
@@ -31,6 +31,12 @@ import { WATERFALL_TAG_STRIP_HEIGHT } from './GalleryWaterfallCard'
 // offscreen prefetch cards mount at most this many per frame while the canvas rests.
 const SETTLE_RELEASE_BATCH: number = 3
 const PREFETCH_MOUNT_BATCH: number = 2
+
+interface ResizeFocus {
+  id: string
+  fraction: number
+  viewportFraction: number
+}
 
 class FeedClock extends FrameCallback {
   private tick: (time: number) => void
@@ -116,8 +122,6 @@ export struct GalleryFeedCanvas {
   private categoryColorCache = new Map<string, RgbaColor>()
   private paletteCache?: FeedRigPalette = undefined
   private measured: Map<string, number> = new Map<string, number>()
-  private listText: Map<string, string> = new Map<string, string>()
-  private fixed: boolean = false
   private estimates: Map<string, number> = new Map<string, number>()
   private shape: string = ''
   private range: string = ''
@@ -130,6 +134,18 @@ export struct GalleryFeedCanvas {
   private committed: boolean = false
   private pinchChange: boolean = false
   private anchor?: FeedAnchor
+  // A new column count can put a different work under the viewport centre.
+  // Retain the original work and its relative screen position until navigation.
+  private resizeFocus?: ResizeFocus
+  private fillsWindow: boolean = false
+  private keyboardResized: boolean = false
+  // A window-layout publication changes declarative layout and rest modifier
+  // state in one transaction. Queue the imperative rest writes until the V2
+  // rebuild/layout has been flushed so old-layout nodes never paint a rest
+  // backdrop (white caption surface) ahead of their new content.
+  private deferRest: boolean = false
+  private pendingRest: FeedCell[] = []
+  private rotationHold: boolean = false
   private scrolling: boolean = false
   private pendingMeasure: boolean = false
   private inViewport: boolean = false
@@ -147,6 +163,7 @@ export struct GalleryFeedCanvas {
   aboutToDisappear(): void {
     this.stopPendingReorder()
     this.mounted = false
+    this.resizeFocus = undefined
     this.scrolling = false
     this.pendingMeasure = false
     this.feed.position = undefined
@@ -183,21 +200,27 @@ export struct GalleryFeedCanvas {
     }
   }
 
-  private releaseCell(cell: FeedCell, restBox?: FeedBox): void {
+  private releaseCell(cell: FeedCell, restBox?: FeedBox, defer: boolean = false): void {
     cell.flightBox = undefined
     const target = restBox ?? cell.box
-    if (cell.rig.active) {
-      cell.rig.reset(target)
-      cell.rigEpoch++
-    } else if (target) {
-      const row = this.feed.rows.get(cell.id)
-      const selected = this.highlightPrimary && !!row &&
-        !!this.nav?.isPrimaryPaneGallerySelected?.(row.gid, row.token)
-      const cardBg: ResourceColor = selected ? $r('app.color.navigation_item_selected') :
-        (target.mode === ListMode.SIMPLE_LIST ? Color.Transparent : $r('app.color.card_background'))
-      cell.rig.applyRest(target, selected, cardBg)
+    if (defer) cell.rig.deferAttributeWrites(true)
+    try {
+      if (cell.rig.active) {
+        cell.rig.reset(target, defer && cell.holdHeading && target.mode === ListMode.COVER_WALL)
+        cell.rigEpoch++
+      } else if (target) {
+        const row = this.feed.rows.get(cell.id)
+        const selected = this.highlightPrimary && !!row &&
+          !!this.nav?.isPrimaryPaneGallerySelected?.(row.gid, row.token)
+        const cardBg: ResourceColor = selected ? $r('app.color.navigation_item_selected') :
+          (target.mode === ListMode.SIMPLE_LIST ? Color.Transparent : $r('app.color.card_background'))
+        cell.rig.applyRest(target, selected, cardBg)
+      }
+      if (cell.inMotion) cell.inMotion = false
+    } finally {
+      if (defer) cell.rig.deferAttributeWrites(false)
     }
-    if (cell.inMotion) cell.inMotion = false
+    if (defer) this.pendingRest.push(cell)
   }
 
   // Any scroll, relayout or new flight first returns every held card at once.
@@ -214,6 +237,14 @@ export struct GalleryFeedCanvas {
     }
   }
 
+  private releaseRotationHold(): void {
+    if (!this.rotationHold && !this.cells.some((cell: FeedCell): boolean => cell.holdHeading)) return
+    this.rotationHold = false
+    for (const cell of this.cells) {
+      if (cell.holdHeading) cell.holdHeading = false
+    }
+  }
+
   private restorePrefetch(batch: number): void {
     this.prefetchPending = false
     this.window(undefined, this.viewportHeight, false, false, batch)
@@ -221,6 +252,7 @@ export struct GalleryFeedCanvas {
 
   private settleStep(): void {
     if (!this.mounted) return
+    this.releaseRotationHold()
     while (this.settling.length && this.settledThisFrame < SETTLE_RELEASE_BATCH) {
       const cell = this.settling.shift()!
       const end = this.plane?.boxes.get(cell.id)
@@ -354,7 +386,7 @@ export struct GalleryFeedCanvas {
   }
 
   private count(minimum: number): number {
-    return isFeedRow(this.feed.mode) ? 1 :
+    return isFeedRow(this.feed.mode) ? feedRowColumnCount(this.viewportWidth) :
       galleryWaterfallColumnCount(this.viewportWidth, minimum, T.GALLERY_GRID_GAP, T.GALLERY_GRID_GAP)
   }
 
@@ -384,11 +416,8 @@ export struct GalleryFeedCanvas {
   private caption(row: EhGallery, width: number): number {
     if (isFeedOverlay(this.mode) || this.mode === ListMode.SIMPLE_LIST) return 0
     if (this.mode === ListMode.GRID) return T.GALLERY_GRID_INFO_HEIGHT
+    if (this.mode === ListMode.LIST) return T.LIST_CARD_FIXED_HEIGHT
     const measured = this.measured.get(this.shape + row.gid)
-    if (this.mode === ListMode.LIST) {
-      if (this.list.fixedHeight) return T.LIST_CARD_FIXED_HEIGHT
-      return Math.max(measured ?? 0, Math.min(width / 3, T.LIST_CARD_WIDE_COVER_WIDTH) / T.LIST_CARD_COVER_ASPECT)
-    }
     if (measured !== undefined) return measured
     const key = this.shape + row.gid
     const cached = this.estimates.get(key)
@@ -409,12 +438,36 @@ export struct GalleryFeedCanvas {
   private measureFlight(start: FeedBox, end: FeedBox, row: EhGallery): void {
     const footer = isFeedRow(start.mode) || isFeedRow(end.mode) || !!start.ink?.pages
     const listFlight = start.mode === ListMode.LIST || end.mode === ListMode.LIST || !!start.ink?.list
-    this.measureInk(start, row, true, footer, listFlight)
-    this.measureInk(end, row, false, footer, listFlight)
+    const startCaption = (start.mode === ListMode.WATERFALL && end.mode !== ListMode.WATERFALL_COMPACT) ||
+      (start.mode === ListMode.LIST && listFlight)
+    const endCaption = end.mode === ListMode.WATERFALL ||
+      (end.mode === ListMode.LIST && listFlight)
+    this.measureInk(start, row, true, footer, listFlight, startCaption)
+    this.measureInk(end, row, false, footer, listFlight, endCaption)
     measureTitleRuns(this.getUIContext(), row.title(), start.ink, end.ink, this.titleRunPairCache, row.gid)
   }
 
-  private measureInk(box: FeedBox, row: EhGallery, live: boolean, footer: boolean, listFlight: boolean): void {
+  // Rotation handoff keeps the merged moving caption nodes alive through the
+  // system transaction so the old rig and the new static caption never coexist.
+  // Their rest endpoint must therefore carry the same complete measured ink a
+  // normal flight end gets; makePlane boxes alone only hold base geometry.
+  private prepareHandoffInk(next: FeedPlane): void {
+    for (const cell of this.cells) {
+      if (!cell.rig.active && !cell.holdHeading) continue
+      const end = next.boxes.get(cell.id)
+      const row = this.feed.rows.get(cell.id)
+      if (!end || end.travelling || !row) continue
+      const start = cell.box
+      const footer = isFeedRow(start.mode) || isFeedRow(end.mode) || !!start.ink?.pages
+      const listFlight = start.mode === ListMode.LIST || end.mode === ListMode.LIST || !!start.ink?.list
+      const endCaption = end.mode === ListMode.WATERFALL ||
+        (end.mode === ListMode.LIST && listFlight)
+      this.measureInk(end, row, false, footer, listFlight, endCaption)
+    }
+  }
+
+  private measureInk(box: FeedBox, row: EhGallery, live: boolean, footer: boolean, listFlight: boolean,
+    captionFields: boolean): void {
     if (box.travelling) return
     const ui = this.getUIContext()
     const ink = feedInk(box, 0, 0)
@@ -449,7 +502,8 @@ export struct GalleryFeedCanvas {
       const waterfall = box.mode === ListMode.WATERFALL
       const key = this.shape + row.gid
       const parts = new Map<string, CaptionField>()
-      if (!live && listFlight && (list || (waterfall && (row.simpleTags.length || row.favNote)))) {
+      if (!live && ((listFlight && (list || (waterfall && (row.simpleTags.length || row.favNote)))) ||
+        (captionFields && waterfall && (row.simpleTags.length || row.favNote)))) {
         const cached = this.captionParts.get(key)
         let height = this.measured.get(key) ?? 0
         if (cached) {
@@ -465,7 +519,11 @@ export struct GalleryFeedCanvas {
       }
       const size = simple ? T.FONT_SIZE_TINY : T.FONT_SIZE_CAPTION
       const lineHeight = line(size)
-      const dateWidth = this.cachedTextWidth(row.postTime || row.category, size)
+      const fileCount = row.fileCount ?? ''
+      const postTime = row.postTime ?? ''
+      const dateText = grid && postTime.length === 0 ?
+        (fileCount.length > 0 ? `${fileCount}P` : (row.category ?? '')) : (postTime || row.category || '')
+      const dateWidth = this.cachedTextWidth(dateText, size)
       const foot = simple ? box.textY + T.SIMPLE_THUMB_H : box.height - T.SPACE_SM
       const categoryHeight = lineHeight + (simple ? 2 : row.category ? 6 : 0)
       const dateY = grid ? box.textY + T.GALLERY_GRID_TITLE_HEIGHT + T.SPACE_XS +
@@ -490,7 +548,7 @@ export struct GalleryFeedCanvas {
         }
         return { x, y, size: font, alpha: 1 }
       }
-      if (listFlight && (waterfall || list)) {
+      if (captionFields && (waterfall || list)) {
         if (row.favNote) ink.note = part('note', ink.x, ink.y + h + T.SPACE_XS, size)
         if (row.simpleTags.length) {
           ink.tags = []
@@ -507,7 +565,12 @@ export struct GalleryFeedCanvas {
         ink.x
       const wfDateRawX = Math.max(ratingEndX + (hasWaterfallRating ? T.SPACE_XS : 0), ink.x + ink.width - dateWidth)
       const wfDateMaxW = Math.max(0, ink.x + ink.width - wfDateRawX)
-      if (row.postTime) {
+      // Waterfall date.x is the slot box's left edge: a live endpoint reads its
+      // actual rectangle (rating end to card edge), while a detached endpoint
+      // uses the content-width box at the same right edge. maxWidth is always
+      // right - x, so right-aligned text ends at the same card edge and
+      // interpolating x and maxWidth keeps x + maxWidth continuous.
+      if (row.postTime || (grid && fileCount.length > 0)) {
         const dx = grid ? ink.x : (waterfall ? wfDateRawX : ink.x + ink.width - dateWidth)
         ink.date = part('date', dx, dateY, size)
         if (waterfall) {
@@ -592,12 +655,8 @@ export struct GalleryFeedCanvas {
   }
 
   private makePlane(): FeedPlane {
-    const row = isFeedRow(this.mode)
-    const gap = row ? T.SPACE_SM : T.GALLERY_GRID_GAP
-    const inset = row ? T.SPACE_MD : gap
-    const width = (this.viewportWidth - 2 * inset - (this.columns - 1) * gap) / this.columns
-    this.fixed = this.list.fixedHeight
-    this.shape = this.mode + ':' + width + ':' + this.list.fixedHeight + ':'
+    const width = feedCardWidth(this.mode, this.viewportWidth, this.columns)
+    this.shape = this.mode + ':' + width + ':'
     const works: FeedWork[] = []
     this.planeRows = this.feed.rows
     this.indices.clear()
@@ -618,10 +677,11 @@ export struct GalleryFeedCanvas {
     return this.list.overrideWidthFor(this.feed.mode)
   }
 
-  @Monitor('feed.mode', 'activeColW', 'list.fixedHeight')
+  @Monitor('feed.mode', 'activeColW')
   changed(): void {
-    if (this.columns !== this.count(this.minimum()) || this.mode !== this.feed.mode ||
-      this.fixed !== this.list.fixedHeight) {
+    this.releaseRotationHold()
+    if (this.columns !== this.count(this.minimum()) || this.mode !== this.feed.mode) {
+      this.resizeFocus = undefined
       // R102: 82 caption measures before first movement belonged to three
       // other retained pages. Keep their keyed cells and scroll position.
       // Swiper can expose a neighbour before its selection becomes active.
@@ -641,12 +701,12 @@ export struct GalleryFeedCanvas {
 
   @Monitor('feed.revision', 'topPadding', 'bottomPadding', 'layout.topAvoidHeight', 'layout.bottomAvoidHeight')
   reloaded(): void {
+    this.releaseRotationHold()
     this.range = ''
     // New pages can replace content under the same identity. Measurements
     // of an old title or tag set must not survive that replacement.
     if (this.plane && this.plane.order.length > 0 && !this.feed.rows.has(this.plane.order[0])) {
       this.measured.clear()
-      this.listText.clear()
       this.lastPinch = undefined
     }
     // Pagination publishes batches on successive frames. Only reuse estimates
@@ -665,16 +725,21 @@ export struct GalleryFeedCanvas {
         }
       }
     }
-    if (!append) this.clearCaches()
+    // Insets can arrive separately from the size notification. With the same
+    // rows, refine the current flight without restarting its stagger or clock.
+    const insetsOnly = this.planeRows === rows && this.lastPopulation === this.populationVersion()
+    if (!append && !insetsOnly) {
+      this.resizeFocus = undefined
+      this.clearCaches()
+    }
     const anchor = this.moving ? this.anchor : this.center()
-    this.relayout(this.moving, anchor, append)
+    this.relayout(this.moving, anchor, append || insetsOnly, insetsOnly && !this.moving)
   }
 
   private syncRetainedLayout(): void {
     if (!this.layoutPending) return
     this.layoutPending = false
-    if (this.mode !== this.feed.mode || this.columns !== this.count(this.minimum()) ||
-      this.fixed !== this.list.fixedHeight) this.relayout(false, this.center())
+    if (this.mode !== this.feed.mode || this.columns !== this.count(this.minimum())) this.relayout(false, this.center())
   }
 
   @Monitor('active')
@@ -687,43 +752,9 @@ export struct GalleryFeedCanvas {
     if (!this.active && this.moving) this.relayout(false, this.center())
   }
 
-  private listContent(row: EhGallery): string {
-    const text: string[] = [row.title(), row.displayUploader?.() ?? '', row.favNote]
-    for (const tag of row.simpleTags) {
-      text.push(this.tagTranslation?.enabled ? tag.display() : tag.text)
-    }
-    return text.join('\n')
-  }
-
-  private recordLive(key: string, height: number): void {
-    if (this.mounted && this.mode === ListMode.LIST && !this.fixed &&
-      key.startsWith(this.shape)) {
-      const id = key.slice(this.shape.length)
-      const box = this.plane?.boxes.get(id)
-      const row = this.feed.rows.get(id)
-      if (!box || !row || !(height > 0)) return
-      // The live Row may report the previous parent's ceiling, even after
-      // the plane grew. Only trust an independent measure at today's width.
-      const ui = this.getUIContext()
-      const text = this.listContent(row)
-      const known = this.measured.get(key)
-      if (known !== undefined && this.listText.get(key) === text &&
-        (Math.abs(ui.vp2px(height - box.height)) <= 1 || Math.abs(ui.vp2px(height - known)) <= 1)) return
-      const natural = measureFeedCaption(ui, box, row, this.tagSig, this.tagTranslation)
-      if (natural > 0) {
-        this.listText.set(key, text)
-        this.record(key, natural)
-      } else if (height > box.height) {
-        this.record(key, height)
-      }
-      return
-    }
-    this.record(key, height)
-  }
-
   private record(key: string, height: number): void {
     if (!this.mounted || !key.startsWith(this.shape) ||
-      (this.mode === ListMode.LIST && this.list.fixedHeight) || !(height > 0)) return
+      this.mode === ListMode.LIST || !(height > 0)) return
     if (this.measured.get(key) === height) return
     if (this.measured.has(key)) this.captionParts.delete(key)
     this.measured.set(key, height)
@@ -749,40 +780,11 @@ export struct GalleryFeedCanvas {
     if (this.pendingMeasure) this.scheduleMeasure()
   }
 
-  // The cover is only a minimum. Size newly visible list rows before publishing
-  // their backgrounds and neighbours. Prefetch follows the same sizing rule.
-  private measureAdaptiveWindow(plane: FeedPlane, offset: number, flight: boolean = false): boolean {
-    if (this.mode !== ListMode.LIST || this.fixed || (!this.active && !this.inViewport)) return false
-    let changed = false
-    for (const id of plane.window(offset, this.viewportHeight)) {
-      const key = this.shape + id
-      const box = plane.boxes.get(id)!
-      const row = this.feed.rows.get(id)
-      if (!row) continue
-      const text = this.listContent(row)
-      if (this.listText.get(key) === text && this.measured.has(key)) continue
-      const parts = flight ? new Map<string, CaptionField>() : undefined
-      const height = measureFeedCaption(this.getUIContext(), box, row, this.tagSig, this.tagTranslation, parts)
-      if (height <= 0) continue
-      this.measured.set(key, height)
-      this.listText.set(key, text)
-      if (parts) this.captionParts.set(key, parts)
-      else this.captionParts.delete(key)
-      if (this.caption(row, box.width) !== box.height) changed = true
-    }
-    return changed
-  }
-
-  private canRefineCaption(): boolean {
-    return !this.scrolling || (this.mode === ListMode.LIST && !this.fixed)
-  }
-
   private scheduleMeasure(): void {
-    // An adaptive row must grow with its live text even during a fling.
-    // Refine keeps Scroll's native offset. Waterfall still waits for stop.
-    if (this.moving || !this.canRefineCaption()) return
+    // Waterfall caption refinement waits for the native scroll to stop.
+    if (this.moving || this.scrolling) return
     Promise.resolve().then((): void => {
-      if (!this.mounted || this.moving || !this.canRefineCaption() || !this.pendingMeasure) return
+      if (!this.mounted || this.moving || this.scrolling || !this.pendingMeasure) return
       this.pendingMeasure = false
       this.relayout(false, this.scrolling ? undefined : this.center(), true)
     })
@@ -796,7 +798,66 @@ export struct GalleryFeedCanvas {
     return rects
   }
 
-  private relayout(animate: boolean, anchor?: FeedAnchor, refine: boolean = false): void {
+  // A fullscreen feed can join the system rotation transaction. Waiting for
+  // its own area callback publishes the new scroll origin a frame too late.
+  // A pane, by contrast, must use its actual constraints, never window width.
+  @Monitor('layout.mainWindowWidthPx', 'layout.mainWindowHeightPx')
+  windowResized(): void {
+    if (!this.active || !this.fillsWindow || !this.plane || this.layout.keyboardHeight > 0) return
+    const ui = this.getUIContext()
+    this.resize(ui.px2vp(this.layout.mainWindowWidthPx), ui.px2vp(this.layout.mainWindowHeightPx))
+  }
+
+  private surfaceSized(width: number, height: number): void {
+    const ui = this.getUIContext()
+    this.fillsWindow = Math.round(ui.vp2px(width)) === this.layout.mainWindowWidthPx &&
+      Math.round(ui.vp2px(height)) === this.layout.mainWindowHeightPx
+    this.resize(width, height)
+  }
+
+  private resize(width: number, height: number): void {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 ||
+      (width === this.viewportWidth && height === this.viewportHeight)) return
+    const delta = width - this.viewportWidth
+    const center = this.center()
+    const keyboard = this.layout.keyboardHeight > 0
+    const keyboardResize = keyboard || (this.keyboardResized && delta === 0)
+    this.keyboardResized = keyboard
+    if (keyboardResize) this.resizeFocus = undefined
+    if (!this.resizeFocus && center && this.viewportHeight > 0 && !keyboardResize) {
+      const point: ResizeFocus = { id: center.id, fraction: center.fraction,
+        viewportFraction: center.y / this.viewportHeight }
+      this.resizeFocus = point
+      // A pane can deliver height first. Keep the old focus only within
+      // this layout pass unless a matching width actually arrives.
+      if (delta === 0) {
+        this.getUIContext().postFrameCallback(new FeedClock((): void => {
+          if (this.resizeFocus === point && this.viewportWidth === width) this.resizeFocus = undefined
+        }))
+      }
+    }
+    // Use the same relative reading point on both halves of a split
+    // notification, whether the pane grows or shrinks. A live gesture
+    // still owns its own anchor until the column width changes.
+    const focus = this.moving && delta === 0 ? undefined : this.resizeFocus
+    let anchor = this.moving ? this.anchor : center
+    if (focus && this.feed.rows.has(focus.id)) {
+      anchor = { id: focus.id, fraction: focus.fraction, y: focus.viewportFraction * height }
+    }
+    if (delta !== 0) {
+      this.measured.clear()
+      this.clearCaches()
+      this.lastPinch = undefined
+    }
+    this.viewportWidth = width
+    this.viewportHeight = height
+    if (this.active || this.inViewport) LayoutSafeAreaBridge.publishGalleryContentWidth(width)
+    const preserveGesture = this.moving && delta === 0
+    this.relayout(preserveGesture, anchor, delta === 0, !preserveGesture)
+  }
+
+  private relayout(animate: boolean, anchor?: FeedAnchor, refine: boolean = false,
+    windowLayout: boolean = false): void {
     if (!this.mounted || this.viewportWidth <= 0 || this.viewportHeight <= 0) return
     this.finishSettle()
     this.pendingMeasure = false
@@ -839,26 +900,29 @@ export struct GalleryFeedCanvas {
     }
     const play = animate && this.active && before.size > 0 && MotionPolicy.animated()
     const resume = refine && play && this.mode === this.feed.mode &&
-      this.columns === this.count(this.minimum()) && this.fixed === this.list.fixedHeight ? this.retarget : undefined
+      this.columns === this.count(this.minimum()) ? this.retarget : undefined
     const modeChanged = this.mode !== this.feed.mode
     const interrupted = this.moving
     const inPlaceReversal = play && interrupted && !resume
-    if (!resume) this.cancel(inPlaceReversal)
+    // Window rotation takes over the visible pose. Resetting here would
+    // paint a flying card as a solid rest surface at its old coordinates.
+    const handoff = windowLayout && interrupted && !play
+    if (!resume) this.cancel(inPlaceReversal || handoff)
+    if (handoff) this.reorder.releaseHold()
+    if (!windowLayout) this.releaseRotationHold()
+    if (handoff) {
+      this.rotationHold = true
+      for (const cell of this.cells) {
+        if (cell.rig.active) cell.holdHeading = true
+      }
+    }
     this.anchor = anchor
     this.columns = this.count(this.minimum())
     this.mode = this.feed.mode
-    let next = this.makePlane()
-    const keepOffset = this.scrolling && refine
-    let target = keepOffset ? old : next.offset(anchor, old, this.viewportHeight)
-    // The rig fixes its cover bounds when armed. Retargeting after the
-    // first tick can correct the plane but cannot enlarge those bounds.
-    // A corrected anchor can expose another row. Each pass caches newly
-    // measured captions, so only the newly exposed part needs measuring.
-    while (this.measureAdaptiveWindow(next, target, play)) {
-      next = this.makePlane()
-      if (!keepOffset) target = next.offset(anchor, old, this.viewportHeight)
-    }
+    const next = this.makePlane()
+    const target = this.scrolling && refine ? old : next.offset(anchor, old, this.viewportHeight)
     const offset = Math.abs(target - old) < 1e-6 ? old : target
+    if (handoff || this.rotationHold) this.prepareHandoffInk(next)
     const previousPlane = this.plane
     this.plane = next
     this.updating = true
@@ -899,6 +963,17 @@ export struct GalleryFeedCanvas {
       // Arm in the same transaction: ArkUI builds frame 0 once, directly with
       // rigActive=true (no bare target flash, no second full-tree rebuild).
       if (play && !resume) this.armWindow(origins, next, offset, interrupted)
+      // A caption refinement can move the document origin before the
+      // next tick (even while staggered cards are waiting at phase zero).
+      // Compensate the live host with Scroll, without rearming its contents.
+      if (resume && offset !== old) {
+        for (const cell of this.cells) {
+          const start = origins.get(cell.id)
+          if (!start || !cell.rig.active) continue
+          cell.rig.liveBox = start
+          cell.rig.host.setTranslate(start.x, start.y)
+        }
+      }
       if (superseded) this.clearLeaving()
       if (reorder) {
         // Capture this batch only. A superseded spring must not release newer cards.
@@ -934,8 +1009,16 @@ export struct GalleryFeedCanvas {
       }
       if (offset !== old) this.scroller.scrollTo({ xOffset: 0, yOffset: offset, animation: false })
     }
+    if (windowLayout) {
+      this.deferRest = true
+      this.pendingRest = []
+    }
     try {
-      if (offset === old) {
+      // The app motion preference controls our own springs. Do not
+      // cancel the system rotation with a nested zero-duration transaction.
+      if (windowLayout) {
+        UIUtils.applySync(publish)
+      } else if (offset === old) {
         publish()
       } else {
         this.getUIContext().animateTo({ duration: 0 }, (): void => {
@@ -961,6 +1044,12 @@ export struct GalleryFeedCanvas {
       }
     } finally {
       this.updating = false
+      if (this.deferRest) {
+        this.deferRest = false
+        const pending = this.pendingRest
+        this.pendingRest = []
+        for (const cell of pending) cell.rig.flushDeferredAttributes()
+      }
     }
     if (previous !== this.pendingReorder) previous?.()
     if (!this.pendingReorder) startReorder()
@@ -968,8 +1057,7 @@ export struct GalleryFeedCanvas {
     // same pending batch before the spring advances, even on reversal.
     if (play) {
       for (const cell of this.cells) {
-        // Fixed -> adaptive stays in LIST, so it has no incoming mode.
-        if (!cell.incoming && !(this.mode === ListMode.LIST && !this.fixed && !cell.targetKnown)) continue
+        if (!cell.incoming || this.mode === ListMode.LIST) continue
         const end = next.boxes.get(cell.id)!
         const height = end.ink?.measuredHeight ??
           measureFeedCaption(this.getUIContext(), end, this.feed.rows.get(cell.id)!, this.tagSig, this.tagTranslation)
@@ -1059,12 +1147,22 @@ export struct GalleryFeedCanvas {
       }
       if (!preserveLiveBoxes && cell.box !== box && (this.moving || !feedSameSlot(cell.box, box))) cell.box = box
       if (preserveLiveBoxes) cell.rig.liveBox = box
-      if (!moving && !cell.rig.active) {
+      // Release only surviving cards, directly at their new geometry in
+      // the window transaction. Detached cards keep their last drawn pose.
+      if (!this.moving && cell.rig.active) {
+        this.releaseCell(cell, end, this.deferRest)
+      } else if (!moving && !cell.rig.active) {
         const selected = this.highlightPrimary && !!this.nav?.isPrimaryPaneGallerySelected?.(row.gid, row.token)
         if (cell.rig.liveBox !== cell.box || cell.rig.hasSelected !== selected) {
           const cardBg: ResourceColor = selected ? $r('app.color.navigation_item_selected') :
             (box.mode === ListMode.SIMPLE_LIST ? Color.Transparent : $r('app.color.card_background'))
-          cell.rig.applyRest(cell.box, selected, cardBg)
+          if (this.deferRest) cell.rig.deferAttributeWrites(true)
+          try {
+            cell.rig.applyRest(cell.box, selected, cardBg)
+          } finally {
+            if (this.deferRest) cell.rig.deferAttributeWrites(false)
+          }
+          if (this.deferRest) this.pendingRest.push(cell)
         }
       }
       if (cell.inMotion !== moving) cell.inMotion = moving
@@ -1107,7 +1205,7 @@ export struct GalleryFeedCanvas {
   private destination(cell: FeedCell, end: FeedBox): void {
     if (end.mode === ListMode.LIST) cell.targetWidth = end.width
     cell.measureWidth = end.width - end.textX
-    const natural = this.mode === ListMode.WATERFALL || (this.mode === ListMode.LIST && !this.fixed)
+    const natural = this.mode === ListMode.WATERFALL
     cell.measureKey = natural ? this.shape + cell.id : ''
     cell.targetKnown = this.measured.has(cell.measureKey)
   }
@@ -1197,6 +1295,7 @@ export struct GalleryFeedCanvas {
       next = plane
       origins = live
       for (const cell of this.cells) {
+        if (!live.has(cell.id)) continue
         if (!indices.has(cell.id)) indices.set(cell.id, 0)
         base.set(cell.id, phaseFor(cell.id, lastElapsed))
       }
@@ -1206,7 +1305,7 @@ export struct GalleryFeedCanvas {
     }
     const tick = (): void => {
       if (rev !== this.revision) return
-      if (this.pendingMeasure && this.canRefineCaption()) {
+      if (this.pendingMeasure && !this.scrolling) {
         this.relayout(true, this.anchor, true)
         if (rev !== this.revision) return
       }
@@ -1368,13 +1467,14 @@ export struct GalleryFeedCanvas {
     if (y !== this.scrollY) {
       this.stopPendingReorder()
       this.finishSettle()
+      this.releaseRotationHold()
+      // Ignore rounding of a programmatic scrollTo on the physical pixel grid.
+      if (Math.abs(this.getUIContext().vp2px(y - this.scrollY)) > 1) this.resizeFocus = undefined
       this.scrollY = y
       if (this.moving) {
         this.anchor = undefined
         this.viewportMoved?.()
         this.window(undefined, this.viewportHeight, false, false, PREFETCH_MOUNT_BATCH)
-      } else if (this.plane && this.measureAdaptiveWindow(this.plane, y)) {
-        this.relayout(false, undefined, true)
       } else this.window()
     }
     this.onDidScroll(y, state)
@@ -1412,7 +1512,7 @@ export struct GalleryFeedCanvas {
             Stack({ alignContent: Alignment.TopStart }) {
               GalleryFeedCard({ highlightPrimary: this.highlightPrimary, cell: cell, feed: this.feed, scope: this.scope,
                 tagSig: this.tagSig, tagTranslation: this.tagTranslation,
-                measured: (key: string, height: number) => this.recordLive(key, height) })
+                measured: (key: string, height: number) => this.record(key, height) })
             }
             // The data-reorder modifier only owns ordinary page replacement.
             // During active layout/column motion, cell.rig.host drives translate
@@ -1421,7 +1521,7 @@ export struct GalleryFeedCanvas {
             .width(this.cellRigActive(cell) ? cell.rig.hostW : cell.box.width)
             .height(this.cellRigActive(cell) ? cell.rig.hostH : cell.box.height)
             .attributeModifier(this.cellRigActive(cell) ? cell.rig.host :
-              this.reorder.modifierFor(this.scope + ':' + cell.id))
+              this.reorder.canvasItemModifierFor(this.scope + ':' + cell.id))
             .zIndex(cell.leaving ? -1 : cell.focused ? 1 : 0)
             .hitTestBehavior(cell.leaving ? HitTestMode.None : HitTestMode.Default)
             .accessibilityLevel(cell.leaving ? 'no-hide-descendants' : 'auto')
@@ -1473,19 +1573,8 @@ export struct GalleryFeedCanvas {
         this.inViewport = ratio > 0
         if (this.inViewport) this.syncRetainedLayout()
       })
-      .onAreaChange((_old: Area, area: Area) => {
-        const width = Number.parseFloat(`${area.width}`)
-        const height = Number.parseFloat(`${area.height}`)
-        if (width <= 0 || height <= 0 || (width === this.viewportWidth && height === this.viewportHeight)) return
-        const anchor = this.center()
-        this.estimates.clear()
-        this.measured.clear()
-        this.listText.clear()
-        this.clearCaches()
-        this.viewportWidth = width
-        this.viewportHeight = height
-        LayoutSafeAreaBridge.publishGalleryContentWidth(width)
-        this.relayout(false, anchor)
+      .onSizeChange((_old: SizeOptions, area: SizeOptions) => {
+        this.surfaceSized(Number.parseFloat(`${area.width}`), Number.parseFloat(`${area.height}`))
       })
       .onReachEnd(() => { if (this.plane && this.canStartBottomRefresh()) this.onLoad() })
       .onScrollStart(() => { this.scrolling = true })
