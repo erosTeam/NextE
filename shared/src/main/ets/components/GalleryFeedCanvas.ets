@@ -91,6 +91,7 @@ export struct GalleryFeedCanvas {
   // Cards still holding their final rig pose after a flight, released a few per frame.
   private settling: FeedCell[] = []
   private prefetchPending: boolean = false
+  private waitForScrollToMountReserve: boolean = false
   private settledThisFrame: number = 0
   @Local private cells: FeedCell[] = []
   @Local private extent: number = 1
@@ -866,6 +867,12 @@ export struct GalleryFeedCanvas {
     // Read the VM at publication, independent of parent monitor ordering.
     // Appends, caption corrections and active layout springs keep their own paths.
     const version = this.populationVersion()
+    const sameRows = this.planeRows === this.feed.rows && version === this.lastPopulation
+    if (!sameRows) this.waitForScrollToMountReserve = false
+    // Rotation can expose a newly mounted offscreen placeholder in the old
+    // window image. Keep the existing reserve, but wait for real scrolling
+    // before extending it. Follow-up size/inset passes share this boundary.
+    if (windowLayout && sameRows && before.size > 0) this.waitForScrollToMountReserve = true
     const owner = version === this.lastPopulation ? this.owner : this.populationScope()
     const reorder = owner === this.owner && version !== this.lastPopulation && this.lastPopulation >= 0 && before.size > 0 &&
       !animate && !this.moving && this.active && this.mode === this.feed.mode && this.allowReorder() &&
@@ -1127,7 +1134,8 @@ export struct GalleryFeedCanvas {
         cells.push(prev)
         continue
       }
-      if (skipNewOffscreen && !prev && !(this.moving && this.anchor?.id === id) &&
+      if ((skipNewOffscreen || this.waitForScrollToMountReserve) && !prev &&
+        !(this.moving && this.anchor?.id === id) &&
         feedOutside(box, end, this.scrollY, this.scrollY + this.viewportHeight)) {
         continue
       }
@@ -1469,11 +1477,18 @@ export struct GalleryFeedCanvas {
       this.finishSettle()
       this.releaseRotationHold()
       // Ignore rounding of a programmatic scrollTo on the physical pixel grid.
-      if (Math.abs(this.getUIContext().vp2px(y - this.scrollY)) > 1) this.resizeFocus = undefined
+      const actualScroll = Math.abs(this.getUIContext().vp2px(y - this.scrollY)) > 1
+      const restoreReserve = actualScroll && this.waitForScrollToMountReserve
+      if (actualScroll) {
+        this.resizeFocus = undefined
+        this.waitForScrollToMountReserve = false
+      }
       this.scrollY = y
       if (this.moving) {
         this.anchor = undefined
         this.viewportMoved?.()
+      }
+      if (this.moving || restoreReserve) {
         this.window(undefined, this.viewportHeight, false, false, PREFETCH_MOUNT_BATCH)
       } else this.window()
     }
