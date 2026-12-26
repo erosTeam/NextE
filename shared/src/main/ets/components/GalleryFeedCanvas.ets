@@ -683,6 +683,7 @@ export struct GalleryFeedCanvas {
     this.releaseRotationHold()
     if (this.columns !== this.count(this.minimum()) || this.mode !== this.feed.mode) {
       this.resizeFocus = undefined
+      this.waitForScrollToMountReserve = false
       // R102: 82 caption measures before first movement belonged to three
       // other retained pages. Keep their keyed cells and scroll position.
       // Swiper can expose a neighbour before its selection becomes active.
@@ -819,6 +820,7 @@ export struct GalleryFeedCanvas {
   private resize(width: number, height: number): void {
     if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 ||
       (width === this.viewportWidth && height === this.viewportHeight)) return
+    const hadWidth = this.viewportWidth > 0
     const delta = width - this.viewportWidth
     const center = this.center()
     const keyboard = this.layout.keyboardHeight > 0
@@ -854,11 +856,11 @@ export struct GalleryFeedCanvas {
     this.viewportHeight = height
     if (this.active || this.inViewport) LayoutSafeAreaBridge.publishGalleryContentWidth(width)
     const preserveGesture = this.moving && delta === 0
-    this.relayout(preserveGesture, anchor, delta === 0, !preserveGesture)
+    this.relayout(preserveGesture, anchor, delta === 0, !preserveGesture, hadWidth && delta !== 0)
   }
 
   private relayout(animate: boolean, anchor?: FeedAnchor, refine: boolean = false,
-    windowLayout: boolean = false): void {
+    windowLayout: boolean = false, widthChanged: boolean = false): void {
     if (!this.mounted || this.viewportWidth <= 0 || this.viewportHeight <= 0) return
     this.finishSettle()
     this.pendingMeasure = false
@@ -872,7 +874,7 @@ export struct GalleryFeedCanvas {
     // Rotation can expose a newly mounted offscreen placeholder in the old
     // window image. Keep the existing reserve, but wait for real scrolling
     // before extending it. Follow-up size/inset passes share this boundary.
-    if (windowLayout && sameRows && before.size > 0) this.waitForScrollToMountReserve = true
+    if (widthChanged && sameRows && before.size > 0) this.waitForScrollToMountReserve = true
     const owner = version === this.lastPopulation ? this.owner : this.populationScope()
     const reorder = owner === this.owner && version !== this.lastPopulation && this.lastPopulation >= 0 && before.size > 0 &&
       !animate && !this.moving && this.active && this.mode === this.feed.mode && this.allowReorder() &&
@@ -1476,7 +1478,8 @@ export struct GalleryFeedCanvas {
       this.stopPendingReorder()
       this.finishSettle()
       this.releaseRotationHold()
-      // Ignore rounding of a programmatic scrollTo on the physical pixel grid.
+      // Relayout records its scrollTo target before the native callback.
+      // Ignore residual rounding on the physical pixel grid.
       const actualScroll = Math.abs(this.getUIContext().vp2px(y - this.scrollY)) > 1
       const restoreReserve = actualScroll && this.waitForScrollToMountReserve
       if (actualScroll) {

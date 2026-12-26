@@ -1297,6 +1297,27 @@ test('rotation mounts visible cards immediately and waits for scroll to refill t
     }
   }
   assert.ok(c.cells.some(cell=>!visible().has(cell.id)),'normal layout has a reserve')
+  for(const resize of [
+    c=>c.surfaceSized(c.viewportWidth,c.viewportHeight+400),
+    c=>{c.layout.bottomAvoidHeight+=12;c.reloaded()},
+  ]){
+    const area=fixture('simpleList')
+    resize(area.c)
+    area.settle()
+    assert.equal(area.c.cells.length,area.c.plane.window(area.c.scrollY,
+      area.c.viewportHeight,area.c.viewportHeight).length,'height or insets alone must refill the reserve')
+  }
+  for(const switchLayout of [
+    ({c,feed})=>{feed.mode='waterfall';c.changed()},
+    ({c,list})=>{list.setWidthFor('coverWall',72);c.changed()},
+  ]){
+    const area=fixture('coverWall')
+    area.c.surfaceSized(area.c.viewportHeight,area.c.viewportWidth)
+    switchLayout(area)
+    area.settle()
+    assert.equal(area.c.cells.length,area.c.plane.window(area.c.scrollY,
+      area.c.viewportHeight,area.c.viewportHeight).length,'a new layout must refill without scrolling')
+  }
   feed.mode='coverWall'
   c.changed()
   step()
@@ -1315,6 +1336,13 @@ test('rotation mounts visible cards immediately and waits for scroll to refill t
   settle()
   checkPublication(before)
 
+  before=mounted()
+  c.scroll(0)
+  runtime.y+=0.2
+  c.scroll(0)
+  settle()
+  checkPublication(before)
+
   const prior=mounted()
   runtime.y+=c.viewportHeight*2
   c.scroll(0)
@@ -1326,6 +1354,12 @@ test('rotation mounts visible cards immediately and waits for scroll to refill t
   assert.equal(c.cells.length,c.plane.window(c.scrollY,c.viewportHeight,c.viewportHeight).length)
 
   c.surfaceSized(h,w)
+  runtime.y=0
+  c.scroll(0)
+  settle()
+  assert.equal(c.scrollY,0)
+  assert.equal(c.cells.length,c.plane.window(0,c.viewportHeight,c.viewportHeight).length)
+  c.surfaceSized(w,h)
   // A fresh population can prefetch normally, even if it arrives after resize.
   feed.replace([...feed.rows.values()])
   c.reloaded()
