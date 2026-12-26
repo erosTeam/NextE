@@ -1343,6 +1343,23 @@ test('rotation mounts visible cards immediately and waits for scroll to refill t
   settle()
   checkPublication(before)
 
+  // Normalize floating-point noise so each callback is exactly one physical pixel.
+  const context=c.getUIContext()
+  c.getUIContext=()=>({...context,vp2px:vp=>Math.round(context.vp2px(vp)*1e8)/1e8})
+  runtime.y-=0.2
+  c.scroll(0)
+  const beforeMicroScroll=mounted()
+  for(let i=0;i<2;i++){
+    runtime.y+=context.px2vp(1)
+    c.scroll(0)
+    if(i===0) checkPublication(beforeMicroScroll)
+  }
+  settle()
+  assert.equal(c.cells.length,c.plane.window(c.scrollY,c.viewportHeight,c.viewportHeight).length,
+    'two one-pixel callbacks restore the reserve')
+
+  c.surfaceSized(h,w)
+  c.surfaceSized(w,h)
   const prior=mounted()
   runtime.y+=c.viewportHeight*2
   c.scroll(0)

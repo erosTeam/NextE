@@ -91,7 +91,7 @@ export struct GalleryFeedCanvas {
   // Cards still holding their final rig pose after a flight, released a few per frame.
   private settling: FeedCell[] = []
   private prefetchPending: boolean = false
-  private waitForScrollToMountReserve: boolean = false
+  private waitForScrollToMountReserve?: number
   private settledThisFrame: number = 0
   @Local private cells: FeedCell[] = []
   @Local private extent: number = 1
@@ -683,7 +683,7 @@ export struct GalleryFeedCanvas {
     this.releaseRotationHold()
     if (this.columns !== this.count(this.minimum()) || this.mode !== this.feed.mode) {
       this.resizeFocus = undefined
-      this.waitForScrollToMountReserve = false
+      this.waitForScrollToMountReserve = undefined
       // R102: 82 caption measures before first movement belonged to three
       // other retained pages. Keep their keyed cells and scroll position.
       // Swiper can expose a neighbour before its selection becomes active.
@@ -870,11 +870,11 @@ export struct GalleryFeedCanvas {
     // Appends, caption corrections and active layout springs keep their own paths.
     const version = this.populationVersion()
     const sameRows = this.planeRows === this.feed.rows && version === this.lastPopulation
-    if (!sameRows) this.waitForScrollToMountReserve = false
+    if (!sameRows) this.waitForScrollToMountReserve = undefined
     // Rotation can expose a newly mounted offscreen placeholder in the old
     // window image. Keep the existing reserve, but wait for real scrolling
     // before extending it. Follow-up size/inset passes share this boundary.
-    if (widthChanged && sameRows && before.size > 0) this.waitForScrollToMountReserve = true
+    if (widthChanged && sameRows && before.size > 0) this.waitForScrollToMountReserve = old
     const owner = version === this.lastPopulation ? this.owner : this.populationScope()
     const reorder = owner === this.owner && version !== this.lastPopulation && this.lastPopulation >= 0 && before.size > 0 &&
       !animate && !this.moving && this.active && this.mode === this.feed.mode && this.allowReorder() &&
@@ -963,6 +963,9 @@ export struct GalleryFeedCanvas {
     // origin and all compensated live boxes in one native transaction.
     const publish = (): void => {
       this.scrollY = offset
+      if (offset !== old && this.waitForScrollToMountReserve !== undefined) {
+        this.waitForScrollToMountReserve = offset
+      }
       this.extent = next.height
       this.footer = next.footer
       // Prefetched rows are not painted endpoints (R74 f19–22). During play,
@@ -1136,7 +1139,7 @@ export struct GalleryFeedCanvas {
         cells.push(prev)
         continue
       }
-      if ((skipNewOffscreen || this.waitForScrollToMountReserve) && !prev &&
+      if ((skipNewOffscreen || this.waitForScrollToMountReserve !== undefined) && !prev &&
         !(this.moving && this.anchor?.id === id) &&
         feedOutside(box, end, this.scrollY, this.scrollY + this.viewportHeight)) {
         continue
@@ -1481,11 +1484,11 @@ export struct GalleryFeedCanvas {
       // Relayout records its scrollTo target before the native callback.
       // Ignore residual rounding on the physical pixel grid.
       const actualScroll = Math.abs(this.getUIContext().vp2px(y - this.scrollY)) > 1
-      const restoreReserve = actualScroll && this.waitForScrollToMountReserve
-      if (actualScroll) {
-        this.resizeFocus = undefined
-        this.waitForScrollToMountReserve = false
-      }
+      const reserveOrigin = this.waitForScrollToMountReserve
+      const restoreReserve = reserveOrigin !== undefined &&
+        Math.abs(this.getUIContext().vp2px(y - reserveOrigin)) > 1
+      if (actualScroll) this.resizeFocus = undefined
+      if (restoreReserve) this.waitForScrollToMountReserve = undefined
       this.scrollY = y
       if (this.moving) {
         this.anchor = undefined
