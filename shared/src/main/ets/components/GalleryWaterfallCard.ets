@@ -84,6 +84,7 @@ export struct GalleryWaterfallCard {
   @Param compact: boolean = false;
   @Param transitionCoverId: string = '';
   @Param headingMoving: boolean = false
+  @Param titleMoving: boolean = false
   @Param hideCompactTags: boolean = false
   @Param rigTags: FeedTextUpdater[] | undefined = undefined
   @Param rigTagWidth: number = 0
@@ -394,7 +395,7 @@ export struct GalleryWaterfallCard {
         // One persistent title owns the flight: while the shared moving title is active it
         // carries the compact geometry, line spacing, colour and cover-above z-order. The
         // static copy must stay hidden so the same work never paints two titles.
-        .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+        .visibility(this.titleMoving || this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
           this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontColor(ThemeConstants.TEXT_ON_BRAND)
@@ -402,7 +403,7 @@ export struct GalleryWaterfallCard {
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .attributeModifier(this.rigFields?.title ?? this.titleReorderModifier())
+        .attributeModifier(this.titleMoving ? undefined : (this.rigFields?.title ?? this.titleReorderModifier()))
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -541,14 +542,14 @@ export struct GalleryWaterfallCard {
         })
         .onDisAppear(() => { GalleryHeadingFlight.layouts.delete(this.headingController) })
         .id(this.headingId())
-        .visibility(this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
+        .visibility(this.titleMoving || this.headingMoving || (this.titleRoute.heading.omit.length > 0 &&
           this.titleRoute.heading.omit === this.headingId()) ? Visibility.Hidden : Visibility.Visible)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .fontColor($r('sys.color.font_primary'))
         .maxLines(3)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .width('100%')
-        .attributeModifier(this.rigFields?.title)
+        .attributeModifier(this.titleMoving ? undefined : this.rigFields?.title)
       if (this.gallery.favNote.length > 0) {
         Text($r('app.string.gallery_fav_note', this.gallery.favNote))
           .id(this.reorderKey ? this.reorderKey + ':note' : '')
