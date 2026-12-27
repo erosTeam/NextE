@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 // Contract for the custom home sub-tab profile model + persistence (Phase 1).
-// .ets can't run in node, so this asserts the SOURCE invariants that matter: every CustomProfile field
-// is carried by copy()/serialize()/parse() (the classic ArkTS "added a field, forgot to copy it" bug),
-// the deserialize clamps + legacy migration + builtin seeds exist, and the storage keys are declared.
+// Check the storage shape and execute the ArkTS restore path for old profile rows.
+import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { runInNewContext } from 'node:vm'
 import { fileURLToPath } from 'node:url'
 import { dirname, join } from 'node:path'
 
@@ -92,13 +93,6 @@ must(
     settings.includes('Keep the only legacy copy intact'),
   'legacy custom-profile migration must preserve newer RDB state and retain the only legacy copy on failure',
 )
-must(settings.includes('migrateStarterNames(profiles)') &&
-  settings.includes('ensureBuiltins(migratedProfiles)') &&
-  settings.includes("p.searchText === 'language:chinese' && p.name === '汉化'") &&
-  settings.includes("c.name = AppStrings.get('tab_seed_chinese')") &&
-  settings.includes('return changed ? out : profiles') &&
-  settings.includes('if (migratedProfiles !== profiles || builtinProfiles !== migratedProfiles || normalized.changed)'),
-  'legacy 汉化 starter name and missing builtins must migrate and persist only changed restore output')
 {
   const store = read('shared/src/main/ets/storage/LocalDataStore.ets')
   const repo = read('shared/src/main/ets/storage/CustomProfilesRepository.ets')
@@ -180,16 +174,6 @@ must(
   must(settings.includes(u), `seedDefaults() missing builtin uuid: ${u}`),
 )
 must(
-  settings.includes('private static ensureBuiltins') &&
-    settings.includes('addMissingBuiltin(') &&
-    settings.includes('normalizeBuiltin(') &&
-    settings.includes('builtinListType(') &&
-    settings.includes('BUILTIN_WATCHED_UUID') &&
-    settings.includes("AppStrings.get('home_source_watched')") &&
-    settings.includes('PROFILE_TYPE_WATCHED'),
-  'restore must repair old/synced profile rows that are missing the built-in watched/subscription tab',
-)
-must(
   settings.includes('normalizeStarterProfiles(builtinProfiles, selected)') &&
     settings.includes('canonicalStarterUuid(p)') &&
     settings.includes("p.searchText === 'language:chinese'") &&
@@ -208,11 +192,115 @@ must(
   'StorageKeys.HOME_CUSTOM_PROFILES_SELECTED missing',
 )
 
+
+async function verifyLegacyRestore() {
+  const require = createRequire(import.meta.url)
+  const studio = process.env.DEVECO_STUDIO_APP ?? '/Applications/DevEco-Studio.app'
+  const ts = require(process.env.TYPESCRIPT_PATH ?? join(studio, 'Contents/tools/hvigor/hvigor/node_modules/typescript'))
+  const compile = (path, imports = {}) => {
+    const filename = `shared/src/main/ets/${path}.ets`
+    const { outputText } = ts.transpileModule(read(filename), {
+      compilerOptions: {
+        module: ts.ModuleKind.CommonJS,
+        target: ts.ScriptTarget.ES2020,
+        experimentalDecorators: true,
+      },
+    })
+    const context = {
+      exports: {},
+      ObservedV2: (value) => value,
+      Trace() {},
+      require(name) {
+        assert.ok(Object.hasOwn(imports, name), `Missing dependency ${name} for ${filename}`)
+        return imports[name]
+      },
+    }
+    runInNewContext(outputText, context, { filename })
+    return context.exports
+  }
+
+  const model = compile('model/CustomProfile', { '@kit.ArkTS': {} })
+  const zh = JSON.parse(read('entry/src/main/resources/zh_CN/element/string.json'))
+  const labels = new Map(zh.string.map(({ name, value }) => [name, value]))
+  const names = compile('settings/CustomProfileNames', {
+    '../model/CustomProfile': model,
+    '../i18n/AppStrings': { AppStrings: { get: (key) => labels.get(key) ?? key } },
+  })
+  const dependencies = {
+    '../model/CustomProfile': model,
+    './CustomProfileNames': names,
+    './TestLayoutIsolation': compile('settings/TestLayoutIsolation'),
+    '../constants/StorageKeys': compile('constants/StorageKeys'),
+    '../state/ListModeState': compile('state/ListModeState', { '@kit.ArkUI': {} }),
+    '@kit.ArkData': {
+      preferences: { getPreferences: async () => ({ getSync: (_key, fallback) => fallback }) },
+    },
+  }
+
+  const profile = (uuid, name, listType, extra = {}) =>
+    Object.assign(new model.CustomProfile(), { uuid, name, listType }, extra)
+  const values = (profiles) => Array.from(profiles, (item) => ({ ...item }))
+  for (const caseName of ['legacy Chinese name', 'missing subscription']) {
+    const defaultTab = profile('builtin-default', '自定义首页', 'gallery', { builtin: true })
+    const popular = profile('builtin-popular', '热门', 'popular', { builtin: true })
+    const watched = profile('builtin-watched', '订阅', 'watched', { builtin: true })
+    const chinese = profile('starter-language-chinese', '中文', 'gallery', { searchText: 'language:chinese' })
+    const custom = profile('custom', '汉化', 'gallery', { searchText: 'artist:example' })
+    const expected = [defaultTab, popular, watched, chinese, custom]
+    let profiles = expected.map((item) => item.copy())
+    if (caseName === 'legacy Chinese name') {
+      profiles[3].name = '汉化'
+    } else {
+      profiles.splice(2, 1)
+    }
+    let selected = chinese.uuid
+    const state = { profiles: [], selectedUuid: '' }
+    const writes = []
+    const scheduled = []
+    const warnings = []
+    const { CustomProfilesSettings } = compile('settings/CustomProfilesSettings', {
+      ...dependencies,
+      '../state/CustomProfilesState': { connectCustomProfiles: () => state },
+      '../diagnostics/DiagnosticLogger': { DiagnosticLogger: { warn: (...args) => warnings.push(args) } },
+      '../sync/SyncScheduler': { SyncScheduler: { requestAfterLocalWrite: (_ctx, reason) => scheduled.push(reason) } },
+      '../storage/CustomProfilesRepository': {
+        CustomProfilesRepository: {
+          repairResourceNames: async () => false, // Fixture rows have localized names and never contain raw resource keys.
+          loadProfiles: async () => profiles.map((item) => item.copy()),
+          loadSelected: async () => selected,
+          replaceAll: async (_ctx, next, nextSelected) => {
+            profiles = Array.from(next, (item) => item.copy())
+            selected = nextSelected
+            writes.push({ profiles: values(next), selected: nextSelected })
+          },
+        },
+      },
+    })
+
+    // Exercise each repair independently, then read back the migrated snapshot through restore again.
+    await CustomProfilesSettings.restore({})
+    assert.deepEqual(warnings, [], `${caseName}: restore succeeds`)
+    assert.deepEqual(values(state.profiles), values(expected), `${caseName}: restored profiles`)
+    assert.equal(state.selectedUuid, chinese.uuid, `${caseName}: preserved selection`)
+    assert.deepEqual(writes, [{ profiles: values(expected), selected: chinese.uuid }], `${caseName}: persisted repair`)
+    assert.equal(state.profiles[2].requiresLogin(), true, `${caseName}: subscription remains login-gated`)
+
+    await CustomProfilesSettings.restore({})
+    assert.deepEqual(warnings, [], `${caseName}: restoring persisted result succeeds`)
+    assert.deepEqual(values(state.profiles), values(expected), `${caseName}: repaired snapshot reads back`)
+    assert.equal(state.selectedUuid, chinese.uuid, `${caseName}: selection reads back`)
+    assert.equal(writes.length, 1, `${caseName}: unchanged restore does not rewrite profiles`)
+    assert.equal(scheduled.length, 1, `${caseName}: unchanged restore does not schedule sync`)
+  }
+  console.log('✓ custom-profiles restore: legacy Chinese name, missing subscription, and unchanged readback')
+}
+
 if (problems.length > 0) {
   console.error(`✗ custom-profiles contract: ${problems.length} problem(s)`)
   problems.forEach((p) => console.error('  - ' + p))
   process.exit(1)
 }
+await verifyLegacyRestore()
 console.log(
   `✓ custom-profiles contract: copy/serialize/parse all carry ${fields.length} fields; clamps + legacy migration + builtin seeds + storage keys present`,
 )
