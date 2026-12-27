@@ -1268,7 +1268,7 @@ export {
   SUBTAB_TRANSITION_SCOPE_TOPLIST,
   SUBTAB_TRANSITION_SCOPE_FAVORITES,
 } from './state/SubtabTransitionState'
-export { SubTabBar } from './components/SubTabBar'
+export { SubTabBar, SubTabCapsuleSurface } from './components/SubTabBar'
 export { TabItem } from './model/TabItem'
 export {
   CustomProfile,

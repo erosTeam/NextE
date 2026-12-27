@@ -5,6 +5,9 @@ import {
   connectHomeSourceVisualIndex,
   TabVisualIndexState,
   SubTabBar,
+  SubTabCapsuleSurface,
+  ImmersiveMaterialSettingsState,
+  connectImmersiveMaterialSettings,
   TabItem,
   CustomProfilesState,
   connectCustomProfiles,
@@ -39,6 +42,7 @@ export struct HomeSourceBar {
   @Local safeMode: SafeModeState = connectSafeMode();
   @Local themeDisplay: ThemeDisplayState = connectThemeDisplay();
   @Local tabStyle: SubTabStyleState = connectSubTabStyle();
+  @Local private immersiveMaterial: ImmersiveMaterialSettingsState = connectImmersiveMaterialSettings();
 
   // Must mirror HomePage.visibleSources() order so the visual index lines up with the right tab:
   // non-hidden profiles, login-gated (watched/favorite need an account). The TabItem label is the
@@ -76,6 +80,7 @@ export struct HomeSourceBar {
         tabs: this.tabs(),
         visualIndex: this.visual.value,
         selectedIndex: this.selectedIndex(),
+        fadeCapsuleEdges: !this.safeMode.restricted(),
         onSelect: (index: number) => {
           const items: TabItem[] = this.tabs()
           if (index >= 0 && index < items.length && items[index].key !== this.profiles.selectedUuid) {
@@ -99,7 +104,8 @@ export struct HomeSourceBar {
           left: this.isCapsule() ? 0 : ThemeConstants.SPACE_XS,
           right: this.isCapsule() ? ThemeConstants.SPACE_MD : ThemeConstants.SPACE_SM,
         })
-        .backgroundColor(Color.Transparent)
+        .attributeModifier(new SubTabCapsuleSurface(this.isCapsule(), this.immersiveMaterial.level))
+        .backgroundColor(this.isCapsule() ? this.themeTracked(SubTabCapsuleSurface.fill()) : Color.Transparent)
         .alignSelf(this.isCapsule() ? ItemAlign.Center : ItemAlign.Start)
         // Fine nudge so the chip's center matches the top-aligned tab labels' baseline exactly.
         .offset({ y: this.isCapsule() ? 0 : -2 })

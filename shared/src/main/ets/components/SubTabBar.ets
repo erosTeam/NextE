@@ -1,5 +1,5 @@
 import { deviceInfo } from '@kit.BasicServicesKit'
-import { uiMaterial } from '@kit.ArkUI'
+import { LengthMetrics, uiMaterial } from '@kit.ArkUI'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { SubTabStyleSettings } from '../settings/SubTabStyleSettings'
 import { SubTabStyleState, connectSubTabStyle } from '../state/SubTabStyleState'
@@ -18,10 +18,34 @@ const INDICATOR_W: number = 18
 const TAB_GAP: number = ThemeConstants.SPACE_XS
 const BAR_PAD: number = 0
 const PILL_HEIGHT: number = 30
+const CAPSULE_EDGE_FADE: number = ThemeConstants.SPACE_XL
 // Underline baseline (V2Next FeedPills: indicator at TAB_BAR_HEIGHT - 14): the tab labels are TOP-aligned
 // with a small top padding, and the 3px indicator sits just under them — so the bar fills its height
 // tightly instead of floating a centred label with empty space above/below (which read as a tall bar).
 const INDICATOR_Y: number = SELECTOR_BAR_HEIGHT - 14
+
+// Home's fixed list button and inactive category pills track the same native glass and fallback.
+export class SubTabCapsuleSurface implements AttributeModifier<CommonAttribute> {
+  private readonly glass: boolean
+  private readonly level: string
+
+  constructor(glass: boolean, level: string) {
+    this.glass = glass
+    this.level = level
+  }
+
+  static fill(): ResourceColor {
+    return deviceInfo.apiAvailable('26.0.0') ? Color.Transparent : $r('sys.color.ohos_id_color_button_normal')
+  }
+
+  applyNormalAttribute(control: CommonAttribute): void {
+    if (deviceInfo.apiAvailable('26.0.0')) {
+      control.systemMaterial(this.glass
+        ? ImmersiveMaterialSettings.systemMaterial(this.level, uiMaterial.ImmersiveStyle.ULTRA_THIN, false, false)
+        : undefined)
+    }
+  }
+}
 
 /**
  * Shared selector sub-tab bar with a V2Next-style SLIDING indicator (FeedPills / IndexTitleBarComponents
@@ -42,6 +66,8 @@ export struct SubTabBar {
   @Param visualIndex: number = 0;
   // Discrete selected index from the selection bus. Scrolling listens to this, not visualIndex.
   @Param selectedIndex: number = -1;
+  // The home host opts in when the fixed list button occupies the end of the capsule row.
+  @Param fadeCapsuleEdges: boolean = false;
   @Event onSelect: (index: number) => void = (_i: number) => {};
   // Per-tab measured widths (onAreaChange) so the indicator tracks real tab centres, not a uniform guess.
   @Local tabWidths: number[] = [];
@@ -101,15 +127,6 @@ export struct SubTabBar {
     return this.isCapsule() ? this.onFillTextColor(i) : this.tabAccentColor(i)
   }
 
-  private inactiveMaterial(): uiMaterial.Material | undefined {
-    if (deviceInfo.apiAvailable('26.0.0')) {
-      return ImmersiveMaterialSettings.systemMaterial(
-        this.immersiveMaterial.level, uiMaterial.ImmersiveStyle.ULTRA_THIN, false, false,
-      )
-    }
-    return undefined
-  }
-
   private tabFill(i: number): ResourceColor {
     if (!this.isCapsule()) {
       return Color.Transparent
@@ -117,8 +134,7 @@ export struct SubTabBar {
     if (this.visualSelectedIndex() === i) {
       return this.tabAccentColor(i)
     }
-    return deviceInfo.apiAvailable('26.0.0')
-      ? Color.Transparent : this.themeTracked($r('sys.color.ohos_id_color_button_normal'))
+    return this.themeTracked(SubTabCapsuleSurface.fill())
   }
 
   private visualSelectedIndex(): number {
@@ -357,81 +373,44 @@ export struct SubTabBar {
           this.tabs,
           (tab: TabItem, index: number) => {
             ListItem() {
-              // systemMaterial requires API 26; preserve the existing pill on older systems.
-              if (deviceInfo.apiAvailable('26.0.0')) {
-                Row({ space: 3 }) {
-                  Text(tab.label)
-                    .fontSize(ThemeConstants.FONT_SIZE_BODY)
+              Row({ space: 3 }) {
+                Text(tab.label)
+                  .fontSize(ThemeConstants.FONT_SIZE_BODY)
+                  .fontColor(
+                    this.visualSelectedIndex() === index
+                      ? this.selectedTextColor(index)
+                      : this.themeTracked($r('sys.color.font_secondary')),
+                  )
+                  .fontWeight(this.visualSelectedIndex() === index ? FontWeight.Bold : FontWeight.Regular)
+                  .maxLines(1)
+                if (tab.count >= 0) {
+                  Text(`${tab.count}`)
+                    .fontSize(ThemeConstants.FONT_SIZE_TINY)
                     .fontColor(
                       this.visualSelectedIndex() === index
                         ? this.selectedTextColor(index)
-                        : this.themeTracked($r('sys.color.font_secondary')),
+                        : this.themeTracked($r('sys.color.font_tertiary')),
                     )
-                    .fontWeight(this.visualSelectedIndex() === index ? FontWeight.Bold : FontWeight.Regular)
-                    .maxLines(1)
-                  if (tab.count >= 0) {
-                    Text(`${tab.count}`)
-                      .fontSize(ThemeConstants.FONT_SIZE_TINY)
-                      .fontColor(
-                        this.visualSelectedIndex() === index
-                          ? this.selectedTextColor(index)
-                          : this.themeTracked($r('sys.color.font_tertiary')),
-                      )
-                  }
                 }
-                .padding({
-                  left: ThemeConstants.SPACE_MD,
-                  right: ThemeConstants.SPACE_MD,
-                  top: this.isCapsule() ? 0 : ThemeConstants.SPACE_XS,
-                })
-                .height(this.isCapsule() ? PILL_HEIGHT : undefined)
-                .borderRadius(this.isCapsule() ? ThemeConstants.RADIUS_ROUND : 0)
-                .clip(this.isCapsule())
-                .systemMaterial(this.isCapsule() && this.visualSelectedIndex() !== index ? this.inactiveMaterial() : undefined)
-                .backgroundColor(this.tabFill(index))
-                .onClick(() => {
-                  this.onSelect(index)
-                })
-                .onAreaChange((_oldValue: Area, newValue: Area) => {
-                  this.updateTabLayout(index, newValue)
-                })
-              } else {
-                Row({ space: 3 }) {
-                  Text(tab.label)
-                    .fontSize(ThemeConstants.FONT_SIZE_BODY)
-                    .fontColor(
-                      this.visualSelectedIndex() === index
-                        ? this.selectedTextColor(index)
-                        : this.themeTracked($r('sys.color.font_secondary')),
-                    )
-                    .fontWeight(this.visualSelectedIndex() === index ? FontWeight.Bold : FontWeight.Regular)
-                    .maxLines(1)
-                  if (tab.count >= 0) {
-                    Text(`${tab.count}`)
-                      .fontSize(ThemeConstants.FONT_SIZE_TINY)
-                      .fontColor(
-                        this.visualSelectedIndex() === index
-                          ? this.selectedTextColor(index)
-                          : this.themeTracked($r('sys.color.font_tertiary')),
-                      )
-                  }
-                }
-                .padding({
-                  left: ThemeConstants.SPACE_MD,
-                  right: ThemeConstants.SPACE_MD,
-                  top: this.isCapsule() ? 0 : ThemeConstants.SPACE_XS,
-                })
-                .height(this.isCapsule() ? PILL_HEIGHT : undefined)
-                .borderRadius(this.isCapsule() ? ThemeConstants.RADIUS_ROUND : 0)
-                .clip(this.isCapsule())
-                .backgroundColor(this.tabFill(index))
-                .onClick(() => {
-                  this.onSelect(index)
-                })
-                .onAreaChange((_oldValue: Area, newValue: Area) => {
-                  this.updateTabLayout(index, newValue)
-                })
               }
+              .padding({
+                left: ThemeConstants.SPACE_MD,
+                right: ThemeConstants.SPACE_MD,
+                top: this.isCapsule() ? 0 : ThemeConstants.SPACE_XS,
+              })
+              .height(this.isCapsule() ? PILL_HEIGHT : undefined)
+              .borderRadius(this.isCapsule() ? ThemeConstants.RADIUS_ROUND : 0)
+              .clip(this.isCapsule())
+              .attributeModifier(new SubTabCapsuleSurface(
+                this.isCapsule() && this.visualSelectedIndex() !== index, this.immersiveMaterial.level,
+              ))
+              .backgroundColor(this.tabFill(index))
+              .onClick(() => {
+                this.onSelect(index)
+              })
+              .onAreaChange((_oldValue: Area, newValue: Area) => {
+                this.updateTabLayout(index, newValue)
+              })
             }
           },
           (tab: TabItem, index: number) => this.tabRenderKey(tab, index),
@@ -440,7 +419,9 @@ export struct SubTabBar {
       .listDirection(Axis.Horizontal)
       .alignListItem(this.isCapsule() ? ListItemAlign.Center : ListItemAlign.Start)
       .contentStartOffset(this.isCapsule() ? ThemeConstants.SPACE_MD : 0)
+      // Keep the end gutter in scrollable content so the final capsule can clear the fade.
       .contentEndOffset(this.isCapsule() ? ThemeConstants.SPACE_MD : 0)
+      .fadingEdge(this.isCapsule() && this.fadeCapsuleEdges, { fadingEdgeLength: LengthMetrics.vp(CAPSULE_EDGE_FADE) })
       .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
         this.setScrollOffsetX(this.currentScrollOffsetX())
       })

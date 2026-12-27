@@ -76,6 +76,11 @@ allowlist、临时桥接或时间戳/随机 key 强制重渲染的 workaround。
   末尾 `Blank`、spacer 或 content inset 机械改成父容器固定 padding，从而永久缩小可视区域。
   系统半模态已经处理的键盘或安全区也不得在内层重复占用；局部 inset 必须对应当前容器仍然存在的
   实际遮挡，而不是直接复用全窗口 avoid-area 数值。
+- 首页分类使用胶囊且显示列表键时，列表键与未选中的分类胶囊共用原生光感材质和旧系统底色。
+  分类由原生横向 List 在溢出处渐隐，末端留白随内容滚动，确保最后一项能完整显示。列表键固定在 List
+  外，继续进入「标签管理」。下划线、安全模式隐藏列表键的场景及排行和收藏不启用渐隐。
+  依据 [Koma 现代书架分类栏](https://github.com/honjow/Koma/commit/dbd8ed1f3) 和
+  [ArkUI List 渐隐](https://developer.huawei.com/consumer/cn/doc/harmonyos-references/ts-container-scrollable-common)。
 - 横屏摄像头避让由实际内容视口消费 `LayoutSafeAreaState.sidePadding`。在施加横向边距前读取窗口坐标，按
   孔位与当前子栏、标题槽或操作栏的交集避让，扣除该容器已有的系统栏及浮动底栏留白。背景、系统栏和原生
   菜单沿用原容器。详见 [ContentCutout](../../shared/src/main/ets/utils/ContentCutout.ets)。
