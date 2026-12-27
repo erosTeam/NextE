@@ -6,9 +6,14 @@ import {
   ThemeConstants,
   appMotion,
   MotionPolicy,
+  ContentSidePadding,
+  CutoutRect,
+  LayoutSafeAreaState,
   connectDownloadQueue,
   connectDownloadQueueSignal,
   connectDownloadView,
+  connectLayoutSafeArea,
+  viewportFromArea,
 } from 'shared'
 import { DownloadQueueTaskProjection } from '../model/DownloadQueueTaskProjection'
 
@@ -72,6 +77,14 @@ export struct DownloadTaskGroupHeader {
   // reorder while this layout animation is still moving rows.
   @Event onFoldStart: () => void = () => {}
   @Local private downloadView: DownloadViewState = connectDownloadView()
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea()
+  @Local private viewport: CutoutRect | undefined = undefined
+
+  private captionSides(): ContentSidePadding {
+    const inset = this.pinned ? ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM : ThemeConstants.SPACE_SM
+    // The ordinary header is already inside SecondaryListScaffold. Only the HDS mirror owns its gap.
+    return this.pinned && this.viewport ? this.layout.sidePadding(inset, this.viewport) : { left: inset, right: inset }
+  }
 
   build() {
     Row() {
@@ -84,9 +97,9 @@ export struct DownloadTaskGroupHeader {
     }
     .width('100%')
     .height(DOWNLOAD_PINNED_TASK_GROUP_HEADER_HEIGHT)
-    .padding({
-      left: this.pinned ? ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM : ThemeConstants.SPACE_SM,
-      right: this.pinned ? ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM : ThemeConstants.SPACE_SM,
+    .padding(this.captionSides())
+    .onAreaChange((_oldValue: Area, area: Area) => {
+      if (this.pinned) this.viewport = viewportFromArea(area)
     })
     .accessibilityRole(AccessibilityRoleType.BUTTON)
     .accessibilityDescription(this.downloadView.groupFolded(this.viewType, this.group) ?

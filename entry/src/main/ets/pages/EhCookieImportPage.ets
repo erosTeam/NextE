@@ -11,7 +11,9 @@ import {
   closeLoginFlowToAccount,
   connectNavStack,
   connectLayoutSafeArea,
+  CutoutRect,
   LayoutSafeAreaState,
+  viewportFromArea,
   ThemeConstants,
   ListRowDivider,
   DiagnosticLogger,
@@ -34,6 +36,7 @@ import {
 export struct EhCookieImportPage {
   private stack: NavPathStack = connectNavStack().stack;
   private layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local private formViewport: CutoutRect | undefined = undefined;
   @Local cookieText: string = '';
   @Local parsedCookies: CookieJarEntry[] = [];
   @Local submitting: boolean = false;
@@ -86,7 +89,14 @@ export struct EhCookieImportPage {
       .height('100%')
       .align(Alignment.Top)
       // Content sits below the immersive HDS title bar (which scrolls over content otherwise).
-      .padding({ top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT })
+      .padding({
+        top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT,
+        left: this.layout.sidePadding(0, this.formViewport).left,
+        right: this.layout.sidePadding(0, this.formViewport).right,
+      })
+      .onAreaChange((_oldValue: Area, newValue: Area) => {
+        this.formViewport = viewportFromArea(newValue)
+      })
     }
     .titleBar(immersiveTitleBar($r('app.string.cookie_import_title')))
     .backgroundColor($r('sys.color.ohos_id_color_sub_background'))

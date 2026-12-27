@@ -4,10 +4,12 @@ import {
   AppSearchField,
   AppStrings,
   BasicDataSource,
+  CutoutRect,
   LayoutSafeAreaState,
   ThemeConstants,
   connectLayoutSafeArea,
   immersiveTitleBar,
+  viewportFromArea,
 } from 'shared'
 import { SystemSymbolEntry, createSystemSymbolCatalog } from '../generated/SystemSymbolCatalog'
 
@@ -15,6 +17,8 @@ import { SystemSymbolEntry, createSystemSymbolCatalog } from '../generated/Syste
 export struct SystemSymbolBrowserPage {
   @Local private keyword: string = ''
   @Local private resultCount: number = 0
+  @Local private searchViewport: CutoutRect | undefined = undefined
+  @Local private gridViewport: CutoutRect | undefined = undefined
   private layout: LayoutSafeAreaState = connectLayoutSafeArea()
   private allSymbols: SystemSymbolEntry[] = []
   private dataSource: BasicDataSource<SystemSymbolEntry> = new BasicDataSource<SystemSymbolEntry>()
@@ -104,9 +108,12 @@ export struct SystemSymbolBrowserPage {
             .width('100%')
         }
         .padding({
-          left: ThemeConstants.SPACE_MD,
-          right: ThemeConstants.SPACE_MD,
+          left: this.layout.sidePadding(ThemeConstants.SPACE_MD, this.searchViewport).left,
+          right: this.layout.sidePadding(ThemeConstants.SPACE_MD, this.searchViewport).right,
           bottom: ThemeConstants.SPACE_MD,
+        })
+        .onAreaChange((_oldValue: Area, newValue: Area) => {
+          this.searchViewport = viewportFromArea(newValue)
         })
         if (this.resultCount === 0) {
           Text($r('app.string.search_no_results'))
@@ -135,9 +142,12 @@ export struct SystemSymbolBrowserPage {
           .layoutWeight(1)
           .width('100%')
           .padding({
-            left: ThemeConstants.SPACE_MD,
-            right: ThemeConstants.SPACE_MD,
+            left: this.layout.sidePadding(ThemeConstants.SPACE_MD, this.gridViewport).left,
+            right: this.layout.sidePadding(ThemeConstants.SPACE_MD, this.gridViewport).right,
             bottom: this.layout.bottomAvoidHeight + ThemeConstants.SPACE_XL,
+          })
+          .onAreaChange((_oldValue: Area, newValue: Area) => {
+            this.gridViewport = viewportFromArea(newValue)
           })
         }
       }

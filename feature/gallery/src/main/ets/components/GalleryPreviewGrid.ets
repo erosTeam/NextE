@@ -4,7 +4,6 @@ import {
   ThemeConstants,
   EhGalleryImage,
   EhSpriteThumbnail,
-  PreviewThumbTile,
   GroupedListSection,
   ListMode,
   ListModeSettings,
@@ -29,10 +28,17 @@ import {
   connectSiteMode,
   ThumbnailGridMotionController,
   ThumbnailGridRect,
+  CutoutRect,
+  LayoutSafeAreaState,
+  connectLayoutSafeArea,
+  viewportFromArea,
   computeThumbGridRect,
   computeThumbGridTotalHeight,
   THUMBNAIL_DEFAULT_LABEL_H,
 } from 'shared'
+import { DetailThumbnailHandoff, DetailThumbnailReadingPoint } from './DetailThumbnailHandoff'
+import { GalleryDetailTile, GalleryDetailTileInput, GalleryDetailThumbnailHost,
+  GalleryDetailThumbnailTile } from './GalleryDetailThumbnailHost'
 
 // Horizontal-mode row thumb height (eros_fe ThumbHorizontalList ~200 incl. labels): each thumb keeps
 // its true aspect at this height so its width varies with no white-border padding.
@@ -155,6 +161,12 @@ class GalleryPreviewRenderFrameCallback extends FrameCallback {
 @ComponentV2
 export struct GalleryPreviewGrid {
   @Require @Param images: EhGalleryImage[];
+  @Param metadataScroller: Scroller | undefined = undefined;
+  @Param metadataViewport: CutoutRect | undefined = undefined;
+  @Param handoff: DetailThumbnailHandoff | undefined = undefined;
+  @Param thumbnailHost: GalleryDetailThumbnailHost | undefined = undefined;
+  @Event onCompactGridMeasured: () => void = (): void => {};
+  @Event readScrollRevision: () => number = (): number => 0;
   @Param total: number = 0;
   @Param hasMore: boolean = false;
   @Param horizontal: boolean = false;
@@ -182,13 +194,37 @@ export struct GalleryPreviewGrid {
   private preloadedSpriteUrls: string[] = [];
   private renderBatchScheduled: boolean = false;
   private renderBatchEpoch: number = 0;
+  private lastViewport: CutoutRect | undefined = undefined;
+  private lastWindowHeightPx: number = 0;
+  private handoffGrid: CutoutRect | undefined = undefined;
+  @Local private safeArea: LayoutSafeAreaState = connectLayoutSafeArea();
+  private readingPage: number = 0;
+  private readingFraction: number = 0;
+  private readingRevision: number = -1;
+  private awaitsGridMeasurement: boolean = false;
+  private readonly readVisiblePoint = (): DetailThumbnailReadingPoint | undefined => this.readVisibleThumbnail()
 
   aboutToAppear(): void {
+    if (!this.hidden && !this.horizontal && this.handoff) {
+      this.handoff.read = this.readVisiblePoint
+      if (this.handoff.pending) {
+        this.renderedImageCount = this.images.length
+        const layout = this.handoff.compactLayout
+        if (this.handoff.compactPrepared && layout && !this.handoff.targetWide) {
+          this.measuredWidth = layout.gridWidth
+          this.lastViewport = this.metadataViewport
+          this.lastWindowHeightPx = this.safeArea.mainWindowHeightPx
+          this.rememberReadingPoint(this.handoff.pending)
+          this.handoff.pending = undefined
+        }
+      }
+    }
     this.preloadSpriteSheets()
     this.scheduleNextRenderBatch()
   }
 
   aboutToDisappear(): void {
+    if (this.handoff?.read === this.readVisiblePoint) this.handoff.read = undefined
     this.renderBatchEpoch += 1
     this.renderBatchScheduled = false
     this.thumbMotion.reset()
@@ -503,6 +539,157 @@ export struct GalleryPreviewGrid {
     )
   }
 
+  private gridId(): string {
+    return `gallery-detail-compact-thumbs-${this.transitionScope}`
+  }
+
+  private readVisibleThumbnail(): DetailThumbnailReadingPoint | undefined {
+    if (this.hidden || this.horizontal || this.measuredWidth <= 0 || !this.metadataViewport) return undefined
+    const ui = this.getUIContext()
+    const box = ui.getComponentUtils().getRectangleById(this.gridId())
+    const viewport = this.metadataViewport
+    const gridTop = ui.px2vp(box.windowOffset.y)
+    const fraction = 0.45
+    const line = viewport.top + viewport.height * fraction - gridTop
+    if (line < 0 || line >= ui.px2vp(box.size.height)) return undefined
+    const columns = this.activeLayoutCols()
+    const row = line / (this.gridCellRect(0).height + ThemeConstants.SPACE_SM)
+    const count = Math.min(this.images.length, this.renderedImageCount)
+    const item = this.images[Math.min(count - 1, Math.floor(row) * columns + Math.floor(columns / 2))]
+    return item ? { page: item.page, rowFraction: row - Math.floor(row), viewportFraction: fraction } : undefined
+  }
+
+  private rememberReadingPoint(point: DetailThumbnailReadingPoint): void {
+    this.readingPage = point.page
+    this.readingFraction = point.rowFraction
+    this.readingRevision = this.readScrollRevision()
+  }
+
+  private applyHandoff(grid: CutoutRect, viewport: CutoutRect | undefined): void {
+    const handoff = this.handoff
+    const point = handoff?.pending
+    if (!handoff || handoff.targetWide || !point || !viewport || !this.metadataScroller) return
+    const offset = this.metadataScroller.currentOffset()
+    if (!offset) return
+    const index = this.images.findIndex((image: EhGalleryImage): boolean => image.page === point.page)
+    if (index < 0) return
+    handoff.pending = undefined
+    this.rememberReadingPoint(point)
+    const cell = this.gridCellRect(index)
+    const target = offset.yOffset + grid.top + cell.y +
+      point.rowFraction * (cell.height + ThemeConstants.SPACE_SM) -
+      (viewport.top + viewport.height * point.viewportFraction)
+    this.metadataScroller.scrollTo({ xOffset: 0, yOffset: Math.max(0, target), animation: false })
+  }
+
+  private adjustGridScroll(grid: CutoutRect, viewport: CutoutRect, scroller: Scroller,
+    index: number, offset: number): void {
+    const cell = this.gridCellRect(index)
+    const delta = grid.top + cell.y + this.readingFraction * (cell.height + ThemeConstants.SPACE_SM) -
+      (viewport.top + viewport.height * 0.45)
+    if (Math.abs(this.getUIContext().vp2px(delta)) > 1) {
+      scroller.scrollTo({ xOffset: 0, yOffset: Math.max(0, offset + delta), animation: false })
+    }
+  }
+
+  private gridHeightMeasured(grid: CutoutRect): boolean {
+    return Math.abs(this.getUIContext().vp2px(grid.height - this.gridContainerHeight())) <= 1
+  }
+
+  @Monitor('metadataViewport')
+  private onMetadataViewportChanged(): void {
+    if (this.handoffGrid) this.applyHandoff(this.handoffGrid, this.metadataViewport)
+  }
+
+  private resizeGrid(oldArea: Area, area: Area): void {
+    const grid = viewportFromArea(area)
+    if (!grid) return
+    const oldViewport = this.lastViewport
+    const actualViewport = this.metadataViewport
+    const windowHeight = this.safeArea.mainWindowHeightPx
+    const ui = this.getUIContext()
+    // The parent's area notification can arrive after the grid's. A measured full-height
+    // List can use the new window height in that transaction. Partial panes keep their own bounds.
+    const viewport: CutoutRect | undefined = actualViewport && oldViewport && windowHeight > 0 &&
+      windowHeight !== this.lastWindowHeightPx && Math.round(ui.vp2px(oldViewport.height)) === this.lastWindowHeightPx &&
+      Math.round(ui.vp2px(actualViewport.height)) === this.lastWindowHeightPx ? {
+        left: actualViewport.left, top: actualViewport.top, width: actualViewport.width, height: ui.px2vp(windowHeight),
+      } : actualViewport
+    this.lastViewport = viewport
+    this.lastWindowHeightPx = windowHeight
+    this.handoffGrid = grid
+    const currentOffset = this.metadataScroller?.currentOffset()
+    if (this.handoff && !this.handoff.targetWide && viewport && currentOffset && grid.width === this.measuredWidth &&
+      this.gridHeightMeasured(grid)) {
+      this.handoff.compactLayout = {
+        viewportWidth: viewport.width,
+        gridWidth: grid.width,
+        gridOrigin: currentOffset.yOffset + grid.top - viewport.top,
+        topInset: this.safeArea.topAvoidHeight,
+      }
+      this.onCompactGridMeasured()
+    }
+    const width = grid.width
+    if (width === this.measuredWidth) {
+      this.applyHandoff(grid, viewport)
+      if (this.awaitsGridMeasurement && this.gridHeightMeasured(grid)) {
+        this.awaitsGridMeasurement = false
+        const scroller = this.metadataScroller
+        const index = this.renderedImages().findIndex((image: EhGalleryImage): boolean => image.page === this.readingPage)
+        if (scroller && viewport && index >= 0 && this.readingRevision === this.readScrollRevision()) {
+          this.adjustGridScroll(grid, viewport, scroller, index, scroller.currentOffset().yOffset)
+        }
+      }
+      return
+    }
+    this.awaitsGridMeasurement = false
+    if (this.measuredWidth <= 0) {
+      if (this.handoff?.pending) {
+        this.thumbMotion.publishWindowLayout(this.motionEpoch, (nextEpoch: number): void => {
+          this.measuredWidth = width
+          this.motionEpoch = nextEpoch
+          this.applyHandoff(grid, viewport)
+        })
+      } else {
+        this.measuredWidth = width
+      }
+      return
+    }
+    const oldGrid = viewportFromArea(oldArea)
+    const cols = this.activeLayoutCols()
+    const stride = this.gridCellRect(0).height + ThemeConstants.SPACE_SM
+    const line = oldViewport && oldGrid ? oldViewport.top + oldViewport.height * 0.45 - oldGrid.top : -1
+    const items = this.renderedImages()
+    const revision = this.readScrollRevision()
+    if (revision !== this.readingRevision) this.readingPage = 0
+    if (this.readingPage === 0 && oldGrid && line >= 0 && line < oldGrid.height) {
+      const row = Math.floor(line / stride)
+      const item = items[Math.min(items.length - 1, row * cols + Math.floor(cols / 2))]
+      if (item) {
+        this.readingPage = item.page
+        this.readingFraction = line / stride - row
+        this.readingRevision = revision
+      }
+    }
+    const index = items.findIndex((image: EhGalleryImage): boolean => image.page === this.readingPage)
+    const scroller = this.metadataScroller
+    const offset = scroller?.currentOffset().yOffset ?? 0
+    // Keep the compact preview's parent List in charge of document scrolling. Preserve a
+    // point inside the preview only when the reading line was inside it before reflow.
+    this.thumbMotion.publishWindowLayout(this.motionEpoch, (nextEpoch: number): void => {
+      this.measuredWidth = width
+      this.layoutCols = 0
+      this.flightContainerH = 0
+      this.motionEpoch = nextEpoch
+      if (index >= 0 && viewport && scroller) {
+        // The first width callback can still carry the old content height. On expansion the
+        // native List may clamp this target until it measures the new grid height.
+        this.awaitsGridMeasurement = !this.gridHeightMeasured(grid)
+        this.adjustGridScroll(grid, viewport, scroller, index, offset)
+      }
+    })
+  }
+
   @Builder
   gridPeek() {
     Stack({ alignContent: Alignment.TopStart }) {
@@ -510,19 +697,11 @@ export struct GalleryPreviewGrid {
         this.renderedImages(),
         (img: EhGalleryImage, index: number) => {
           Stack({ alignContent: Alignment.TopStart }) {
-            PreviewThumbTile({
-              image: img,
-              reloadToken: this.thumbnailReloadToken,
-              loadDuringDetailPush: true,
-              explicitWidth: this.gridCellRect(index).width,
-              transitionSourceId: this.transitionSourceId(img),
-              imageScaleMotion: this.thumbMotion.imageModifierFor(this.previewTileMotionId(img), this.motionEpoch),
-              labelShiftMotion: this.thumbMotion.labelModifierFor(this.previewTileMotionId(img), this.motionEpoch),
-              radiusMotion: this.thumbMotion.radiusModifierFor(this.previewTileMotionId(img), this.motionEpoch),
-              onTap: () => {
-                this.onOpen(img)
-              },
-            })
+            if (this.thumbnailHost && this.thumbnailHost.contains(img.page)) {
+              GalleryDetailThumbnailTile({ host: this.thumbnailHost, input: this.detailTileInput(img, index) })
+            } else {
+              GalleryDetailTile(this.detailTileInput(img, index))
+            }
           }
           .width(this.gridCellRect(index).width)
           .height(this.gridCellRect(index).height)
@@ -533,6 +712,7 @@ export struct GalleryPreviewGrid {
         (img: EhGalleryImage) => `${img.page}`,
       )
     }
+    .id(this.gridId())
     .width('100%')
     .height(this.gridContainerHeight())
     .clip(false)
@@ -562,12 +742,22 @@ export struct GalleryPreviewGrid {
           this.pinchCommitted = false
         }),
     )
-    .onAreaChange((_oldValue: Area, newValue: Area) => {
-      const parsed: number = Number.parseFloat(`${newValue.width}`)
-      if (parsed > 0) {
-        this.measuredWidth = parsed
-      }
-    })
+    .onAreaChange((oldArea: Area, area: Area) => this.resizeGrid(oldArea, area))
+  }
+
+  private detailTileInput(img: EhGalleryImage, index: number): GalleryDetailTileInput {
+    const id = this.previewTileMotionId(img)
+    return {
+      image: img,
+      reloadToken: this.thumbnailReloadToken,
+      loadDuringDetailPush: true,
+      explicitWidth: this.gridCellRect(index).width,
+      sourceId: this.transitionSourceId(img),
+      imageMotion: this.thumbMotion.imageModifierFor(id, this.motionEpoch),
+      labelMotion: this.thumbMotion.labelModifierFor(id, this.motionEpoch),
+      radiusMotion: this.thumbMotion.radiusModifierFor(id, this.motionEpoch),
+      onTap: () => this.onOpen(img),
+    }
   }
 
   build() {

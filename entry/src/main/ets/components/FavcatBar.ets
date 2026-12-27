@@ -1,3 +1,4 @@
+import { connectLayoutSafeArea, CutoutRect, LayoutSafeAreaState, viewportFromArea } from 'shared'
 import {
   Favcat,
   FavSelectionState,
@@ -57,6 +58,9 @@ export struct FavcatBar {
     return index < 0 ? 0 : index
   }
 
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local private viewport: CutoutRect | undefined = undefined;
+
   build() {
     SubTabBar({
       tabs: this.tabs(),
@@ -72,6 +76,8 @@ export struct FavcatBar {
         }
       },
     })
+    .padding(this.viewport ? this.layout.sidePadding(0, this.viewport, false) : { left: 0, right: 0 })
+    .onAreaChange((_old: Area, area: Area) => { this.viewport = viewportFromArea(area) })
   }
 }
 @Builder

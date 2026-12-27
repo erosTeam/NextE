@@ -1,6 +1,10 @@
 import {
   AppSearchField,
   AppStrings,
+  connectLayoutSafeArea,
+  CutoutRect,
+  LayoutSafeAreaState,
+  viewportFromArea,
   ThemeConstants,
 } from 'shared'
 
@@ -31,6 +35,8 @@ export class SearchPageFieldState {
 export struct SearchPageField {
   @Param fieldState: SearchPageFieldState = new SearchPageFieldState();
   @Local private fieldText: string = '';
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local private viewport: CutoutRect | undefined = undefined;
 
   aboutToAppear(): void {
     this.fieldText = this.fieldState.keyword
@@ -65,10 +71,11 @@ export struct SearchPageField {
     .height(SEARCH_FIELD_BOTTOM_HEIGHT)
     .alignItems(VerticalAlign.Center)
     .padding({
-      left: ThemeConstants.SPACE_LG,
-      right: ThemeConstants.SPACE_LG,
+      left: ThemeConstants.SPACE_LG + (this.viewport ? this.layout.sidePadding(0, this.viewport, false).left : 0),
+      right: ThemeConstants.SPACE_LG + (this.viewport ? this.layout.sidePadding(0, this.viewport, false).right : 0),
       bottom: ThemeConstants.SPACE_SM,
     })
+    .onAreaChange((_old: Area, area: Area) => { this.viewport = viewportFromArea(area) })
   }
 }
 @Builder

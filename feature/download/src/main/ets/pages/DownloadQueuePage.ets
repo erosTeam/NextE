@@ -2500,6 +2500,7 @@ export struct DownloadQueuePage {
         stickyHeaders: false,
         backToTop: this.galleryDetailBackToTop.primaryEnabled(),
         bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
+        floatingBottomClearance: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
         onDidScroll: (offset: number, state: ScrollState) => {
           this.onQueueDidScroll(viewType, offset, state)
           if (viewType === this.downloadView.viewType && this.onDidScroll) {

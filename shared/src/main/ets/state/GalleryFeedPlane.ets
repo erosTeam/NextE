@@ -352,7 +352,7 @@ export class FeedPlane {
   footer: number = 0
   // Per-lane monotone rows let a fling query only the viewport and its cache.
   private lanes: string[][] = []
-  constructor(works: FeedWork[], mode: string, width: number, columns: number, top: number, bottom: number) {
+  constructor(works: FeedWork[], mode: string, width: number, columns: number, top: number, bottom: number, left: number = 0) {
     const row = isFeedRow(mode)
     const simple = mode === ListMode.SIMPLE_LIST
     const overlay = isFeedOverlay(mode)
@@ -386,7 +386,7 @@ export class FeedPlane {
       const r = work.source
       const contain = feedModeIsContain(mode, r, cw, ch)
       const imageWidth = r > 0 ? (contain ? Math.min(cw, ch * r) : Math.max(cw, ch * r)) : cw
-      this.boxes.set(work.id, { x: inset + lane * (w + horizontalGap), y: row ? rowTop : ends[lane], width: w, height: h,
+      this.boxes.set(work.id, { x: left + inset + lane * (w + horizontalGap), y: row ? rowTop : ends[lane], width: w, height: h,
         insetX: insetX, insetY: insetY, coverWidth: cw, coverHeight: ch, mode: mode, imageWidth: imageWidth,
         imageHeight: r > 0 ? imageWidth / r : ch, textX: simple ? insetX + cw + T.SPACE_SM : row ? cw : 0, textY: ty })
       this.lanes[lane].push(work.id)

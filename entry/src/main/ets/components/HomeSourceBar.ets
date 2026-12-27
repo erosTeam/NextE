@@ -1,3 +1,4 @@
+import { connectLayoutSafeArea, CutoutRect, LayoutSafeAreaState, viewportFromArea } from 'shared'
 import {
   AuthState,
   connectAuth,
@@ -66,6 +67,9 @@ export struct HomeSourceBar {
     return SubTabStyleSettings.isCapsule(this.tabStyle.style)
   }
 
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local private viewport: CutoutRect | undefined = undefined;
+
   build() {
     Row() {
       SubTabBar({
@@ -105,6 +109,8 @@ export struct HomeSourceBar {
       }
     }
     .width('100%')
+    .padding(this.viewport ? this.layout.sidePadding(0, this.viewport, false) : { left: 0, right: 0 })
+    .onAreaChange((_old: Area, area: Area) => { this.viewport = viewportFromArea(area) })
     .height('100%')
     .alignItems(VerticalAlign.Center)
   }

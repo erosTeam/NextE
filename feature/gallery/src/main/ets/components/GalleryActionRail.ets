@@ -1,6 +1,11 @@
 import {
   ActionHandEdgeState,
   connectActionHandEdge,
+  connectLayoutSafeArea,
+  ContentSidePadding,
+  CutoutRect,
+  LayoutSafeAreaState,
+  viewportFromArea,
   ThemeConstants,
 } from 'shared'
 
@@ -19,6 +24,18 @@ export struct GalleryActionFabRail {
   @Local shouldAnimate: boolean = false;
   @Local moving: boolean = false;
   private movementRevision: number = 0;
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local private railViewport: CutoutRect | undefined = undefined;
+
+  private railSides(): ContentSidePadding {
+    const viewport = this.railViewport
+    const inset = this.railInset()
+    if (!viewport) return { left: inset, right: inset }
+    // HDS activity padding sits outside the visible buttons.
+    const activity = this.activityInset()
+    return this.layout.sidePadding(inset, { left: viewport.left, width: viewport.width,
+      top: viewport.top + activity, height: viewport.height - 2 * activity }, false)
+  }
 
   @Monitor('actionEdge.edge')
   private moveToEdge(): void {
@@ -58,7 +75,7 @@ export struct GalleryActionFabRail {
   }
 
   private groupX(): number {
-    const inner: number = this.availableWidth - this.railInset() * 2
+    const inner: number = this.availableWidth - this.railSides().left - this.railSides().right
     const width: number = this.readWidth + this.favoriteWidth + ThemeConstants.SPACE_SM -
       this.activityInset() * 2
     return Math.max(0, inner - width) * (1 - this.edgeProgress)
@@ -115,7 +132,8 @@ export struct GalleryActionFabRail {
     }
     .width('100%')
     .height(this.outerHeight())
-    .padding({ left: this.railInset(), right: this.railInset() })
+    .padding(this.railSides())
+    .onAreaChange((_old: Area, area: Area) => { this.railViewport = viewportFromArea(area) })
     .hitTestBehavior(HitTestMode.Transparent)
     .clip(false)
     .position({ left: 0, bottom: this.railInset() })

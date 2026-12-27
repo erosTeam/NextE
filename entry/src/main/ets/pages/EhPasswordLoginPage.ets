@@ -6,7 +6,9 @@ import {
   closeLoginFlowToAccount,
   connectNavStack,
   connectLayoutSafeArea,
+  CutoutRect,
   LayoutSafeAreaState,
+  viewportFromArea,
   ThemeConstants,
   immersiveTitleBar,
 } from 'shared'
@@ -21,6 +23,7 @@ import {
 export struct EhPasswordLoginPage {
   private stack: NavPathStack = connectNavStack().stack;
   private layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local private formViewport: CutoutRect | undefined = undefined;
   @Local username: string = '';
   @Local password: string = '';
   @Local submitting: boolean = false;
@@ -80,7 +83,14 @@ export struct EhPasswordLoginPage {
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
-      .padding({ top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT })
+      .padding({
+        top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT,
+        left: this.layout.sidePadding(0, this.formViewport).left,
+        right: this.layout.sidePadding(0, this.formViewport).right,
+      })
+      .onAreaChange((_oldValue: Area, newValue: Area) => {
+        this.formViewport = viewportFromArea(newValue)
+      })
     }
     .titleBar(immersiveTitleBar($r('app.string.password_login_title')))
     .backgroundColor($r('sys.color.ohos_id_color_sub_background'))

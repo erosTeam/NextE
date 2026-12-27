@@ -905,6 +905,7 @@ export struct FavcatPage {
           onLayoutSettled: () => this.refreshReorderBaseline(),
           topPadding: SELECTOR_BAR_HEIGHT,
           bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
+          floatingBottomClearance: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
           controller: this.refreshController,
           onRefresh: async () => {
             requestGalleryCoverRetry()
@@ -943,6 +944,7 @@ export struct FavcatPage {
           listSpace: ThemeConstants.SPACE_SM,
           topPadding: SELECTOR_BAR_HEIGHT,
           bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
+          floatingBottomClearance: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
           itemCount: this.vm.itemCount,
           normalizeContentIndexes: true,
           controller: this.refreshController,

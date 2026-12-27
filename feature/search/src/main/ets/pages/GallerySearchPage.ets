@@ -48,6 +48,9 @@ import {
   SearchFilterSettings,
   connectLayoutSafeArea,
   LayoutSafeAreaState,
+  ContentSidePadding,
+  CutoutRect,
+  viewportFromArea,
   Favcat,
   FavSelectionState,
   connectFavSelection,
@@ -788,6 +791,13 @@ export struct GallerySearchPage {
     })
   }
 
+  @Local private searchBodyViewport: CutoutRect | undefined = undefined
+
+  private searchBodySides(): ContentSidePadding {
+    const base = ThemeConstants.SPACE_LG
+    return this.searchBodyViewport ? this.layout.sidePadding(base, this.searchBodyViewport) : { left: base, right: base }
+  }
+
   @Builder
   DirectLinkSuggestionView() {
     List({ space: ThemeConstants.SPACE_XS, scroller: this.suggestionScroller }) {
@@ -825,8 +835,8 @@ export struct GallerySearchPage {
         .width('100%')
         .alignItems(VerticalAlign.Center)
         .padding({
-          left: ThemeConstants.SPACE_LG,
-          right: ThemeConstants.SPACE_LG,
+          left: this.searchBodySides().left,
+          right: this.searchBodySides().right,
           top: ThemeConstants.SPACE_SM,
           bottom: ThemeConstants.SPACE_SM,
         })
@@ -891,8 +901,8 @@ export struct GallerySearchPage {
             .width('100%')
             .alignItems(VerticalAlign.Center)
             .padding({
-              left: ThemeConstants.SPACE_LG,
-              right: ThemeConstants.SPACE_LG,
+              left: this.searchBodySides().left,
+              right: this.searchBodySides().right,
               top: ThemeConstants.SPACE_SM,
               bottom: ThemeConstants.SPACE_SM,
             })
@@ -1002,8 +1012,8 @@ export struct GallerySearchPage {
         }
         .width('100%')
         .padding({
-          left: ThemeConstants.SPACE_LG,
-          right: ThemeConstants.SPACE_LG,
+          left: this.searchBodySides().left,
+          right: this.searchBodySides().right,
           top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_FIELD_BOTTOM_HEIGHT +
           ThemeConstants.SPACE_MD,
           bottom: this.layout.bottomAvoidHeight + ThemeConstants.SPACE_LG,
@@ -1024,8 +1034,8 @@ export struct GallerySearchPage {
       .width('100%')
       .height('100%')
       .padding({
-        left: ThemeConstants.SPACE_LG,
-        right: ThemeConstants.SPACE_LG,
+        left: this.searchBodySides().left,
+        right: this.searchBodySides().right,
         top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_FIELD_BOTTOM_HEIGHT +
         ThemeConstants.SPACE_MD,
         bottom: ThemeConstants.SPACE_LG,
@@ -1358,6 +1368,7 @@ export struct GallerySearchPage {
         .height('100%')
         .id(this.layoutRootId())
         .onAreaChange((_oldValue: Area, newValue: Area) => {
+          this.searchBodyViewport = viewportFromArea(newValue)
           const h: number = Number.parseFloat(`${newValue.height}`)
           if (h > 0) {
             this.windowHeight = h

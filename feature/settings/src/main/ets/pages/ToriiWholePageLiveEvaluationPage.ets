@@ -1,12 +1,14 @@
 import { HdsNavDestination } from '@kit.UIDesignKit'
 import {
   AppStrings,
+  CutoutRect,
   LayoutSafeAreaState,
   ThemeConstants,
   ToriiWholePageLiveEvaluationPageReport,
   ToriiWholePageLiveEvaluationReport,
   connectLayoutSafeArea,
   immersiveTitleBar,
+  viewportFromArea,
 } from 'shared'
 
 export class ToriiWholePageLiveEvaluationRouteParams {
@@ -19,6 +21,7 @@ export struct ToriiWholePageLiveEvaluationPage {
   @Local private report: ToriiWholePageLiveEvaluationReport =
     new ToriiWholePageLiveEvaluationReport();
   private layout: LayoutSafeAreaState = connectLayoutSafeArea()
+  @Local private reportViewport: CutoutRect | undefined = undefined
 
   private elapsedText(value: number): string {
     return value >= 1000 ? `${(value / 1000).toFixed(1)} s` : `${value} ms`
@@ -111,14 +114,17 @@ export struct ToriiWholePageLiveEvaluationPage {
         }
         .width('100%')
         .padding({
-          left: ThemeConstants.SPACE_MD,
-          right: ThemeConstants.SPACE_MD,
+          left: this.layout.sidePadding(ThemeConstants.SPACE_MD, this.reportViewport).left,
+          right: this.layout.sidePadding(ThemeConstants.SPACE_MD, this.reportViewport).right,
           bottom: this.layout.bottomAvoidHeight + ThemeConstants.SPACE_XL,
         })
       }
       .width('100%')
       .height('100%')
       .edgeEffect(EdgeEffect.Spring)
+      .onAreaChange((_oldValue: Area, newValue: Area) => {
+        this.reportViewport = viewportFromArea(newValue)
+      })
     }
     .titleBar(immersiveTitleBar($r('app.string.comic_torii_live_evaluation_result_title')))
     .backgroundColor($r('sys.color.ohos_id_color_sub_background'))

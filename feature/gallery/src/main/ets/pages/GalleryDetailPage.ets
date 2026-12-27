@@ -79,7 +79,14 @@ import {
   connectRemoteFavoriteSlotCache,
   ViewedGallery,
   ViewedHistorySettings,
+  PullRefresh,
   PullRefreshListScaffold,
+  ContentSidePadding,
+  connectListMode,
+  ListMode,
+  galleryWaterfallColumnCount,
+  computeThumbGridRect,
+  THUMBNAIL_DEFAULT_LABEL_H,
   PullRefreshController,
   GroupedListSection,
   ConciseListRow,
@@ -119,6 +126,8 @@ import {
   LayoutSafeAreaBridge,
   LayoutSafeAreaState,
   connectLayoutSafeArea,
+  CutoutRect,
+  viewportFromArea,
   ReaderSuperResolutionService,
   GalleryTitleTranslationService,
   ReaderThumbnailTransitionCoordinator,
@@ -134,6 +143,8 @@ import { GalleryCoverBackdropImage } from '../components/GalleryCoverBackdropIma
 import { GalleryInfoBar } from '../components/GalleryInfoBar'
 import { GalleryTagsCard } from '../components/GalleryTagsCard'
 import { GalleryPreviewGrid } from '../components/GalleryPreviewGrid'
+import { DetailThumbnailHandoff } from '../components/DetailThumbnailHandoff'
+import { GalleryDetailThumbnailHost } from '../components/GalleryDetailThumbnailHost'
 import { GalleryCommentsCard } from '../components/GalleryCommentsCard'
 import { GalleryAddTagsSheet } from '../components/GalleryAddTagsSheet'
 import { GalleryTorrentsContent } from './GalleryTorrentsPage'
@@ -327,6 +338,10 @@ export struct GalleryDetailPage {
     connectNavStack().isSplitMode,
   );
   @Local detailMetadataWidth: number = 0;
+  @Local private detailSplit: boolean = false;
+  @Local private detailViewport: CutoutRect | undefined = undefined;
+  private thumbnailHandoff: DetailThumbnailHandoff = new DetailThumbnailHandoff();
+  private thumbnailHost: GalleryDetailThumbnailHost = new GalleryDetailThumbnailHost();
   @Local private detailBackdropHeight: number = 0;
   @Local private detailBackdropScroll: number = 0;
   @Local private detailBackdropPull: number = 0;
@@ -482,6 +497,52 @@ export struct GalleryDetailPage {
     ) && this.detailRootWidth >= ThemeConstants.GALLERY_DETAIL_SPLIT_MIN_WIDTH
   }
 
+  private initialFullPreviewViewport(): CutoutRect | undefined {
+    const viewport = this.detailViewport
+    if (!viewport) return undefined
+    // These are the same two equal-width panes attached by the workspace Row.
+    const width = viewport.width / 2
+    return { left: viewport.left + width, top: viewport.top, width, height: viewport.height }
+  }
+
+  @Monitor('tabletLayout.mode', 'layoutSafeArea.mainWindowWidthPx', 'layoutSafeArea.mainWindowHeightPx')
+  private updateDetailSplit(): void {
+    const split = this.usesSplitDetailLayout()
+    if (split === this.detailSplit) return
+    const offset = this.scroller.currentOffset()?.yOffset ?? 0
+    this.thumbnailHandoff.switchPane(split, this.metadataScrollRevision)
+    const viewport = this.detailViewport
+    const opening = !split && viewport ? this.compactThumbnailOffset(viewport) : undefined
+    this.thumbnailHandoff.compactPrepared = opening !== undefined
+    this.metadataInitialOffset = opening ?? offset
+    if (opening !== undefined && viewport) {
+      // Publish the measured compact document and its scroll origin in the same initial layout.
+      // An existing List first exposes the metadata position when the preview is inserted.
+      this.metadataViewport = viewport
+      this.metadataUsesScroll = true
+    }
+    this.detailSplit = split
+    this.syncGalleryDetailBackToTopWorkspace()
+  }
+
+  private compactThumbnailOffset(viewport: CutoutRect): number | undefined {
+    const point = this.thumbnailHandoff.pending
+    const layout = this.thumbnailHandoff.compactLayout
+    if (!point || !layout || this.compactLayoutGallery !== this.vm.gallery ||
+      this.thumbMode.hideGalleryThumbnails || this.thumbMode.horizontalThumbnails ||
+      Math.abs(this.getUIContext().vp2px(layout.viewportWidth - viewport.width)) > 1) return undefined
+    const index = this.vm.images.findIndex((image: EhGalleryImage): boolean => image.page === point.page)
+    if (index < 0) return undefined
+    const override = connectListMode().overrideWidthFor(ListMode.THUMBNAIL_GRID)
+    const minimum = override > 0 ? override : ThemeConstants.PREVIEW_THUMB_MIN_W
+    const columns = galleryWaterfallColumnCount(layout.gridWidth, minimum, ThemeConstants.SPACE_SM, 0)
+    const cell = computeThumbGridRect(index, layout.gridWidth, 0, 0, ThemeConstants.SPACE_SM,
+      columns, THUMBNAIL_DEFAULT_LABEL_H)
+    const origin = layout.gridOrigin + this.layoutSafeArea.topAvoidHeight - layout.topInset
+    return Math.max(0, origin + cell.y + point.rowFraction * (cell.height + ThemeConstants.SPACE_SM) -
+      viewport.height * point.viewportFraction)
+  }
+
   private usesWideSplitWorkspace(): boolean {
     return this.navStackHolder.isSplitMode && this.usesSplitDetailLayout()
   }
@@ -625,6 +686,7 @@ export struct GalleryDetailPage {
     if (this.params.gid.length === 0 || this.vm.images.length === 0) {
       return
     }
+    this.thumbnailHost.retain(this.vm.images)
     this.fullPreviewVm.syncDetailFirstPage(
       this.allThumbnailsParams(0, false),
       !this.fullPreviewMustReset,
@@ -664,12 +726,14 @@ export struct GalleryDetailPage {
 
   aboutToAppear(): void {
     this.detailDisposed = false
+    this.updateDetailSplit()
     this.syncDownloadChipState('appear')
     this.scheduleSuperResolutionPreparation()
   }
 
   aboutToDisappear(): void {
     this.detailDisposed = true
+    this.thumbnailHost.retain([])
     this.retireRemoteFavoriteEditor()
     // Left before the 5s debounce fired → this open was transient; don't record it.
     if (this.historyTimer >= 0) {
@@ -3020,154 +3084,271 @@ export struct GalleryDetailPage {
     }
   }
 
+  @Local private metadataViewport: CutoutRect | undefined = undefined;
+  private metadataScrollRevision: number = 0;
+
   @Builder
-  private DetailMetadataPane(showCompactPreview: boolean) {
+  private DetailMetadataPane() {
     Stack({ alignContent: Alignment.TopStart }) {
       this.DetailCoverBackdrop()
-      PullRefreshListScaffold({
-        scroller: this.scroller,
-        backToTop: this.galleryDetailBackToTop.detailEnabled(
-          this.navigationDestinationId,
-          GALLERY_DETAIL_BACK_TO_TOP_METADATA,
-        ),
-        listSpace: ThemeConstants.SPACE_MD,
-        bottomPadding: ThemeConstants.SPACE_XXL + ThemeConstants.BUTTON_HEIGHT,
-        controller: this.refreshController,
-        onRefresh: async () => {
-          this.compactPreviewReloadToken += 1
-          await this.vm.refresh()
-        },
-        onUserScroll: () => {
-          this.galleryDetailBackToTop.selectDetailOwner(
-            this.navigationDestinationId,
-            GALLERY_DETAIL_BACK_TO_TOP_METADATA,
-          )
-        },
-        onBottomRefresh: async () => {
-          if (showCompactPreview) {
-            this.openThumbnails(this.detailBottomPreviewInitialPage())
-          }
-        },
-        canStartBottomRefresh: () => showCompactPreview && this.vm.images.length > 0,
-        onTopPullOffsetChange: (offset: number) => {
-          this.detailBackdropPull = offset
-        },
-        onDidScroll: (offset: number) => {
-          this.updateDetailBackdropScroll(offset)
-          const past: boolean = offset > 160
-          if (past !== this.showNavTitle) {
-            this.showNavTitle = past
-          }
-        },
-      }) {
-        ListItem() {
-          GalleryHeaderCard({
-            gallery: this.vm.gallery,
-            transitionCoverId: this.transitionCoverTargetId(),
-            onTitleTap: () => {
-              this.openFullTitleSheet()
-            },
-            titleSheetShown: this.isDetailSheetActive(DETAIL_SHEET_FULL_TITLE),
-            titleSheetContent: () => {
-              this.DetailSheet()
-            },
-            onTitleSheetDisappear: () => {
-              if (this.detailSheetKind === DETAIL_SHEET_FULL_TITLE) {
-                this.closeDetailSheet()
-              }
-            },
-            onUploader: (name: string) => {
-              connectSearchAction().publishUploader(name)
-            },
-          })
-        }
-        ListItem() {
-          GalleryInfoBar({
-            gallery: this.vm.gallery,
-            loaded: this.vm.loaded,
-            onOpenInfo: () => {
-              this.openGalleryInfo()
-            },
-          })
-        }
-        ListItem() {
-          this.relationsRow()
-        }
-
-        if (this.vm.gallery.tagGroups.length > 0) {
-          ListItem() {
-            GalleryTagsCard({
-              gallery: this.vm.gallery,
-              onTagVoteChanged: (namespace: string, tagText: string, vote: number) => {
-                this.vm.applyTagVote(namespace, tagText, vote)
-              },
-            })
-          }
-        }
-
-        // Comments remain in the metadata pane, before the compact first-page preview.
-        if (this.visiblePreviewComments().length > 0) {
-          ListItem() {
-            GalleryCommentsCard({
-              comments: this.visiblePreviewComments(),
-              referenceComments: this.vm.comments,
-              max: 2,
-              surfaceColor: $r('app.color.gallery_detail_card_background'),
-              onMore: () => {
-                this.openComments()
-              },
-              onAuthor: (name: string) => {
-                connectSearchAction().publishUploader(name)
-              },
-            })
-          }
-        }
-
-        if (showCompactPreview) {
-          // The established compact path remains the first-page peek plus standalone all-thumbnails route.
-          if (this.vm.images.length > 0) {
-            ListItem() {
-              GalleryPreviewGrid({
-                images: this.vm.images,
-                total: this.fileCountNum(),
-                hasMore: this.vm.hasMorePreviews(),
-                horizontal: this.thumbMode.horizontalThumbnails,
-                hidden: this.thumbMode.hideGalleryThumbnails,
-                thumbnailReloadToken: this.compactPreviewReloadToken,
-                transitionScope: this.readerTransitionScope,
-                onOpen: (img: EhGalleryImage) => {
-                  this.openReaderFromThumbnail(img)
-                },
-                onMore: (initialImagePage: number) => {
-                  this.openThumbnails(initialImagePage)
-                },
-              })
-            }
-          } else if (this.vm.loading && !this.vm.cachedDetailApplied) {
-            ListItem() {
-              PageLoadingState({ expand: false })
-            }
-            .padding(ThemeConstants.SPACE_MD)
-          } else if (this.vm.error.length > 0) {
-            ListItem() {
-              PageErrorState({
-                message: this.vm.error,
-                expand: false,
-                retryAction: () => {
-                  this.retryDetailLoad()
-                },
-              })
-            }
-          }
-        }
-      }
-      if (showCompactPreview) {
-        this.ReadFabRail()
+      if (!this.metadataUsesScroll) {
+        this.DetailMetadataList()
+      } else if (this.detailSplit) {
+        this.DetailMetadataScroll(false)
+      } else {
+        this.DetailMetadataScroll(true)
       }
     }
     .width('100%')
     .height('100%')
     .id('gallery-detail-pane')
+  }
+
+  @Local private metadataUsesScroll: boolean = false;
+  private compactLayoutGallery: EhGallery | undefined = undefined;
+  @Local private metadataScrollEnabled: boolean = true;
+  @Local private metadataSpringEdges: number = EffectEdge.START | EffectEdge.END;
+  private metadataInitialOffset: number = 0;
+
+  private onMetadataUserScroll(): void {
+    this.metadataScrollRevision += 1
+    this.galleryDetailBackToTop.selectDetailOwner(this.navigationDestinationId, GALLERY_DETAIL_BACK_TO_TOP_METADATA)
+  }
+
+  private onMetadataScrolled(offset: number): void {
+    if (!this.detailSplit) this.thumbnailHandoff.recordCompactScroll(this.metadataScrollRevision)
+    this.updateDetailBackdropScroll(offset)
+    const past = offset > 160
+    if (past !== this.showNavTitle) this.showNavTitle = past
+  }
+
+  private metadataSides(): ContentSidePadding {
+    return this.metadataViewport ? this.layoutSafeArea.sidePadding(ThemeConstants.SPACE_MD, this.metadataViewport, true) :
+      { left: ThemeConstants.SPACE_MD, right: ThemeConstants.SPACE_MD }
+  }
+
+  @Builder
+  private MetadataHeader() {
+    GalleryHeaderCard({
+      gallery: this.vm.gallery,
+      transitionCoverId: this.transitionCoverTargetId(),
+      onTitleTap: () => {
+        this.openFullTitleSheet()
+      },
+      titleSheetShown: this.isDetailSheetActive(DETAIL_SHEET_FULL_TITLE),
+      titleSheetContent: () => {
+        this.DetailSheet()
+      },
+      onTitleSheetDisappear: () => {
+        if (this.detailSheetKind === DETAIL_SHEET_FULL_TITLE) {
+          this.closeDetailSheet()
+        }
+      },
+      onUploader: (name: string) => {
+        connectSearchAction().publishUploader(name)
+      },
+    })
+  }
+
+  @Builder
+  private MetadataInfo() {
+    GalleryInfoBar({
+      gallery: this.vm.gallery,
+      loaded: this.vm.loaded,
+      onOpenInfo: () => {
+        this.openGalleryInfo()
+      },
+    })
+  }
+
+  @Builder
+  private MetadataRelations() {
+    this.relationsRow()
+  }
+
+  @Builder
+  private MetadataTags() {
+    GalleryTagsCard({
+      gallery: this.vm.gallery,
+      onTagVoteChanged: (namespace: string, tagText: string, vote: number) => {
+        this.vm.applyTagVote(namespace, tagText, vote)
+      },
+    })
+  }
+
+  @Builder
+  private MetadataComments() {
+    GalleryCommentsCard({
+      comments: this.visiblePreviewComments(),
+      referenceComments: this.vm.comments,
+      max: 2,
+      surfaceColor: $r('app.color.gallery_detail_card_background'),
+      onMore: () => {
+        this.openComments()
+      },
+      onAuthor: (name: string) => {
+        connectSearchAction().publishUploader(name)
+      },
+    })
+  }
+
+  @Builder
+  private MetadataPreview() {
+    // The established compact path remains the first-page peek plus standalone all-thumbnails route.
+    if (this.vm.images.length > 0) {
+      GalleryPreviewGrid({
+        images: this.vm.images,
+        metadataScroller: this.scroller,
+        metadataViewport: this.metadataViewport,
+        handoff: this.thumbnailHandoff,
+        onCompactGridMeasured: () => { this.compactLayoutGallery = this.vm.gallery },
+        thumbnailHost: this.thumbnailHost,
+        readScrollRevision: (): number => this.metadataScrollRevision,
+        total: this.fileCountNum(),
+        hasMore: this.vm.hasMorePreviews(),
+        horizontal: this.thumbMode.horizontalThumbnails,
+        hidden: this.thumbMode.hideGalleryThumbnails,
+        thumbnailReloadToken: this.compactPreviewReloadToken,
+        transitionScope: this.readerTransitionScope,
+        onOpen: (img: EhGalleryImage) => {
+          this.openReaderFromThumbnail(img)
+        },
+        onMore: (initialImagePage: number) => {
+          this.openThumbnails(initialImagePage)
+        },
+      })
+    } else if (this.vm.loading && !this.vm.cachedDetailApplied) {
+      PageLoadingState({ expand: false })
+      .padding(ThemeConstants.SPACE_MD)
+    } else if (this.vm.error.length > 0) {
+      PageErrorState({
+        message: this.vm.error,
+        expand: false,
+        retryAction: () => {
+          this.retryDetailLoad()
+        },
+      })
+    }
+  }
+
+  @Builder
+  private DetailMetadataList() {
+    PullRefreshListScaffold({
+      scroller: this.scroller,
+      backToTop: this.galleryDetailBackToTop.detailEnabled(
+        this.navigationDestinationId,
+        GALLERY_DETAIL_BACK_TO_TOP_METADATA,
+      ),
+      listSpace: ThemeConstants.SPACE_MD,
+      bottomPadding: ThemeConstants.SPACE_XXL + ThemeConstants.BUTTON_HEIGHT,
+      controller: this.refreshController,
+      onRefresh: async () => {
+        this.compactPreviewReloadToken += 1
+        await this.vm.refresh()
+      },
+      onListAreaChange: (area: Area) => {
+        this.metadataViewport = viewportFromArea(area)
+      },
+      onUserScroll: () => { this.onMetadataUserScroll() },
+      onBottomRefresh: async () => {
+        if (!this.detailSplit) {
+          this.openThumbnails(this.detailBottomPreviewInitialPage())
+        }
+      },
+      canStartBottomRefresh: () => !this.detailSplit && this.vm.images.length > 0,
+      onTopPullOffsetChange: (offset: number) => {
+        this.detailBackdropPull = offset
+      },
+      onDidScroll: (offset: number) => { this.onMetadataScrolled(offset) },
+    }) {
+      ListItem() {
+        this.MetadataHeader()
+      }
+      ListItem() {
+        this.MetadataInfo()
+      }
+      ListItem() {
+        this.MetadataRelations()
+      }
+      if (this.vm.gallery.tagGroups.length > 0) {
+        ListItem() {
+          this.MetadataTags()
+        }
+      }
+      if (this.visiblePreviewComments().length > 0) {
+        ListItem() {
+          this.MetadataComments()
+        }
+      }
+      if (!this.detailSplit && (this.vm.images.length > 0 || (this.vm.loading && !this.vm.cachedDetailApplied) || this.vm.error.length > 0)) {
+        ListItem() {
+          this.MetadataPreview()
+        }
+      }
+    }
+  }
+
+  @Builder
+  private DetailMetadataScroll(compact: boolean) {
+    PullRefresh({
+      scroller: this.scroller,
+      controller: this.refreshController,
+      indicatorTop: this.layoutSafeArea.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT / 2,
+      bottomIndicatorBottom: this.layoutSafeArea.bottomAvoidHeight + ThemeConstants.SPACE_XXL + ThemeConstants.BUTTON_HEIGHT,
+      onRefresh: async () => {
+        this.compactPreviewReloadToken += 1
+        await this.vm.refresh()
+      },
+      onBottomRefresh: async () => {
+        if (compact) this.openThumbnails(this.detailBottomPreviewInitialPage())
+      },
+      canStartBottomRefresh: () => compact && this.vm.images.length > 0,
+      onTopPullOffsetChange: (offset: number) => { this.detailBackdropPull = offset },
+      onScrollEnableChange: (enabled: boolean) => { this.metadataScrollEnabled = enabled },
+      onNativeSpringEdgesChange: (edges: number) => { this.metadataSpringEdges = edges },
+    }) {
+      Scroll(this.scroller) {
+        Column({ space: ThemeConstants.SPACE_MD }) {
+          Blank().height(this.layoutSafeArea.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT)
+          this.MetadataHeader()
+          this.MetadataInfo()
+          this.MetadataRelations()
+          if (this.vm.gallery.tagGroups.length > 0) {
+            this.MetadataTags()
+          }
+          if (this.visiblePreviewComments().length > 0) {
+            this.MetadataComments()
+          }
+          if (compact && (this.vm.images.length > 0 || (this.vm.loading && !this.vm.cachedDetailApplied) || this.vm.error.length > 0)) {
+            this.MetadataPreview()
+          }
+          Blank().height(this.layoutSafeArea.bottomAvoidHeight + ThemeConstants.SPACE_XXL + ThemeConstants.BUTTON_HEIGHT)
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .height('100%')
+      .align(Alignment.TopStart)
+      .initialOffset({ yOffset: this.metadataInitialOffset })
+      .enableScrollInteraction(this.metadataScrollEnabled)
+      .backToTop(this.galleryDetailBackToTop.detailEnabled(this.navigationDestinationId, GALLERY_DETAIL_BACK_TO_TOP_METADATA))
+      .onWillScroll((_x: number, _y: number, _state: ScrollState, source: ScrollSource) => {
+        if (source === ScrollSource.DRAG || source === ScrollSource.FLING || source === ScrollSource.OTHER_USER_INPUT ||
+          source === ScrollSource.SCROLL_BAR || source === ScrollSource.SCROLL_BAR_FLING) {
+          this.onMetadataUserScroll()
+        }
+      })
+      .onDidScroll(() => {
+        const offset = this.scroller.currentOffset()
+        if (offset) this.onMetadataScrolled(offset.yOffset)
+      })
+      .scrollBar(BarState.Off)
+      .padding(this.metadataSides())
+      .clip(false)
+      .edgeEffect(this.metadataSpringEdges === 0 ? EdgeEffect.None : EdgeEffect.Spring,
+        { alwaysEnabled: true, effectEdge: this.metadataSpringEdges || EffectEdge.END })
+      .onAreaChange((_oldArea: Area, area: Area) => { this.metadataViewport = viewportFromArea(area) })
+    }
   }
 
   @Builder
@@ -3177,8 +3358,11 @@ export struct GalleryDetailPage {
         GalleryAllThumbnailsContent({
           vm: this.fullPreviewVm,
           scroller: this.fullPreviewScroller,
+          openingViewport: this.initialFullPreviewViewport(),
           controller: this.fullPreviewRefreshController,
           transitionScope: this.readerTransitionScope,
+          handoff: this.thumbnailHandoff,
+          thumbnailHost: this.thumbnailHost,
           backToTop: this.galleryDetailBackToTop.detailEnabled(
             this.navigationDestinationId,
             GALLERY_DETAIL_BACK_TO_TOP_THUMBNAILS,
@@ -3299,10 +3483,9 @@ export struct GalleryDetailPage {
             .hitTestBehavior(HitTestMode.None)
         }
         Stack() {
-          if (this.usesSplitDetailLayout()) {
           Row() {
             Column() {
-              this.DetailMetadataPane(false)
+              this.DetailMetadataPane()
             }
             .layoutWeight(1)
             .height('100%')
@@ -3310,12 +3493,14 @@ export struct GalleryDetailPage {
               this.detailMetadataWidth = area.width as number
             })
 
-            Column() {
-              this.FullPreviewPane()
+            if (this.detailSplit) {
+              Column() {
+                this.FullPreviewPane()
+              }
+              .layoutWeight(1)
+              .height('100%')
+              .id('gallery-full-preview-pane')
             }
-            .layoutWeight(1)
-            .height('100%')
-            .id('gallery-full-preview-pane')
           }
           .width('100%')
           .height('100%')
@@ -3326,27 +3511,16 @@ export struct GalleryDetailPage {
           // The wide detail is one workspace. Its primary Read action may follow either hand all the
           // way to the outer edge instead of being trapped at the metadata/preview seam.
           this.ReadFabRail()
-          } else {
-          Column() {
-            this.DetailMetadataPane(true)
-          }
-          .width('100%')
-          .height('100%')
-          .onAreaChange((_oldArea: Area, area: Area) => {
-            this.detailMetadataWidth = area.width as number
-          })
-          .onTouch((event: TouchEvent) => {
-            this.handleFollowTouch(event)
-          })
-          }
         }
         .width('100%')
         .height('100%')
         .onAreaChange((_oldArea: Area, area: Area) => {
           const width: number = area.width as number
           const rootWidthChanged: boolean = this.detailRootWidth !== width
+          this.detailViewport = viewportFromArea(area)
           if (rootWidthChanged) {
             this.detailRootWidth = width
+            this.updateDetailSplit()
           }
           LayoutSafeAreaBridge.publishGalleryDetailContentWidth(width, this.navStackHolder.isSplitMode)
           this.syncGalleryDetailBackToTopWorkspace()

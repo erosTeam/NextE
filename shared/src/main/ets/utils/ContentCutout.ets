@@ -62,3 +62,14 @@ export function contentSidePadding(layout: WindowCutoutLayout, base: number, vie
     right: base + (right === undefined ? 0 : bounds.left + bounds.width - right.left),
   }
 }
+
+/** ArkUI Area.globalPosition is relative to the window. Measure the node before applying its padding. */
+export function viewportFromArea(area: Area): CutoutRect | undefined {
+  const left = Number(area.globalPosition.x)
+  const top = Number(area.globalPosition.y)
+  const width = Number(area.width)
+  const height = Number(area.height)
+  if (!Number.isFinite(left) || !Number.isFinite(top) || !Number.isFinite(width) ||
+    !Number.isFinite(height) || width <= 0 || height <= 0) return undefined
+  return { left, top, width, height }
+}

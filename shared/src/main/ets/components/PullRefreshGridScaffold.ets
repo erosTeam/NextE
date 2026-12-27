@@ -1,3 +1,4 @@
+import { ContentSidePadding, CutoutRect, viewportFromArea } from '../utils/ContentCutout'
 import { common } from '@kit.AbilityKit'
 import { FrameCallback } from '@kit.ArkUI'
 import { ThemeConstants } from '../theme/ThemeConstants'
@@ -151,6 +152,14 @@ export struct PullRefreshGridScaffold {
 
   @Local private nativeSpringEdges: number = EffectEdge.START | EffectEdge.END
 
+  @Local private contentViewport: CutoutRect | undefined = undefined
+  @Param floatingBottomClearance: number = 0
+
+  private contentSides(): ContentSidePadding {
+    return this.contentViewport ? this.layout.sidePadding(this.horizontalPadding, this.contentViewport,
+      true, this.floatingBottomClearance) : { left: this.horizontalPadding, right: this.horizontalPadding }
+  }
+
   build() {
     PullRefresh({
       scroller: this.scroller,
@@ -199,10 +208,7 @@ export struct PullRefreshGridScaffold {
       .scrollBar(BarState.Off)
       .width('100%')
       .height('100%')
-      .padding({
-        left: this.horizontalPadding,
-        right: this.horizontalPadding,
-      })
+      .padding(this.contentSides())
       .edgeEffect(this.nativeSpringEdges === 0 ? EdgeEffect.None : EdgeEffect.Spring, {
         alwaysEnabled: true,
         effectEdge: this.nativeSpringEdges || EffectEdge.END,
@@ -241,6 +247,7 @@ export struct PullRefreshGridScaffold {
           }),
       )
       .onAreaChange((_oldValue: Area, newValue: Area) => {
+        this.contentViewport = viewportFromArea(newValue)
         const parsed: number = Number.parseFloat(`${newValue.width}`)
         this.measuredWidth = parsed > 0 ? parsed : 0
         if (this.onGridWidthMeasured && this.measuredWidth > 0) {
@@ -309,7 +316,7 @@ export struct PullRefreshGridScaffold {
       this.measuredWidth,
       this.effectiveMinWidth(),
       this.gap,
-      this.horizontalPadding,
+      (this.contentSides().left + this.contentSides().right) / 2,
     )
   }
 
@@ -326,7 +333,7 @@ export struct PullRefreshGridScaffold {
       this.measuredWidth,
       next,
       this.gap,
-      this.horizontalPadding,
+      (this.contentSides().left + this.contentSides().right) / 2,
     )
     if (this.pinchCommitted) {
       // One gesture may cross at most one column boundary; later updates stay ignored.

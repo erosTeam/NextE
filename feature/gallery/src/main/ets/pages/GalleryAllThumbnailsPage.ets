@@ -6,7 +6,6 @@ import {
   ReaderTrialEntryRelay,
   connectSiteMode,
   EhGalleryImage,
-  PreviewThumbTile,
   ReaderParams,
   AllThumbnailsParams,
   connectNavStack,
@@ -27,12 +26,18 @@ import {
   connectListMode,
   connectLayoutSafeArea,
   LayoutSafeAreaState,
+  ContentSidePadding,
+  CutoutRect,
+  viewportFromArea,
   ListModeState,
   galleryWaterfallColumnCount,
   clampColumnWidth,
   THUMBNAIL_DEFAULT_LABEL_H,
 } from 'shared'
 import { AllThumbnailsViewModel } from '../viewmodel/AllThumbnailsViewModel'
+import { DetailThumbnailHandoff, DetailThumbnailReadingPoint } from '../components/DetailThumbnailHandoff'
+import { GalleryDetailTile, GalleryDetailTileInput, GalleryDetailThumbnailHost,
+  GalleryDetailThumbnailTile } from '../components/GalleryDetailThumbnailHost'
 
 const THUMB_WINDOW_BUFFER_ROWS: number = 2
 const THUMB_FOOTER_RESERVE_H: number = 72
@@ -64,12 +69,31 @@ export struct GalleryAllThumbnailsContent {
   // Standalone all-thumbnails pages keep the default true value.
   @Param backToTop: boolean = true;
   @Param transitionScope: string = '';
+  @Param handoff: DetailThumbnailHandoff | undefined = undefined;
+  @Param openingViewport: CutoutRect | undefined = undefined;
+  @Param thumbnailHost: GalleryDetailThumbnailHost | undefined = undefined;
   @Event onOpen: (image: EhGalleryImage) => void = (_image: EhGalleryImage) => {};
   @Event onUserScroll?: () => void;
   @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea();
   @Local private listMode: ListModeState = connectListMode();
   @Local private thumbnailReloadToken: number = 0;
   @Local private measuredWidth: number = 0;
+  @Local private leftCutout: number = 0;
+  @Local private rightCutout: number = 0;
+  @Local private publishedTop: number = 0;
+  @Local private publishedBottom: number = 0;
+  @Local private retainedPages: number[] = [];
+  private viewport: CutoutRect | undefined = undefined;
+  private initialScrollY: number = 0;
+  private fillsWindow: boolean = false;
+  private readingPoint: DetailThumbnailReadingPoint | undefined = undefined;
+  private readonly readVisiblePoint = (): DetailThumbnailReadingPoint | undefined =>
+    (this.scrollY > 0.5 ? this.readingPoint : undefined) ?? this.pointAt(this.scrollY, this.activeLayoutCols());
+  private updatingViewport: boolean = false;
+  private pendingWindowScroll: number | undefined = undefined;
+  private userScrolling: boolean = false;
+  private pendingUserScroll: boolean = false;
+  private readingScrollOffset: number = 0;
   @Local private viewportHeight: number = 0;
   @Local private scrollY: number = 0;
   @Local private scrollEnabled: boolean = true;
@@ -87,7 +111,18 @@ export struct GalleryAllThumbnailsContent {
   private pendingTargetScrollY: number = -1;
   private thumbMotion: ThumbnailGridMotionController = new ThumbnailGridMotionController();
 
+  aboutToAppear(): void {
+    if (!this.handoff) return
+    this.handoff.read = this.readVisiblePoint
+    if (this.openingViewport && this.handoff.pending) {
+      // Populate the real initial window at the same offset as the native Scroll.
+      this.updateViewport(this.openingViewport, true)
+      this.initialScrollY = this.scrollY
+    }
+  }
+
   aboutToDisappear(): void {
+    if (this.handoff?.read === this.readVisiblePoint) this.handoff.read = undefined
     this.thumbMotion.reset()
   }
 
@@ -96,15 +131,15 @@ export struct GalleryAllThumbnailsContent {
   }
 
   private topPadding(): number {
-    return this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT
+    return this.measuredWidth > 0 ? this.publishedTop : this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT
   }
 
   private bottomPadding(): number {
-    return this.layout.bottomAvoidHeight + ThemeConstants.SPACE_XL
+    return this.measuredWidth > 0 ? this.publishedBottom : this.layout.bottomAvoidHeight + ThemeConstants.SPACE_XL
   }
 
   private gridWidth(): number {
-    return this.measuredWidth > 0 ? this.measuredWidth : 364
+    return this.measuredWidth > 0 ? Math.max(1, this.measuredWidth - this.leftCutout - this.rightCutout) : 364
   }
 
   private effectiveMinWidth(): number {
@@ -127,6 +162,143 @@ export struct GalleryAllThumbnailsContent {
 
   private tileMotionId(img: EhGalleryImage): string {
     return `all-thumbs-motion-${this.transitionScope}-${img.page}`
+  }
+
+  private pointAt(offset: number, columns: number): DetailThumbnailReadingPoint | undefined {
+    const stride = this.cellRect(0, columns).height + ThemeConstants.SPACE_SM
+    const line = offset + this.viewportHeight * 0.45 - this.topPadding()
+    if (line < 0 || this.viewportHeight <= 0 || this.vm.itemCount <= 0) return undefined
+    const row = Math.floor(line / stride)
+    const index = Math.min(this.vm.itemCount - 1, row * columns + Math.floor(columns / 2))
+    const item = this.vm.dataSource.getAll()[index]
+    return item ? { page: item.page, rowFraction: Math.min(1, line / stride - Math.floor(index / columns)),
+      viewportFraction: 0.45 } : undefined
+  }
+
+  // A full-window Scroll can publish before the area notification. A detail preview pane owns
+  // its own width and origin. Insets and window size can arrive separately during the same resize.
+  @Monitor('layout.mainWindowWidthPx', 'layout.mainWindowHeightPx', 'layout.topAvoidHeight',
+    'layout.bottomAvoidHeight', 'layout.cutoutLayout')
+  windowGeometryChanged(): void {
+    const viewport = this.viewport
+    if (!viewport) return
+    const ui = this.getUIContext()
+    if (this.fillsWindow && !connectNavStack().isSplitMode && this.layout.keyboardHeight <= 0) {
+      this.updateViewport({ left: viewport.left, top: viewport.top,
+        width: ui.px2vp(this.layout.mainWindowWidthPx), height: ui.px2vp(this.layout.mainWindowHeightPx) })
+    } else {
+      this.updateViewport(viewport)
+    }
+  }
+
+  private areaChanged(area: Area): void {
+    const viewport = viewportFromArea(area)
+    if (!viewport) return
+    const ui = this.getUIContext()
+    this.fillsWindow = Math.round(ui.vp2px(viewport.width)) === this.layout.mainWindowWidthPx &&
+      Math.round(ui.vp2px(viewport.height)) === this.layout.mainWindowHeightPx
+    this.viewport = viewport
+    this.updateViewport(viewport)
+  }
+
+  private updateViewport(viewport: CutoutRect, initial: boolean = false): void {
+    const width = viewport.width
+    const height = viewport.height
+    if (width <= 0 || height <= 0 || this.updatingViewport) return
+    const side = this.layout.sidePadding(0, viewport)
+    const top = this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT
+    const bottom = this.layout.bottomAvoidHeight + ThemeConstants.SPACE_XL
+    if (width === this.measuredWidth && height === this.viewportHeight && top === this.publishedTop &&
+      bottom === this.publishedBottom && side.left === this.leftCutout && side.right === this.rightCutout) return
+    const hadViewport = this.measuredWidth > 0
+    const keepReadingPoint = hadViewport && this.layout.keyboardHeight <= 0
+    const previousOffset = this.scrollY
+    const columns = this.activeLayoutCols()
+    const count = this.vm.itemCount
+    const stride = this.cellRect(0, columns).height + ThemeConstants.SPACE_SM
+    const oldEntries = keepReadingPoint ? this.windowedEntries(false) : []
+    if (!keepReadingPoint) this.readingPoint = undefined
+    if (!hadViewport && this.handoff) {
+      this.readingPoint = this.handoff.pending
+      this.handoff.pending = undefined
+    } else if (keepReadingPoint && !this.readingPoint && previousOffset > 0.5) {
+      this.readingPoint = this.pointAt(previousOffset, columns)
+    }
+    const point = this.readingPoint
+    const index = point ? this.vm.visibleIndexForImagePage(point.page) : -1
+    const nextGridWidth = Math.max(1, width - side.left - side.right)
+    const nextColumns = galleryWaterfallColumnCount(nextGridWidth, this.effectiveMinWidth(),
+      ThemeConstants.SPACE_SM, ThemeConstants.SPACE_MD)
+    const nextCell = computeThumbGridRect(Math.max(0, index), nextGridWidth, ThemeConstants.SPACE_MD,
+      0, ThemeConstants.SPACE_SM, nextColumns, this.tileLabelH)
+    const nextHeight = top + computeThumbGridTotalHeight(count, nextGridWidth, ThemeConstants.SPACE_MD,
+      0, ThemeConstants.SPACE_SM, nextColumns, this.tileLabelH) + THUMB_FOOTER_RESERVE_H + bottom
+    const target = Math.min(Math.max(0, nextHeight - height), Math.max(0, point && index >= 0 ?
+      top + nextCell.y + point.rowFraction * (nextCell.height + ThemeConstants.SPACE_SM) - height * point.viewportFraction :
+      previousOffset))
+    const publish = (nextEpoch: number): void => {
+      this.measuredWidth = width
+      this.viewportHeight = height
+      this.leftCutout = side.left
+      this.rightCutout = side.right
+      this.publishedTop = top
+      this.publishedBottom = bottom
+      this.layoutCols = 0
+      this.flightTargetCols = 0
+      this.flightContainerH = 0
+      this.pendingTargetScrollY = -1
+      this.motionEpoch = nextEpoch
+      this.retainedPages = oldEntries.map((entry: WindowThumbEntry): number => entry.image.page)
+      this.scrollY = target
+      this.readingScrollOffset = target
+      this.pendingWindowScroll = undefined
+      if (!initial && Math.abs(target - previousOffset) > 0.01) {
+        this.pendingWindowScroll = target
+        this.scroller.scrollTo({ xOffset: 0, yOffset: target, animation: false })
+      }
+    }
+    this.updatingViewport = true
+    try {
+      if (hadViewport) this.thumbMotion.publishWindowLayout(this.motionEpoch, publish)
+      else publish(this.motionEpoch)
+    } finally {
+      this.updatingViewport = false
+    }
+  }
+
+  private onViewportScrolled(): void {
+    if (this.updatingViewport) return
+    const offset = Math.max(0, this.scroller.currentOffset().yOffset)
+    const userScroll = this.pendingUserScroll
+    this.pendingUserScroll = false
+    const ui = this.getUIContext()
+    if (this.pendingWindowScroll !== undefined) {
+      const target = this.pendingWindowScroll
+      this.pendingWindowScroll = undefined
+      if (!userScroll) {
+        this.scrollY = offset
+        this.readingScrollOffset = offset
+        if (Math.abs(ui.vp2px(offset - target)) > 1) this.maybeLoadNearTail()
+        return
+      }
+    }
+    const moved = offset - this.readingScrollOffset
+    // Like GalleryFeedCanvas, count genuine scroll against the window's published offset.
+    // A clamp or pixel rounding belongs to layout, even when the viewport changes in two passes.
+    if (Math.abs(ui.vp2px(moved)) > 1) {
+      const point = this.readingPoint
+      if (point && userScroll && this.viewportHeight > 0) {
+        point.viewportFraction -= moved / this.viewportHeight
+        if (point.viewportFraction < 0 || point.viewportFraction > 1) this.readingPoint = undefined
+      } else if (point && !this.handoff) {
+        this.readingPoint = undefined
+      }
+      this.readingScrollOffset = offset
+      this.retainedPages = []
+    }
+    if (this.scrollY === offset) return
+    this.scrollY = offset
+    this.maybeLoadNearTail()
   }
 
   private cellRect(index: number, cols: number): ThumbnailGridRect {
@@ -187,7 +359,7 @@ export struct GalleryAllThumbnailsContent {
     return [start, end]
   }
 
-  private windowedEntries(): WindowThumbEntry[] {
+  private windowedEntries(includeRetained: boolean = true): WindowThumbEntry[] {
     // Reading vm.itemCount subscribes @ComponentV2 to page loads/appends cleanly.
     const count: number = this.vm.itemCount
     if (count <= 0) {
@@ -207,6 +379,15 @@ export struct GalleryAllThumbnailsContent {
     const out: WindowThumbEntry[] = []
     for (let i: number = start; i <= safeEnd; i++) {
       out.push({ image: items[i], index: i })
+    }
+    if (includeRetained) {
+      for (const page of this.retainedPages) {
+        const index = this.vm.visibleIndexForImagePage(page)
+        if (index >= 0 && (index < start || index > safeEnd) && index < items.length) {
+          out.push({ image: items[index], index })
+        }
+      }
+      out.sort((a: WindowThumbEntry, b: WindowThumbEntry): number => a.index - b.index)
     }
     return out
   }
@@ -340,6 +521,7 @@ export struct GalleryAllThumbnailsContent {
     if (targetIndex < 0) {
       return
     }
+    this.readingPoint = undefined
     setTimeout(() => {
       const targetY: number = this.topPadding() + this.cellRect(targetIndex, this.activeLayoutCols()).y
       this.scroller.scrollTo({ xOffset: 0, yOffset: Math.max(0, targetY - ThemeConstants.SPACE_SM) })
@@ -349,6 +531,21 @@ export struct GalleryAllThumbnailsContent {
   private async refreshThumbnailLoads(): Promise<void> {
     this.thumbnailReloadToken += 1
     await this.loadPreviousPreviewPage()
+  }
+
+  private detailTileInput(entry: WindowThumbEntry): GalleryDetailTileInput {
+    const id = this.tileMotionId(entry.image)
+    return {
+      image: entry.image,
+      reloadToken: this.thumbnailReloadToken,
+      loadDuringDetailPush: false,
+      explicitWidth: this.cellRect(entry.index, this.activeLayoutCols()).width,
+      sourceId: ReaderThumbnailTransitionCoordinator.sourceId(this.transitionScope, entry.image.page - 1),
+      imageMotion: this.thumbMotion.imageModifierFor(id, this.motionEpoch),
+      labelMotion: this.thumbMotion.labelModifierFor(id, this.motionEpoch),
+      radiusMotion: this.thumbMotion.radiusModifierFor(id, this.motionEpoch),
+      onTap: () => this.onOpen(entry.image),
+    }
   }
 
   build() {
@@ -377,26 +574,16 @@ export struct GalleryAllThumbnailsContent {
             this.windowedEntries(),
             (entry: WindowThumbEntry) => {
               Stack({ alignContent: Alignment.TopStart }) {
-                PreviewThumbTile({
-                  image: entry.image,
-                  reloadToken: this.thumbnailReloadToken,
-                  explicitWidth: this.cellRect(entry.index, this.activeLayoutCols()).width,
-                  transitionSourceId: ReaderThumbnailTransitionCoordinator.sourceId(
-                    this.transitionScope,
-                    entry.image.page - 1,
-                  ),
-                  imageScaleMotion: this.thumbMotion.imageModifierFor(this.tileMotionId(entry.image), this.motionEpoch),
-                  labelShiftMotion: this.thumbMotion.labelModifierFor(this.tileMotionId(entry.image), this.motionEpoch),
-                  radiusMotion: this.thumbMotion.radiusModifierFor(this.tileMotionId(entry.image), this.motionEpoch),
-                  onTap: () => {
-                    this.onOpen(entry.image)
-                  },
-                })
+                if (this.thumbnailHost && this.thumbnailHost.contains(entry.image.page)) {
+                  GalleryDetailThumbnailTile({ host: this.thumbnailHost, input: this.detailTileInput(entry) })
+                } else {
+                  GalleryDetailTile(this.detailTileInput(entry))
+                }
               }
               .width(this.cellRect(entry.index, this.activeLayoutCols()).width)
               .height(this.cellRect(entry.index, this.activeLayoutCols()).height)
               .position({
-                x: this.cellRect(entry.index, this.activeLayoutCols()).x,
+                x: this.leftCutout + this.cellRect(entry.index, this.activeLayoutCols()).x,
                 y: this.topPadding() + this.cellRect(entry.index, this.activeLayoutCols()).y,
               })
               .id(this.tileMotionId(entry.image))
@@ -414,14 +601,15 @@ export struct GalleryAllThumbnailsContent {
               },
             })
           }
-          .width('100%')
-          .position({ x: 0, y: this.footerTopY() })
+          .width(this.gridWidth())
+          .position({ x: this.leftCutout, y: this.footerTopY() })
         }
         .width('100%')
         .height(this.totalContentHeight())
         .clip(false)
       }
       .scrollable(ScrollDirection.Vertical)
+      .initialOffset({ yOffset: this.initialScrollY })
       .enableScrollInteraction(this.scrollEnabled)
       .backToTop(this.backToTop)
       .scrollBar(BarState.Off)
@@ -432,26 +620,15 @@ export struct GalleryAllThumbnailsContent {
         effectEdge: this.nativeSpringEdges || EffectEdge.END,
       })
       .clip(false)
-      .onAreaChange((_oldValue: Area, newValue: Area) => {
-        const w: number = Number.parseFloat(`${newValue.width}`)
-        const h: number = Number.parseFloat(`${newValue.height}`)
-        if (w > 0 && Math.abs(this.measuredWidth - w) > 0.5) {
-          this.measuredWidth = w
-        }
-        if (h > 0 && Math.abs(this.viewportHeight - h) > 0.5) {
-          this.viewportHeight = h
-        }
-      })
-      .onDidScroll((_xOffset: number, _yOffset: number) => {
-        const nextY: number = Math.max(0, this.scroller.currentOffset().yOffset)
-        if (Math.abs(nextY - this.scrollY) > 0.5) {
-          this.scrollY = nextY
-          this.maybeLoadNearTail()
-        }
-      })
+      .onAreaChange((_oldValue: Area, area: Area) => this.areaChanged(area))
+      .onDidScroll(() => this.onViewportScrolled())
+      .onScrollStop(() => { this.userScrolling = false })
       .onWillScroll((_xOffset: number, _yOffset: number, _state: ScrollState, source: ScrollSource) => {
-        if (this.onUserScroll && isDirectUserScroll(source)) {
-          this.onUserScroll()
+        if (isDirectUserScroll(source)) {
+          if (!this.userScrolling) this.readingPoint = undefined
+          this.userScrolling = true
+          this.pendingUserScroll = true
+          this.onUserScroll?.()
         }
       })
       .onReachEnd(() => {
@@ -597,11 +774,15 @@ export struct GalleryAllThumbnailsPage {
     return { 'value': items, 'maxCount': 2 }
   }
 
+  @Local private pageViewport: CutoutRect | undefined = undefined;
+
   private scrollToItemIndex(targetIndex: number): void {
     if (targetIndex < 0) {
       return
     }
-    const w: number = this.pageWidth > 0 ? this.pageWidth : 364
+    const side: ContentSidePadding = this.pageViewport ? this.layout.sidePadding(0, this.pageViewport) :
+      { left: 0, right: 0 }
+    const w: number = this.pageWidth > 0 ? Math.max(1, this.pageWidth - side.left - side.right) : 364
     const overrideW: number = this.listMode.overrideWidthFor(ListMode.THUMBNAIL_GRID)
     const minW: number = overrideW > 0 ? overrideW : ThemeConstants.PREVIEW_THUMB_MIN_W
     const cols: number = galleryWaterfallColumnCount(w, minW, ThemeConstants.SPACE_SM, ThemeConstants.SPACE_MD)
@@ -745,7 +926,8 @@ export struct GalleryAllThumbnailsPage {
       .width('100%')
       .height('100%')
       .onAreaChange((_oldValue: Area, newValue: Area) => {
-        const w: number = Number.parseFloat(`${newValue.width}`)
+        this.pageViewport = viewportFromArea(newValue)
+        const w: number = Number(newValue.width)
         if (w > 0 && Math.abs(this.pageWidth - w) > 0.5) {
           this.pageWidth = w
         }

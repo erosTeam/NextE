@@ -1125,6 +1125,7 @@ export {
   WindowCutoutLayout,
   ContentSidePadding,
   contentSidePadding,
+  viewportFromArea,
   CUTOUT_BOUNDARY_TOLERANCE_PX,
 } from './utils/ContentCutout'
 export {

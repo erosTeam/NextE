@@ -7,7 +7,9 @@ import {
   CookieJarSettings,
   connectNavStack,
   connectLayoutSafeArea,
+  CutoutRect,
   LayoutSafeAreaState,
+  viewportFromArea,
   ThemeConstants,
   ThemeColorSettings,
   WebLoginStyleState,
@@ -34,6 +36,7 @@ export struct EhLoginWebPage {
   private controller: webview.WebviewController = new webview.WebviewController();
   private stack: NavPathStack = connectNavStack().stack;
   private layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local private webViewport: CutoutRect | undefined = undefined;
   @Local loading: boolean = true;
   @Local webLoginStyle: WebLoginStyleState = connectWebLoginStyle();
   @Local runtimeBeautifyEnabled: boolean = true;
@@ -129,7 +132,14 @@ export struct EhLoginWebPage {
         .width('100%')
         .height('100%')
         // Web content sits below the HDS title bar (which scrolls over content otherwise).
-        .padding({ top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT })
+        .padding({
+          top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT,
+          left: this.layout.sidePadding(0, this.webViewport).left,
+          right: this.layout.sidePadding(0, this.webViewport).right,
+        })
+        .onAreaChange((_oldValue: Area, newValue: Area) => {
+          this.webViewport = viewportFromArea(newValue)
+        })
 
         if (this.loading) {
           LoadingProgress()

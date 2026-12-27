@@ -9,6 +9,10 @@ import {
   ThemeDisplayState,
   ThemeConstants,
   connectDownloadView,
+  connectLayoutSafeArea,
+  CutoutRect,
+  LayoutSafeAreaState,
+  viewportFromArea,
   connectThemeDisplay,
 } from 'shared'
 import { DownloadPinnedTaskGroupHeader } from 'download'
@@ -22,7 +26,11 @@ export struct DownloadTypeBar {
   @Local private downloadView: DownloadViewState = connectDownloadView();
   @Local private themeDisplay: ThemeDisplayState = connectThemeDisplay();
 
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea();
+  @Local private viewport: CutoutRect | undefined = undefined;
+
   private updateHdsSelectorBoundary(area: Area): void {
+    this.viewport = viewportFromArea(area)
     this.downloadView.hdsSelectorBottomY = (area.globalPosition.y as number) + (area.height as number)
   }
 
@@ -50,8 +58,8 @@ export struct DownloadTypeBar {
       .padding({
         top: ThemeConstants.SPACE_XS,
         bottom: ThemeConstants.SPACE_XS,
-        left: ThemeConstants.SPACE_MD,
-        right: ThemeConstants.SPACE_MD,
+        left: ThemeConstants.SPACE_MD + (this.viewport ? this.layout.sidePadding(0, this.viewport, false).left : 0),
+        right: ThemeConstants.SPACE_MD + (this.viewport ? this.layout.sidePadding(0, this.viewport, false).right : 0),
       })
       .onAreaChange((_oldValue: Area, newValue: Area) => {
         this.updateHdsSelectorBoundary(newValue)
@@ -79,8 +87,8 @@ export struct DownloadTypeBar {
       .padding({
         top: ThemeConstants.SPACE_XS,
         bottom: ThemeConstants.SPACE_XS,
-        left: ThemeConstants.SPACE_SM,
-        right: ThemeConstants.SPACE_SM,
+        left: ThemeConstants.SPACE_SM + (this.viewport ? this.layout.sidePadding(0, this.viewport, false).left : 0),
+        right: ThemeConstants.SPACE_SM + (this.viewport ? this.layout.sidePadding(0, this.viewport, false).right : 0),
       })
       .onAreaChange((_oldValue: Area, newValue: Area) => {
         this.updateHdsSelectorBoundary(newValue)

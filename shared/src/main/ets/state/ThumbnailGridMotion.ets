@@ -1,5 +1,5 @@
 import { systemDateTime } from '@kit.BasicServicesKit'
-import { AttributeUpdater, FrameCallback, UIContext } from '@kit.ArkUI'
+import { AttributeUpdater, FrameCallback, UIContext, UIUtils } from '@kit.ArkUI'
 import { appMotion, MotionPolicy } from './MotionSettings'
 import { ThemeConstants } from '../theme/ThemeConstants'
 
@@ -830,6 +830,20 @@ export class ThumbnailGridMotionController {
       if (onSettled) onSettled()
     }
     ui.postFrameCallback(new ThumbnailMotionFrame(tick))
+  }
+
+  /**
+   * Rotation owns the system transaction, as on GalleryFeedCanvas. Publish the actual
+   * thumbnail boxes in it, independently of the preference for app-owned pinch springs.
+   * If a spring was running, retire its clock without resetting the painted source pose.
+   */
+  publishWindowLayout(epoch: number, publish: (nextEpoch: number) => void): void {
+    this.revision += 1
+    this.moving = false
+    this.activeFlights.clear()
+    const nextEpoch = epoch + 1
+    UIUtils.applySync((): void => publish(nextEpoch))
+    this.releaseOldEpochs(nextEpoch)
   }
 
   releaseOldEpochs(keepEpoch: number): void {

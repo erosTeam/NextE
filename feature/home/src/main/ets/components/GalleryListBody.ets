@@ -560,6 +560,7 @@ export struct GalleryListBody {
           open: (row: EhGallery, mode: string, current: () => boolean) => this.openGalleryDetail(row, mode, current),
           topPadding: this.topPadding,
           bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
+          floatingBottomClearance: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
           controller: this.refreshController,
           onRefresh: async () => {
             requestGalleryCoverRetry()
@@ -596,6 +597,7 @@ export struct GalleryListBody {
           topPadding: this.topPadding,
           listSpace: ThemeConstants.SPACE_SM,
           bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
+          floatingBottomClearance: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
           itemCount: this.vm.itemCount,
           normalizeContentIndexes: true,
           controller: this.refreshController,

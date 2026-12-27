@@ -1,4 +1,5 @@
-import { AppStrings, ThemeConstants } from 'shared'
+import { AppStrings, ContentSidePadding, CutoutRect, LayoutSafeAreaState, ThemeConstants,
+  connectLayoutSafeArea, viewportFromArea } from 'shared'
 
 export const HISTORY_PINNED_DAY_HEADER_HEIGHT: number =
   ThemeConstants.FONT_SIZE_BODY + ThemeConstants.SPACE_SM + ThemeConstants.SPACE_XS
@@ -47,6 +48,13 @@ export class HistoryPinnedDayHeaderState {
 @ComponentV2
 export struct HistoryPinnedDayHeader {
   @Param state: HistoryPinnedDayHeaderState = new HistoryPinnedDayHeaderState()
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea()
+  @Local private viewport: CutoutRect | undefined = undefined
+
+  private captionSides(): ContentSidePadding {
+    const inset = ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM
+    return this.viewport ? this.layout.sidePadding(inset, this.viewport) : { left: inset, right: inset }
+  }
 
   build() {
     Column() {
@@ -59,16 +67,14 @@ export struct HistoryPinnedDayHeader {
         }
         .width('100%')
         .height('100%')
-        .padding({
-          left: ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM,
-          right: ThemeConstants.SPACE_MD + ThemeConstants.SPACE_SM,
-        })
+        .padding(this.captionSides())
         .alignItems(VerticalAlign.Center)
       }
     }
     .width('100%')
     .height(HISTORY_PINNED_DAY_HEADER_HEIGHT)
     .onAreaChange((_oldValue: Area, newValue: Area) => {
+      this.viewport = viewportFromArea(newValue)
       this.state.pinSurfaceTopY = newValue.globalPosition.y as number
     })
   }

@@ -1,3 +1,4 @@
+import { ContentSidePadding, CutoutRect, viewportFromArea } from '../utils/ContentCutout'
 import { deviceInfo } from '@kit.BasicServicesKit'
 import { HdsNavigation, HdsNavigationTitleMode, IconStyleMode, ScrollEffectType, BlurStrategy, hdsMaterial } from '@kit.UIDesignKit'
 import { ThemeConstants } from '../theme/ThemeConstants'
@@ -50,6 +51,15 @@ export struct AppModalScaffold {
   @Event footerActionThree?: () => void
   layout: LayoutSafeAreaState = connectLayoutSafeArea()
 
+  @Local private bodyViewport: CutoutRect | undefined = undefined
+  @Local private footerViewport: CutoutRect | undefined = undefined
+
+  private contentSides(): ContentSidePadding {
+    // The native sheet sets the modal bounds and its vertical safe area.
+    return this.bodyViewport ? this.layout.sidePadding(this.contentHorizontalPadding, this.bodyViewport, false) :
+      { left: this.contentHorizontalPadding, right: this.contentHorizontalPadding }
+  }
+
   build() {
     Stack({ alignContent: Alignment.Bottom }) {
       HdsNavigation() {
@@ -59,10 +69,8 @@ export struct AppModalScaffold {
           }
           .height('100%')
           .width('100%')
-          .padding({
-            left: this.contentHorizontalPadding,
-            right: this.contentHorizontalPadding,
-          })
+          .padding(this.contentSides())
+          .onAreaChange((_old: Area, area: Area) => { this.bodyViewport = viewportFromArea(area) })
         } else {
           List({ space: ThemeConstants.SPACE_SM, scroller: this.scroller }) {
             this.content()
@@ -76,7 +84,8 @@ export struct AppModalScaffold {
           }
           .height('100%')
           .width('100%')
-          .padding({ left: this.contentHorizontalPadding, right: this.contentHorizontalPadding })
+          .padding(this.contentSides())
+          .onAreaChange((_old: Area, area: Area) => { this.bodyViewport = viewportFromArea(area) })
           .scrollBar(BarState.Off)
           // Keep outgoing rows visible beneath the native HDS title gradient.
           .clip(false)
@@ -224,11 +233,12 @@ export struct AppModalScaffold {
         }
         .width('100%')
         .padding({
-          left: ThemeConstants.SPACE_MD,
-          right: ThemeConstants.SPACE_MD,
+          left: ThemeConstants.SPACE_MD + (this.footerViewport ? this.layout.sidePadding(0, this.footerViewport).left : 0),
+          right: ThemeConstants.SPACE_MD + (this.footerViewport ? this.layout.sidePadding(0, this.footerViewport).right : 0),
           top: ThemeConstants.SPACE_SM,
           bottom: this.layout.bottomAvoidHeight + ThemeConstants.SPACE_MD,
         })
+        .onAreaChange((_old: Area, area: Area) => { this.footerViewport = viewportFromArea(area) })
         .backgroundColor(AppPrompt.modalContentBackgroundColor(this.contentBackgroundColor))
       }
     }

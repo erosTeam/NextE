@@ -7,6 +7,9 @@ import {
   FabLayoutStyleSettings,
   FabLayoutStyleState,
   LayoutSafeAreaState,
+  ContentSidePadding,
+  CutoutRect,
+  viewportFromArea,
   ThemeConstants,
 } from 'shared'
 import { GalleryActionFabRail } from './GalleryActionRail'
@@ -28,6 +31,7 @@ export struct GalleryDetailActionRail {
   @Local paneWidth: number = 0;
   @Local paneHeight: number = 0;
   @Local paneY: number = 0;
+  @Local private paneViewport: CutoutRect | undefined = undefined;
 
   private topLimit(): number {
     return Math.max(0, this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT - this.paneY) +
@@ -55,6 +59,7 @@ export struct GalleryDetailActionRail {
       if (this.usesCenteredLayout()) {
         GalleryCenteredActionRail({
           availableWidth: this.paneWidth,
+          paneViewport: this.paneViewport,
           topLimit: this.topLimit(),
           bottomLimit: this.bottomLimit(),
           usesHdsMaterial: this.usesHdsMaterial,
@@ -79,6 +84,7 @@ export struct GalleryDetailActionRail {
     .clip(this.usesCenteredLayout())
     .hitTestBehavior(HitTestMode.Transparent)
     .onAreaChange((_oldArea: Area, area: Area) => {
+      this.paneViewport = viewportFromArea(area)
       this.paneWidth = area.width as number
       this.paneHeight = area.height as number
       this.paneY = area.globalPosition.y as number
@@ -90,6 +96,8 @@ export struct GalleryDetailActionRail {
 @ComponentV2
 struct GalleryCenteredActionRail {
   @Param availableWidth: number = 0;
+  @Param paneViewport: CutoutRect | undefined = undefined;
+  @Local private layout: LayoutSafeAreaState = connectLayoutSafeArea();
   @Param topLimit: number = 0;
   @Param bottomLimit: number = 0;
   @Param usesHdsMaterial: boolean = true;
@@ -132,9 +140,14 @@ struct GalleryCenteredActionRail {
   }
 
   private restX(edge: string): number {
+    const pane = this.paneViewport
+    const side: ContentSidePadding = pane ? this.layout.sidePadding(0, {
+      left: pane.left, top: pane.top + this.top() + this.activityInset(), width: pane.width,
+      height: this.groupHeight() - 2 * this.activityInset(),
+    }) : { left: 0, right: 0 }
     return edge === 'left'
-      ? ThemeConstants.SPACE_LG - this.activityInset()
-      : this.availableWidth - ThemeConstants.SPACE_LG - this.groupWidth() + this.activityInset()
+      ? side.left + ThemeConstants.SPACE_LG - this.activityInset()
+      : this.availableWidth - side.right - ThemeConstants.SPACE_LG - this.groupWidth() + this.activityInset()
   }
 
   private outsideX(edge: string): number {
@@ -163,7 +176,7 @@ struct GalleryCenteredActionRail {
   private settleAfterResize(): void {
     this.revision++
     this.moving = false
-    this.getUIContext().animateTo({ duration: 0 }, () => {
+    UIUtils.applySync(() => {
       this.visibleEdge = this.actionEdge.edge
       this.flightOffset = 0
     })

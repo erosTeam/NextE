@@ -1,3 +1,4 @@
+import { ContentSidePadding, CutoutRect, viewportFromArea } from '../utils/ContentCutout'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { PullRefresh, PullRefreshController } from './PullRefresh'
 import { connectLayoutSafeArea, LayoutSafeAreaState } from '../state/LayoutSafeAreaState'
@@ -64,6 +65,14 @@ export struct PullRefreshListScaffold {
   @Event onScrollEnableChange?: (enabled: boolean) => void
   @Event onContentWidth?: (contentWidth: number) => void
   @Event onListAreaChange?: (area: Area) => void
+
+  @Local private contentViewport: CutoutRect | undefined = undefined
+  @Param floatingBottomClearance: number = 0
+
+  private contentSides(): ContentSidePadding {
+    return this.contentViewport ? this.layout.sidePadding(this.horizontalPadding, this.contentViewport,
+      true, this.floatingBottomClearance) : { left: this.horizontalPadding, right: this.horizontalPadding }
+  }
 
   build() {
     PullRefresh({
@@ -153,19 +162,20 @@ export struct PullRefreshListScaffold {
       .scrollBar(BarState.Off)
       .width('100%')
       .height('100%')
-      .padding({ left: this.horizontalPadding, right: this.horizontalPadding })
+      .padding(this.contentSides())
       .clip(false)
       .edgeEffect(this.nativeSpringEdges === 0 ? EdgeEffect.None : EdgeEffect.Spring, {
         alwaysEnabled: true,
         effectEdge: this.nativeSpringEdges || EffectEdge.END,
       })
       .onAreaChange((_oldValue: Area, newValue: Area) => {
+        this.contentViewport = viewportFromArea(newValue)
         this.measuredWidth = newValue.width as number
         if (this.onListAreaChange) {
           this.onListAreaChange(newValue)
         }
         if (this.onContentWidth) {
-          const contentWidth: number = this.measuredWidth - 2 * this.horizontalPadding
+          const contentWidth: number = this.measuredWidth - this.contentSides().left - this.contentSides().right
           this.onContentWidth(contentWidth > 0 ? contentWidth : 0)
         }
       })

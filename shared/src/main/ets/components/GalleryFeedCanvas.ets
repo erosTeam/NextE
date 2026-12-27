@@ -1,3 +1,4 @@
+import { ContentSidePadding, CutoutRect, viewportFromArea } from '../utils/ContentCutout'
 import { common } from '@kit.AbilityKit'
 import { systemDateTime } from '@kit.BasicServicesKit'
 import { FrameCallback, UIUtils } from '@kit.ArkUI'
@@ -71,6 +72,7 @@ export struct GalleryFeedCanvas {
   @Param backToTop: boolean = true
   @Param topPadding: number = 0
   @Param bottomPadding: number = 0
+  @Param floatingBottomClearance: number = 0
   @Param footerIsLoading: boolean = false
   @Param footerHasMore: boolean = true
   @Param footerIsError: boolean = false
@@ -104,6 +106,13 @@ export struct GalleryFeedCanvas {
   @Local private scrollEnabled: boolean = true
   @Local private edges: number = EffectEdge.START | EffectEdge.END
   private viewportWidth: number = 0
+  private viewport: CutoutRect | undefined = undefined
+  private leftCutout: number = 0
+  private rightCutout: number = 0
+
+  private usableWidth(): number {
+    return Math.max(1, this.viewportWidth - this.leftCutout - this.rightCutout)
+  }
   private viewportHeight: number = 0
   private columns: number = 0
   private mode: string = ''
@@ -419,8 +428,8 @@ export struct GalleryFeedCanvas {
   }
 
   private count(minimum: number): number {
-    return isFeedRow(this.feed.mode) ? feedRowColumnCount(this.viewportWidth) :
-      galleryWaterfallColumnCount(this.viewportWidth, minimum, T.GALLERY_GRID_GAP, T.GALLERY_GRID_GAP)
+    return isFeedRow(this.feed.mode) ? feedRowColumnCount(this.usableWidth()) :
+      galleryWaterfallColumnCount(this.usableWidth(), minimum, T.GALLERY_GRID_GAP, T.GALLERY_GRID_GAP)
   }
 
   livePose(id: string): FeedBox | undefined {
@@ -441,7 +450,7 @@ export struct GalleryFeedCanvas {
 
   private center(): FeedAnchor | undefined {
     if (this.scrollY <= 0) return undefined
-    return feedAnchor(this.current(), this.scrollY, this.viewportWidth / 2, this.viewportHeight / 2)
+    return feedAnchor(this.current(), this.scrollY, this.leftCutout + this.usableWidth() / 2, this.viewportHeight / 2)
   }
 
   // Only unseen widths need an estimate. Real text is measured once, at the
@@ -688,7 +697,7 @@ export struct GalleryFeedCanvas {
   }
 
   private makePlane(): FeedPlane {
-    const width = feedCardWidth(this.mode, this.viewportWidth, this.columns)
+    const width = feedCardWidth(this.mode, this.usableWidth(), this.columns)
     this.shape = this.mode + ':' + width + ':'
     const works: FeedWork[] = []
     this.planeRows = this.feed.rows
@@ -700,9 +709,9 @@ export struct GalleryFeedCanvas {
           galleryClampedCoverRatio(item.imgWidth, item.imgHeight),
         caption: this.caption(item, width) })
     })
-    return new FeedPlane(works, this.mode, this.viewportWidth, this.columns,
+    return new FeedPlane(works, this.mode, this.usableWidth(), this.columns,
       this.layout.topAvoidHeight + T.TITLE_BAR_HEIGHT + this.topPadding,
-      this.layout.bottomAvoidHeight + this.bottomPadding)
+      this.layout.bottomAvoidHeight + this.bottomPadding, this.leftCutout)
   }
 
   @Computed
@@ -839,11 +848,15 @@ export struct GalleryFeedCanvas {
   // A fullscreen feed can join the system rotation transaction. Waiting for
   // its own area callback publishes the new scroll origin a frame too late.
   // A pane, by contrast, must use its actual constraints, never window width.
-  @Monitor('layout.mainWindowWidthPx', 'layout.mainWindowHeightPx')
+  @Monitor('layout.mainWindowWidthPx', 'layout.mainWindowHeightPx', 'layout.cutoutLayout', 'floatingBottomClearance')
   windowResized(): void {
-    if (!this.active || !this.fillsWindow || !this.plane || this.layout.keyboardHeight > 0) return
+    if (!this.active || !this.plane || this.layout.keyboardHeight > 0) return
     const ui = this.getUIContext()
-    this.resize(ui.px2vp(this.layout.mainWindowWidthPx), ui.px2vp(this.layout.mainWindowHeightPx))
+    if (this.fillsWindow) {
+      this.resize(ui.px2vp(this.layout.mainWindowWidthPx), ui.px2vp(this.layout.mainWindowHeightPx))
+    } else if (this.viewport) {
+      this.resize(this.viewportWidth, this.viewportHeight)
+    }
   }
 
   private surfaceSized(width: number, height: number): void {
@@ -854,10 +867,15 @@ export struct GalleryFeedCanvas {
   }
 
   private resize(width: number, height: number): void {
-    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0 ||
-      (width === this.viewportWidth && height === this.viewportHeight)) return
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return
+    const viewport: CutoutRect | undefined = this.viewport ?
+      { left: this.viewport.left, top: this.viewport.top, width, height } : undefined
+    const side: ContentSidePadding = viewport ? this.layout.sidePadding(0, viewport, true, this.floatingBottomClearance) :
+      { left: 0, right: 0 }
+    if (width === this.viewportWidth && height === this.viewportHeight &&
+      side.left === this.leftCutout && side.right === this.rightCutout) return
     const hadWidth = this.viewportWidth > 0
-    const delta = width - this.viewportWidth
+    const delta = width - side.left - side.right - this.viewportWidth + this.leftCutout + this.rightCutout
     const center = this.center()
     const keyboard = this.layout.keyboardHeight > 0
     const keyboardResize = keyboard || (this.keyboardResized && delta === 0)
@@ -893,7 +911,9 @@ export struct GalleryFeedCanvas {
     }
     this.viewportWidth = width
     this.viewportHeight = height
-    if (this.active || this.inViewport) LayoutSafeAreaBridge.publishGalleryContentWidth(width)
+    this.leftCutout = side.left
+    this.rightCutout = side.right
+    if (this.active || this.inViewport) LayoutSafeAreaBridge.publishGalleryContentWidth(this.usableWidth())
     const preserveGesture = this.moving && delta === 0
     this.relayout(preserveGesture, anchor, delta === 0, !preserveGesture, hadWidth && delta !== 0)
   }
@@ -1724,6 +1744,10 @@ export struct GalleryFeedCanvas {
       })
       .onSizeChange((_old: SizeOptions, area: SizeOptions) => {
         this.surfaceSized(Number.parseFloat(`${area.width}`), Number.parseFloat(`${area.height}`))
+      })
+      .onAreaChange((_old: Area, area: Area) => {
+        this.viewport = viewportFromArea(area)
+        if (this.viewport) this.resize(this.viewport.width, this.viewport.height)
       })
       .onReachEnd(() => { if (this.plane && this.canStartBottomRefresh()) this.onLoad() })
       .onScrollStart(() => {
