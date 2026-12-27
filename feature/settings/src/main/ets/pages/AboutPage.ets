@@ -63,7 +63,7 @@ export struct AboutPage {
     if (this.appVersion.length > 0) {
       return this.appVersion
     }
-    return '1.4.2'
+    return '1.4.3'
   }
 
   private updateSubtitle(): string {
