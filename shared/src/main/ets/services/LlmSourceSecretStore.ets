@@ -74,11 +74,15 @@ export class LlmSourceSecretStore {
     context: common.UIAbilityContext,
     sourceProfileId: string,
   ): Promise<string> {
-    LlmSourceSecretStore.validateSourceId(sourceProfileId)
     const store: preferences.Preferences = await preferences.getPreferences(
       context,
       StorageKeys.STORE_SETTINGS,
     )
+    return LlmSourceSecretStore.readApiKeyFromStore(store, sourceProfileId)
+  }
+
+  static readApiKeyFromStore(store: preferences.Preferences, sourceProfileId: string): string {
+    LlmSourceSecretStore.validateSourceId(sourceProfileId)
     const values: SecretStringMap = LlmSourceSecretStore.decodeStringMap(
       store.getSync(StorageKeys.LLM_SOURCE_API_KEYS, '') as string,
       MAX_LLM_API_KEY_MAP_CHARS,
@@ -94,12 +98,22 @@ export class LlmSourceSecretStore {
     sourceProfileId: string,
     apiKey: string,
   ): Promise<void> {
-    LlmSourceSecretStore.validateSourceId(sourceProfileId)
-    const canonical: string = LlmSourceSecretStore.credential(apiKey, MAX_LLM_API_KEY_CHARS, false)
     const store: preferences.Preferences = await preferences.getPreferences(
       context,
       StorageKeys.STORE_SETTINGS,
     )
+    LlmSourceSecretStore.updateApiKeyInStore(store, sourceProfileId, apiKey)
+    store.flushSync()
+  }
+
+  /** The profile repository stages this with metadata under the same writer and flush. */
+  static updateApiKeyInStore(
+    store: preferences.Preferences,
+    sourceProfileId: string,
+    apiKey: string,
+  ): void {
+    LlmSourceSecretStore.validateSourceId(sourceProfileId)
+    const canonical: string = LlmSourceSecretStore.credential(apiKey, MAX_LLM_API_KEY_CHARS, false)
     let values: SecretStringMap = LlmSourceSecretStore.decodeStringMap(
       store.getSync(StorageKeys.LLM_SOURCE_API_KEYS, '') as string,
       MAX_LLM_API_KEY_MAP_CHARS,
@@ -117,7 +131,6 @@ export class LlmSourceSecretStore {
       MAX_LLM_API_KEY_MAP_CHARS,
       MAX_LLM_API_KEY_CHARS,
     )
-    store.flushSync()
   }
 
   static async readCodexTokens(

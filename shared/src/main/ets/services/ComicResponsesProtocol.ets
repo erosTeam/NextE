@@ -11,9 +11,8 @@ import {
   ComicPreviousPageContextPolicy,
   MAX_COMIC_PREVIOUS_PAGE_CONTEXT,
 } from './ComicPreviousPageContextPolicy'
-import { ResponsesTextProtocol } from './ResponsesTextProtocol'
+import { ChatCompletionsTextProtocol, ResponsesTextProtocol } from './ResponsesTextProtocol'
 
-const MAX_COMIC_RESPONSES_BODY_CHARS: number = 8 * 1024 * 1024
 const MAX_COMIC_PROMPT_CONTEXT_CHARS: number = 48000
 const MAX_ROLLING_SUMMARY_LINE_CHARS: number = 5000
 const MAX_STYLE_GUIDE_LINE_CHARS: number = 2000
@@ -30,21 +29,6 @@ const MAX_PREVIOUS_PAGE_LINE_CHARS: number = 15000
 const MAX_PREVIOUS_SOURCE_JSON_CHARS: number = 6000
 const MAX_PREVIOUS_TRANSLATION_JSON_CHARS: number = 6000
 const MAX_PREVIOUS_SUMMARY_JSON_CHARS: number = 2500
-
-interface ChatText {
-  content?: string
-  refusal?: string
-}
-
-interface ChatChoice {
-  finish_reason?: string
-  message?: ChatText
-}
-
-interface ChatEnvelope {
-  choices?: ChatChoice[]
-  error?: Object
-}
 
 export class ComicResponsesProtocol {
   static buildPrompt(request: ComicPageAnalysisRequest): string {
@@ -130,29 +114,11 @@ export class ComicResponsesProtocol {
   }
 
   static extractChatJson(body: string): string {
-    if (body.length === 0 || body.length > MAX_COMIC_RESPONSES_BODY_CHARS) {
-      throw new Error('Invalid Chat response size')
-    }
-    const data: ChatEnvelope = JSON.parse(body) as ChatEnvelope
-    const reply: ChatChoice | undefined = data.choices !== undefined && data.choices.length > 0
-      ? data.choices[0]
-      : undefined
-    if (data.error !== undefined || reply === undefined ||
-      reply.message?.refusal !== undefined && reply.message.refusal.length > 0 ||
-      typeof reply.message?.content !== 'string' ||
-      (reply.finish_reason !== undefined && reply.finish_reason.length > 0 &&
-        reply.finish_reason !== 'stop')) {
-      throw new Error('Incomplete Chat response')
-    }
-    return ComicResponsesProtocol.normalizeJsonText(reply.message.content)
+    return ComicResponsesProtocol.normalizeJsonText(ChatCompletionsTextProtocol.extract(body))
   }
 
   static extractAssistantJson(body: string, eventStream: boolean): string {
-    if (body.length === 0 || body.length > MAX_COMIC_RESPONSES_BODY_CHARS) {
-      throw new Error('Comic provider response size is invalid')
-    }
-    const text: string = ResponsesTextProtocol.extract(body, eventStream)
-    return ComicResponsesProtocol.normalizeJsonText(text)
+    return ComicResponsesProtocol.normalizeJsonText(ResponsesTextProtocol.extract(body, eventStream))
   }
 
   private static appendContextLine(

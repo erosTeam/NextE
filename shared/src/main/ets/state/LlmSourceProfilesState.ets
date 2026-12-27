@@ -10,6 +10,8 @@ import {
 @ObservedV2
 export class LlmSourceProfilesState {
   @Trace profiles: LlmSourceProfile[] = []
+  @Trace loading: boolean = true
+  @Trace loadFailed: boolean = false
   @Trace commentBinding: LlmConsumerBinding = LlmSourceProfilesState.emptyBinding(
     LLM_CONSUMER_COMMENT_TRANSLATION,
   )

@@ -4,6 +4,7 @@ import { QuotaLine, quotaUsedPercent } from '../services/LlmQuota'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { GroupedListSection } from './GroupedListSection'
 import { ListRowDivider } from './ListRowDivider'
+import { SectionHeader } from './SectionHeader'
 import {
   quotaCachedErrorPrefix,
   quotaErrorFullKey,
@@ -83,23 +84,12 @@ export struct ModelProviderUsage {
 
   build() {
     Column({ space: ThemeConstants.SPACE_XS }) {
-      Row() {
-        Text(AppStrings.get('llm_quota_action') + (this.plan.length > 0 ? ' · ' + this.plan : ''))
-          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-          .fontColor($r('sys.color.font_secondary'))
-          .layoutWeight(1)
-        Text(AppStrings.get(this.refreshing ? 'llm_quota_refreshing' : 'llm_quota_refresh'))
-          .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-          .fontColor(ThemeConstants.BRAND_PRIMARY)
-          .opacity(this.refreshing ? 0.5 : 1)
-          .onClick(() => {
-            if (!this.refreshing) {
-              this.refresh()
-            }
-          })
-      }
-      .width('100%')
-      .padding({ left: ThemeConstants.SPACE_MD, right: ThemeConstants.SPACE_MD })
+      SectionHeader({
+        title: AppStrings.get('llm_quota_action') + (this.plan.length > 0 ? ' · ' + this.plan : ''),
+        actionLabel: AppStrings.get(this.refreshing ? 'llm_quota_refreshing' : 'llm_quota_refresh'),
+        actionEnabled: !this.refreshing,
+        action: () => { this.refresh() },
+      })
 
       GroupedListSection({ inModal: this.inModal }) {
         if (this.lines.length > 0) {
@@ -109,9 +99,9 @@ export struct ModelProviderUsage {
             }
             this.Metric(line)
           }, (line: QuotaLine, index: number): string => index.toString() + JSON.stringify(line))
-        } else if (this.errorCode.length > 0) {
+        } else if (!this.refreshing) {
           Row() {
-            Text(AppStrings.get(quotaErrorFullKey(this.errorCode)))
+            Text(AppStrings.get(quotaErrorFullKey(this.errorCode || 'unavailable')))
               .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
               .fontColor($r('sys.color.font_secondary'))
               .width('100%')

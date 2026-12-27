@@ -1,7 +1,9 @@
 import { common } from '@kit.AbilityKit'
+import { util } from '@kit.ArkTS'
 import { CodexOAuthTokenSet } from '../model/ComicTranslationProvider'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 import { LlmModelRoutes } from '../model/LlmModelRoutes'
+import { sha256Hex } from '../utils/Sha256'
 import {
   LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL,
   LLM_SOURCE_TYPE_OPENAI_COMPATIBLE,
@@ -119,7 +121,7 @@ class ComicResponsesTextTranslatorCore {
         config.providerId,
         sourceRevision,
         config.model,
-        this.promptVersion(),
+        this.promptVersion(config),
         this.inputMode,
       )
       const finishedAt: number = Date.now()
@@ -141,10 +143,13 @@ class ComicResponsesTextTranslatorCore {
     }
   }
 
-  promptVersion(): string {
-    return this.inputMode === COMIC_TEXT_TRANSLATION_INPUT_TEXT_ONLY
+  promptVersion(config: ComicResponsesCallConfig): string {
+    const prompt: string = this.inputMode === COMIC_TEXT_TRANSLATION_INPUT_TEXT_ONLY
       ? COMIC_RESPONSES_TEXT_ONLY_TRANSLATION_PROMPT_VERSION
       : COMIC_RESPONSES_TEXT_TRANSLATION_PROMPT_VERSION
+    // Cached translations depend on the selected protocol and reasoning, including catalog-only route changes.
+    const api: string = config.codexCompatibility ? 'codex' : (config.chat ? 'chat' : 'responses')
+    return prompt + ':' + api + ':' + (config.reasoningEffort || 'default')
   }
 
   contextFingerprint(request: ComicTextTranslationRequest): string {
@@ -181,6 +186,12 @@ export class OpenAiApiComicTextTranslator implements ComicTextTranslator {
     this.core = new ComicResponsesTextTranslatorCore(transport, inputMode)
   }
 
+  runtimeIdentity(): string {
+    return sha256Hex(new util.TextEncoder().encodeInto(JSON.stringify([
+      this.config.baseUrl, this.config.accessToken,
+    ])))
+  }
+
   sourceProfileId(): string {
     return this.config.providerId
   }
@@ -194,7 +205,7 @@ export class OpenAiApiComicTextTranslator implements ComicTextTranslator {
   }
 
   promptVersion(): string {
-    return this.core.promptVersion()
+    return this.core.promptVersion(this.config)
   }
 
   contextFingerprint(request: ComicTextTranslationRequest): string {
@@ -211,6 +222,7 @@ export class ExperimentalCodexComicTextTranslator implements ComicTextTranslator
   private readonly model: string
   private readonly profileId: string
   private readonly revision: number
+  private readonly reasoningEffort: string
   private readonly core: ComicResponsesTextTranslatorCore
 
   constructor(
@@ -220,11 +232,13 @@ export class ExperimentalCodexComicTextTranslator implements ComicTextTranslator
     sourceProfileId: string = 'codex-oauth-experimental',
     sourceRevision: number = 1,
     inputMode: string = COMIC_TEXT_TRANSLATION_INPUT_MULTIMODAL,
+    reasoningEffort: string = '',
   ) {
     this.context = context
     this.model = model
     this.profileId = sourceProfileId
     this.revision = sourceRevision
+    this.reasoningEffort = reasoningEffort
     this.core = new ComicResponsesTextTranslatorCore(transport, inputMode)
   }
 
@@ -241,7 +255,10 @@ export class ExperimentalCodexComicTextTranslator implements ComicTextTranslator
   }
 
   promptVersion(): string {
-    return this.core.promptVersion()
+    const config: ComicResponsesCallConfig = new ComicResponsesCallConfig()
+    config.codexCompatibility = true
+    config.reasoningEffort = this.reasoningEffort
+    return this.core.promptVersion(config)
   }
 
   contextFingerprint(request: ComicTextTranslationRequest): string {
@@ -277,6 +294,7 @@ export class ExperimentalCodexComicTextTranslator implements ComicTextTranslator
     config.accountId = tokens.accountId
     config.eventStream = true
     config.codexCompatibility = true
+    config.reasoningEffort = this.reasoningEffort
     return config
   }
 }
@@ -299,10 +317,11 @@ export class ComicTextTranslatorFactory {
         runtime.sourceProfileId,
         runtime.sourceRevision,
         inputMode,
+        runtime.reasoningEffort,
       )
     }
     if (runtime.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
-      const profile: LlmSourceProfile = LlmSourceRuntimeResolver.profile(runtime.sourceProfileId)
+      const profile: LlmSourceProfile = runtime.profile
       if (inputMode === COMIC_TEXT_TRANSLATION_INPUT_MULTIMODAL &&
         !LlmModelRoutes.acceptsImage(profile, runtime.modelId)) {
         throw new Error('Image input unavailable for selected model')
@@ -316,7 +335,7 @@ export class ComicTextTranslatorFactory {
         runtime.sourceRevision,
         inputMode,
         runtime.reasoningEffort,
-        LlmModelRoutes.api(profile, runtime.modelId) === 'chat',
+        runtime.generationApi === 'chat',
         allowsKeylessLlmSource(profile),
       )
     }

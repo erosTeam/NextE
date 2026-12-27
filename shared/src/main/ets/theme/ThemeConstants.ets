@@ -160,6 +160,9 @@ export class ThemeConstants {
   static readonly FLOAT_BAR_HEIGHT: number = 56
   static readonly FOOTER_HEIGHT: number = 48
   static readonly BUTTON_HEIGHT: number = 46 // primary action buttons (reader/detail Read, etc.)
+  // Compact form fields in the ported provider and translation settings (KomaFormTextField).
+  static readonly COMPACT_FORM_INPUT_HEIGHT: number = 40
+  static readonly LIST_ROW_ACTION_SIZE: number = 32
   static readonly SEARCH_FIELD_HEIGHT: number = 40
   static readonly SYSTEM_SYMBOL_GRID_MIN_WIDTH: number = 112
   static readonly SYSTEM_SYMBOL_CARD_HEIGHT: number = 112

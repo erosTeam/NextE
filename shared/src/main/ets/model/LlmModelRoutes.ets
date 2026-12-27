@@ -1,8 +1,10 @@
 import { common } from '@kit.AbilityKit'
+import { util } from '@kit.ArkTS'
 import { preferences } from '@kit.ArkData'
 import type { LlmSourceProfile } from './LlmSourceProfile'
-import { useResponses } from '../network/OpenAiEndpoint'
+import { configuredOpenAiOperation, useResponses } from '../network/OpenAiEndpoint'
 import { StorageKeys } from '../constants/StorageKeys'
+import { sha256Hex } from '../utils/Sha256'
 
 interface Modalities { input?: string[]; input_modalities?: string[]; output_modalities?: string[] }
 export interface LlmRouteEntry {
@@ -17,6 +19,7 @@ export type RouteEntry = LlmRouteEntry
 export interface RouteHint { id: string; api: string; textOnly: boolean }
 interface SavedHints { updated: number; hints: RouteHint[] }
 type SavedRoutes = Record<string, SavedHints>
+type SelectedRoutes = Record<string, RouteHint[]>
 
 // A gateway may advertise Responses for one model and only Chat for another.
 // Only consume the protocol names, never a base URL supplied by a catalog.
@@ -33,37 +36,91 @@ export class LlmModelRoutes {
   static bind(profile: LlmSourceProfile, identity: string): void {
     if (!profile.providerPresetId && identity) LlmModelRoutes.custom.set(profile, 'custom:' + identity)
     else LlmModelRoutes.custom.delete(profile)
+    LlmModelRoutes.restored.delete(profile)
+  }
+
+  static bindConnection(profile: LlmSourceProfile, apiKey: string): void {
+    if (profile.providerPresetId || !profile.baseUrl || !profile.capabilities.modelCatalog) {
+      LlmModelRoutes.bind(profile, '')
+      return
+    }
+    // Match the editor's saved endpoint form. Different URLs or credentials must never share hints.
+    const identity: string = sha256Hex(new util.TextEncoder().encodeInto(JSON.stringify([
+      profile.sourceProfileId, profile.baseUrl.trim().replace(/\/+$/, ''), apiKey.trim(),
+    ])))
+    LlmModelRoutes.bind(profile, identity)
   }
 
   static copyBinding(profile: LlmSourceProfile, copy: LlmSourceProfile): void {
     const key = LlmModelRoutes.custom.get(profile)
     if (key) LlmModelRoutes.custom.set(copy, key)
+    const hint: RouteHint | undefined = LlmModelRoutes.restored.get(profile)
+    if (hint) LlmModelRoutes.restored.set(copy, hint)
   }
 
   static scope(profile: LlmSourceProfile): string {
     return profile.providerPresetId || LlmModelRoutes.custom.get(profile) || ''
   }
 
-  // Only retain restrictions for models the user saved in a configuration.
-  // Restored hints cannot grant capabilities or replace a fresh catalog.
-  static selected(profile: LlmSourceProfile, models: string[]): RouteHint[] {
-    const scope = LlmModelRoutes.custom.get(profile)
-    if (!scope) return []
-    const table = LlmModelRoutes.tables.get(scope)
-    if (!table) return []
-    const result: RouteHint[] = []
-    table.forEach((hint: RouteHint) => {
-      if (models.includes(hint.id)) result.push(hint)
-    })
-    return result
+  // Only the selected model's observed restriction may be stored locally with its connection scope.
+  // A catalog obtained with a different endpoint or key must neither provide nor overwrite it.
+  static rememberSelected(store: preferences.Preferences, profile: LlmSourceProfile, id: string): void {
+    const scope: string | undefined = LlmModelRoutes.custom.get(profile)
+    if (!scope) return
+    const table: Map<string, RouteHint> | undefined = LlmModelRoutes.tables.get(scope)
+    if (table === undefined) return
+    const hint: RouteHint | undefined = table.get(id)
+    const saved: SelectedRoutes = LlmModelRoutes.readSelected(store)
+    const hints: RouteHint[] = (saved[scope] ?? []).filter((item: RouteHint): boolean => item.id !== id)
+    const recent: SelectedRoutes = {}
+    const keys: string[] = Object.keys(saved).filter((key: string): boolean => key !== scope)
+    for (const key of keys.slice(-31)) {
+      recent[key] = saved[key]
+    }
+    if (hint) hints.push(hint)
+    if (hints.length > 0) recent[scope] = hints.slice(-32)
+    store.putSync(StorageKeys.LLM_SELECTED_MODEL_ROUTES_CACHE, JSON.stringify(recent))
   }
 
-  static restoreSelected(profile: LlmSourceProfile, models: string[], hints?: RouteHint[]): void {
-    const scope = LlmModelRoutes.custom.get(profile)
-    if (!scope || LlmModelRoutes.tables.has(scope) || !Array.isArray(hints) || hints.length > models.length) return
-    const saved = hints.filter((hint: RouteHint): boolean => !!hint && models.includes(hint.id) &&
-      ['', 'chat', 'responses', 'unsupported'].includes(hint.api) && typeof hint.textOnly === 'boolean')
-    if (saved.length) LlmModelRoutes.install(scope, saved)
+  static restoreSelected(context: common.Context, profile: LlmSourceProfile, id: string): void {
+    const scope: string | undefined = LlmModelRoutes.custom.get(profile)
+    if (!scope || !id || LlmModelRoutes.tables.has(scope)) return
+    try {
+      const store: preferences.Preferences = preferences.getPreferencesSync(
+        context, { name: StorageKeys.STORE_SETTINGS },
+      )
+      const hints: RouteHint[] = LlmModelRoutes.readSelected(store)[scope] ?? []
+      const hint: RouteHint | undefined = hints.find((item: RouteHint): boolean => item.id === id)
+      if (hint) LlmModelRoutes.restored.set(profile, hint)
+    } catch (_) { /* A future discovery can restore the hint. */ }
+  }
+
+  private static readonly restored: WeakMap<LlmSourceProfile, RouteHint> = new WeakMap()
+
+  private static readSelected(store: preferences.Preferences): SelectedRoutes {
+    try {
+      const raw: string = store.getSync(StorageKeys.LLM_SELECTED_MODEL_ROUTES_CACHE, '') as string
+      if (!raw || raw.length > 524288) return {}
+      const data: SelectedRoutes = JSON.parse(raw) as SelectedRoutes
+      const valid: SelectedRoutes = {}
+      for (const scope of Object.keys(data).slice(-32)) {
+        const hints: RouteHint[] = data[scope]
+        if (!/^custom:[0-9a-f]{64}$/.test(scope) || !Array.isArray(hints) || hints.length > 32) continue
+        valid[scope] = hints.filter((hint: RouteHint): boolean => !!hint && typeof hint.id === 'string' &&
+          hint.id.length <= 160 && ['', 'chat', 'responses', 'unsupported'].includes(hint.api) &&
+          typeof hint.textOnly === 'boolean')
+      }
+      return valid
+    } catch (_) {
+      return {}
+    }
+  }
+
+  private static hint(profile: LlmSourceProfile, model: string): RouteHint | undefined {
+    const table: Map<string, RouteHint> | undefined = LlmModelRoutes.tables.get(LlmModelRoutes.scope(profile))
+    if (table !== undefined) return table.get(model)
+    const restored: RouteHint | undefined = LlmModelRoutes.restored.get(profile)
+    return restored?.id === model ? restored : undefined
   }
 
   private static install(preset: string, hints: RouteHint[]): void {
@@ -140,16 +197,20 @@ export class LlmModelRoutes {
   }
 
   static api(p: LlmSourceProfile, model: string): string {
-    const hint = LlmModelRoutes.tables.get(LlmModelRoutes.scope(p))?.get(model)
+    const hint = LlmModelRoutes.hint(p, model)
     if (hint?.api === 'unsupported') return ''
-    if (hint?.api !== 'chat' && useResponses(p.baseUrl, p.capabilities.responses)) return 'responses'
-    if (hint?.api === 'responses' || /\/responses\/*$/.test(p.baseUrl.split('?')[0])) return ''
+    const endpoint = configuredOpenAiOperation(p.baseUrl)
+    if (endpoint === '/models') return ''
+    if (hint?.api !== 'chat' && useResponses(p.baseUrl, p.capabilities.responses)) {
+      return 'responses'
+    }
+    if (hint?.api === 'responses' || endpoint === '/responses') return ''
     return p.capabilities.chatCompletions ? 'chat' : ''
   }
 
   static acceptsImage(p: LlmSourceProfile, model: string): boolean {
     if (!p.capabilities.imageInput) return false
     if (p.providerPresetId === 'deepseek' && model === 'deepseek-v4-pro') return false
-    return !LlmModelRoutes.tables.get(LlmModelRoutes.scope(p))?.get(model)?.textOnly
+    return !LlmModelRoutes.hint(p, model)?.textOnly
   }
 }

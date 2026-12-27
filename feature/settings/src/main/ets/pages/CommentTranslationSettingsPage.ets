@@ -21,7 +21,6 @@ import {
   LLM_REASONING_EFFORT_XHIGH,
   ListRowDivider,
   LlmConsumerBinding,
-  LlmModelRoutes,
   LlmSourceProfile,
   LlmSourceProfileRepository,
   LlmSourceProfilesState,
@@ -47,9 +46,14 @@ export struct CommentTranslationSettingsPage {
   @Local private clearingCache: boolean = false;
   private scroller: Scroller = new Scroller();
   private stack: NavPathStack = connectNavStack().stack;
+  private sourceSelection: number = 0;
 
   aboutToAppear(): void {
     this.refreshCacheCount()
+  }
+
+  aboutToDisappear(): void {
+    this.sourceSelection++
   }
 
   private ctx(): common.UIAbilityContext {
@@ -128,16 +132,17 @@ export struct CommentTranslationSettingsPage {
       : profile.displayName
   }
 
-  private bindingHint(): ResourceStr {
-    const binding: LlmConsumerBinding = this.currentBinding()
-    const profile: LlmSourceProfile | null = this.currentProfile()
+  private bindingHint(
+    profile: LlmSourceProfile | null = this.currentProfile(),
+    modelId: string = this.currentBinding().modelId,
+  ): ResourceStr {
     if (profile === null) {
       return $r('app.string.llm_pick_connection_first')
     }
-    if (binding.modelId.length > 0 && profile.modelDisabled(binding.modelId)) {
+    if (modelId.length > 0 && profile.modelDisabled(modelId)) {
       return $r('app.string.llm_model_blocked')
     }
-    if (!supportsCommentTranslation(profile, binding.modelId)) {
+    if (!supportsCommentTranslation(profile, modelId)) {
       return $r('app.string.llm_no_model_api')
     }
     return ''
@@ -174,6 +179,7 @@ export struct CommentTranslationSettingsPage {
     if (sourceProfileId === current.sourceProfileId) {
       return
     }
+    const selection: number = ++this.sourceSelection
     const next: LlmConsumerBinding = new LlmConsumerBinding()
     next.consumerId = LLM_CONSUMER_COMMENT_TRANSLATION
     next.sourceProfileId = sourceProfileId
@@ -192,10 +198,14 @@ export struct CommentTranslationSettingsPage {
       return
     }
     LlmSourceProfileRepository.saveBinding(this.ctx(), next)
+      .then(() => {
+        if (selection === this.sourceSelection) {
+          this.openModelPickerFor(sourceProfileId, '')
+        }
+      })
       .catch((error: Error) => {
         this.toast($r('app.string.llm_binding_save_failed', error.message))
       })
-    this.openModelPickerFor(sourceProfileId, '')
   }
 
   private openModelPicker(): void {
@@ -212,26 +222,24 @@ export struct CommentTranslationSettingsPage {
     params.sourceProfileId = sourceProfileId
     params.selectedModelId = selectedModelId
     params.requireImage = false
-    params.commentMode = true
-    params.onSelect = (modelId: string) => {
-      const profile: LlmSourceProfile | null = this.llmSources.findById(sourceProfileId)
-      if (profile === null || !supportsCommentTranslation(profile, modelId)) {
-        this.toast($r('app.string.llm_no_model_api'))
-        return
-      }
-      if (!profile.providerPresetId && LlmModelRoutes.api(profile, modelId) !== 'chat') {
-        this.toast($r('app.string.llm_no_model_api'))
-        return
+    params.onSelect = async (modelId: string, selected: LlmSourceProfile): Promise<boolean> => {
+      const issue: ResourceStr = this.bindingHint(selected, modelId)
+      if (issue !== '') {
+        this.toast(issue)
+        return false
       }
       const next: LlmConsumerBinding = new LlmConsumerBinding()
       next.consumerId = LLM_CONSUMER_COMMENT_TRANSLATION
       next.sourceProfileId = sourceProfileId
       next.modelId = modelId
       next.reasoningEffort = this.currentBinding().reasoningEffort
-      LlmSourceProfileRepository.saveBinding(this.ctx(), next)
-        .catch((error: Error) => {
-          this.toast($r('app.string.llm_binding_save_failed', error.message))
-        })
+      try {
+        await LlmSourceProfileRepository.saveBinding(this.ctx(), next, selected)
+        return true
+      } catch (error) {
+        this.toast($r('app.string.llm_binding_save_failed', (error as Error).message))
+        return false
+      }
     }
     this.stack.pushPathByName('LlmModelPicker', params)
   }

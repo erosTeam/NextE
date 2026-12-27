@@ -6,10 +6,12 @@ import {
   LLM_CONSUMER_COMMENT_TRANSLATION,
   LLM_CONSUMER_MANGA_TRANSLATION,
   LLM_SOURCE_PROFILE_SCHEMA_VERSION,
+  LLM_SOURCE_TYPE_OPENAI_COMPATIBLE,
   LlmConsumerBinding,
   LlmSourceProfile,
   LlmSourceResolution,
 } from '../model/LlmSourceProfile'
+import { LlmModelRoutes } from '../model/LlmModelRoutes'
 import { LlmSourceProfileCodec } from '../services/LlmSourceProfileCodec'
 import {
   LlmSourceProfileContract,
@@ -35,25 +37,30 @@ class LlmSourcePersistScheduler {
 export class LlmSourceProfileRepository {
   private static readonly scheduler: LlmSourcePersistScheduler = new LlmSourcePersistScheduler()
 
-  static async restore(context: common.UIAbilityContext): Promise<void> {
-    try {
-      const store: preferences.Preferences = await preferences.getPreferences(
-        context,
-        StorageKeys.STORE_SETTINGS,
-      )
-      LlmSourceProfileRepository.applyState(
-        LlmSourceProfileRepository.readProfiles(store),
-        LlmSourceProfileRepository.readBinding(store, LLM_CONSUMER_COMMENT_TRANSLATION),
-        LlmSourceProfileRepository.readBinding(store, LLM_CONSUMER_MANGA_TRANSLATION),
-      )
-    } catch (error) {
-      DiagnosticLogger.warn('settings', 'llm_source_restore_failed', (error as Error).message)
-      LlmSourceProfileRepository.applyState(
-        [],
-        LlmSourceProfileRepository.emptyBinding(LLM_CONSUMER_COMMENT_TRANSLATION),
-        LlmSourceProfileRepository.emptyBinding(LLM_CONSUMER_MANGA_TRANSLATION),
-      )
-    }
+  static restore(context: common.UIAbilityContext): Promise<void> {
+    const state: LlmSourceProfilesState = connectLlmSourceProfiles()
+    state.loading = true
+    state.loadFailed = false
+    return LlmSourceProfileRepository.scheduler.enqueue(async (): Promise<void> => {
+      try {
+        const store: preferences.Preferences = await preferences.getPreferences(
+          context,
+          StorageKeys.STORE_SETTINGS,
+        )
+        LlmSourceProfileRepository.applyState(
+          LlmSourceProfileRepository.readProfiles(store),
+          LlmSourceProfileRepository.readBinding(store, LLM_CONSUMER_COMMENT_TRANSLATION),
+          LlmSourceProfileRepository.readBinding(store, LLM_CONSUMER_MANGA_TRANSLATION),
+        )
+        state.loadFailed = false
+      } catch (error) {
+        DiagnosticLogger.warn('settings', 'llm_source_restore_failed', (error as Error).message)
+        // Preserve the last restored profiles and bindings when Preferences is temporarily unavailable.
+        state.loadFailed = true
+      } finally {
+        state.loading = false
+      }
+    })
   }
 
   static currentProfiles(): LlmSourceProfile[] {
@@ -74,6 +81,7 @@ export class LlmSourceProfileRepository {
   static upsert(
     context: common.UIAbilityContext,
     candidate: LlmSourceProfile,
+    apiKey?: string,
   ): Promise<void> {
     const isolated: LlmSourceProfile = candidate.copy()
     return LlmSourceProfileRepository.scheduler.enqueue(async (): Promise<void> => {
@@ -97,12 +105,16 @@ export class LlmSourceProfileRepository {
       } else {
         profiles[index] = next
       }
-      store.putSync(StorageKeys.LLM_SOURCE_PROFILES, LlmSourceProfileCodec.encode(profiles))
+      const encoded: string = LlmSourceProfileCodec.encode(profiles)
+      if (apiKey !== undefined && next.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
+        LlmSourceSecretStore.updateApiKeyInStore(store, next.sourceProfileId, apiKey)
+      }
       LlmSourceSecretStore.clearIncompatibleFromStore(
         store,
         next.sourceProfileId,
         next.sourceType,
       )
+      store.putSync(StorageKeys.LLM_SOURCE_PROFILES, encoded)
       store.flushSync()
       LlmSourceProfileRepository.applyProfiles(profiles)
     })
@@ -149,6 +161,7 @@ export class LlmSourceProfileRepository {
   static saveBinding(
     context: common.UIAbilityContext,
     binding: LlmConsumerBinding,
+    selectedProfile?: LlmSourceProfile,
   ): Promise<void> {
     let isolated: LlmConsumerBinding
     try {
@@ -157,15 +170,31 @@ export class LlmSourceProfileRepository {
     } catch (error) {
       return Promise.reject(error as Error)
     }
+    const selected: LlmSourceProfile | undefined = selectedProfile?.copy()
     return LlmSourceProfileRepository.scheduler.enqueue(async (): Promise<void> => {
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
         StorageKeys.STORE_SETTINGS,
       )
       const profiles: LlmSourceProfile[] = LlmSourceProfileRepository.readProfiles(store)
-      if (isolated.sourceProfileId.length > 0 &&
-        LlmSourceProfileRepository.indexOfProfile(profiles, isolated.sourceProfileId) < 0) {
+      const index: number = LlmSourceProfileRepository.indexOfProfile(profiles, isolated.sourceProfileId)
+      if (isolated.sourceProfileId.length > 0 && index < 0) {
         throw new Error('LLM source binding references a missing profile')
+      }
+      if (selected !== undefined && selected.sourceProfileId === isolated.sourceProfileId &&
+        isolated.modelId.length > 0) {
+        if (index < 0 || profiles[index].sourceRevision !== selected.sourceRevision ||
+          profiles[index].modelDisabled(isolated.modelId)) {
+          throw new Error('LLM model selection changed')
+        }
+        const current: LlmSourceProfile = profiles[index]
+        if (!current.providerPresetId && current.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
+          LlmModelRoutes.bindConnection(current, LlmSourceSecretStore.readApiKeyFromStore(store, current.sourceProfileId))
+          if (LlmModelRoutes.scope(current) !== LlmModelRoutes.scope(selected)) {
+            throw new Error('LLM model selection changed')
+          }
+        }
+        LlmModelRoutes.rememberSelected(store, selected, isolated.modelId)
       }
       const keys: string[] = LlmSourceProfileRepository.bindingKeys(isolated.consumerId)
       if (isolated.sourceProfileId.length > 0) {

@@ -158,13 +158,7 @@ export function supportsCommentTranslation(
     return false
   }
   if (profile.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
-    if (!profile.capabilities.chatCompletions) {
-      return false
-    }
-    if (model.length > 0) {
-      return LlmModelRoutes.api(profile, model) === 'chat'
-    }
-    return true
+    return LlmModelRoutes.api(profile, model).length > 0
   }
   if (profile.sourceType === LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL) {
     return profile.capabilities.responses

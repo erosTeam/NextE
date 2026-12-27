@@ -94,6 +94,9 @@ export interface ComicRegionRenderBackend {
 }
 
 export interface ComicTextTranslator {
+  /** In-memory orchestrator reuse only. Persisted translations do not track key rotation. */
+  runtimeIdentity?(): string
+
   sourceProfileId(): string
 
   sourceRevision(): number

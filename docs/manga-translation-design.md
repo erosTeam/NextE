@@ -708,26 +708,21 @@ data URL；稳定边界因此是“允许的声明 MIME + 对应文件签名 + �
 
 ## 共享 LLM 源与漫画消费边界
 
-当前 spike 已实现两条可切换、不可混用凭据的传输路径，但凭据暂时存放在漫画翻译专用设置中。视觉
-Reader V1 在继续 provider 实现前先迁移到共享 LLM 源档案：评论翻译和漫画翻译选择源档案及各自模型，
-源档案统一管理连接、认证、模型目录和账号用量；业务页只管理业务策略。迁移不能改变下面两条传输路径
-的稳定性声明。
+评论翻译和漫画翻译都使用共享 LLM 源档案，各自选择模型。源档案统一管理连接、认证、模型目录和账号用量；业务页管理各自的翻译策略。
 
 | 路径 | 认证与端点 | 响应处理 | 稳定性定位 |
 |---|---|---|---|
-| OpenAI/兼容 API | 用户填写 base URL、API Key；通过 `/models` 查询并选择 model，兼容端点可手动覆盖；调用 `/responses` | 非流式 Responses JSON | 正式候选；生产环境仍优先考虑代理，避免移动端长期持有服务端密钥 |
-| Codex OAuth（实验） | 设备码登录；从 ChatGPT Codex backend 查询当前账号的 model catalog 与用量窗口 | SSE，按 `response.output_item.done`/文本 delta 重建结果，401 时刷新一次 | 兼容性试验；依赖非公开移动端集成契约，随时可能失效 |
+| OpenAI/兼容 API | 用户填写 base URL、API Key；通过 `/models` 查询并选择 model，兼容端点可手动覆盖；按连接及模型提示调用 `/chat/completions` 或 `/responses` | 解析 Chat JSON、Responses JSON 或有完成标记的 Responses SSE | 正式候选；生产环境仍优先考虑代理，避免移动端长期持有服务端密钥 |
+| Codex OAuth（实验） | 设备码登录；从 ChatGPT Codex backend 查询当前账号的 model catalog 与用量窗口 | SSE，从已完成的响应提取最终文本，401 时刷新一次 | 兼容性试验；依赖非公开移动端集成契约，随时可能失效 |
 
-LLM 源的漫画能力首先要求 `/responses`。只有“上传图片辅助翻译”开启时才额外要求图片输入能力；关闭后，
-只支持文本 Responses 的 OpenAI 兼容源也可用于端侧与自部署路线。图片输入是这次翻译请求的显式策略，
-不是“能否进行漫画翻译”的永久同义词。
+漫画使用 Chat Completions 或 Responses 兼容模型，Codex OAuth 使用自己的 Responses 链路。“上传图片辅助翻译”开启时还须支持图片输入；关闭后可使用只支持文本的模型。
 
 两条路径通过共享源档案复用传输能力，但评论与漫画仍各自拥有 prompt、输入约束和响应协议。切换源不会
 切换页面文档语义，
 也不会把一条路径的凭据回退给另一条路径。两条路径都优先查询各自的模型目录；Codex 目录按账号返回，
 客户端排除 `supported_in_api=false` 和隐藏项，并按上游 priority 排序。查询失败时保留已有选择并显示错误，
 不能用 NextE 内置的过期白名单静默替换。API 路径保留手动 model 输入，仅用于兼容端点未实现标准
-`/models` 或需要指定未列出模型的情况。单次目录最多接受 512 个源条目；空值、控制字符或超过 160 字符
+`/models` 或需要指定未列出模型的情况。单次目录最多接受 2048 个源条目；空值、控制字符或超过 160 字符
 的模型标识不会进入设置菜单。160 字符与翻译请求身份的模型字段边界一致，避免目录选择在真正请求时才失败。
 
 Codex 登录后，设置页还会在进入页面时和用户手动点击刷新时只读查询账号用量。当前兼容层从
@@ -1108,6 +1103,7 @@ MAE/PSNR 或可解释人工复核；不得用单张复杂背景的优势覆盖�
 - 模型供应商连接支持 10 个预设（OpenAI、DeepSeek、GLM、Z.ai、Kimi、Gemini、Command Code、OpenCode Go、OpenRouter、SiliconFlow）、自定义 OpenAI 兼容连接与 Codex OAuth。预设连接隐藏自定义地址与协议开关；旧手填连接保持自定义，不按域名自动套用预设。
 - 地址解析（`OpenAiEndpoint`）保留完整端点与查询参数，不再自动补 `/v1`；模型目录（`ComicTranslationModelCatalogService`）与调用链路按 `LlmModelRoutes` 观测结果选择 Chat Completions 或 Responses 双协议，不支持的协议不自动重发。
 - 连接级禁用模型（`disabledModelIds`）在模型选择页及运行时解析前拦截，不影响其他连接；凭据检查（`LlmConnectionCheck`）与额度/用量快照（`LlmQuotaCache`）、检查记录（`LlmCheckHistory`）、公开路由提示（`LLM_PUBLIC_MODEL_ROUTES_CACHE`）均作为本机 `volatile-cache` 存储，排除于备份与同步之外。
+- 自定义端点的目录声明按连接、实际地址及凭据作用域隔离。选择模型时只把已观察到的协议和图片限制保存在本机缓存，供重启后调用前恢复；改地址或凭据不使用旧提示。连接编辑页返回时由原有自动保存路径一并提交连接元数据与凭据，模型页仅更新父页草稿。
 - 评论翻译与漫画翻译复用同一套独立「选择连接 / 选择模型（独立路由 `LlmModelPicker`）/ 管理连接」入口，保持即时保存与现有 `reasoning_effort` 覆盖。
 - 自部署整页路线新增 Koharu（`KoharuWholePageRenderBackend`），原 `self_hosted` 路线切换至官方 Manga Translator UI 整页接口（`MangaTranslatorUiWholePageBackend`，由服务端选择默认翻译器/模型）。
 

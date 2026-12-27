@@ -1,4 +1,4 @@
-import { BlurStrategy, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit'
+import { BlurStrategy, BottomBuilderParams, ScrollEffectType, hdsMaterial } from '@kit.UIDesignKit'
 import {
   ImmersiveMaterialSettings,
   ImmersiveMaterialEffect,
@@ -93,5 +93,19 @@ export function immersiveTitleBarWithActions(
   const title: Record<string, Object> = { 'mainTitle': mainTitle }
   const menu: Record<string, Object> = { 'value': actions, 'maxCount': maxCount }
   const content: Record<string, Object> = { 'title': title, 'menu': menu }
+  return immersiveTitleBarOpts(content)
+}
+
+/** Keep page-owned actions in the native title and the shared search field in its bottom slot. */
+export function immersiveTitleBarWithSearch(
+  mainTitle: ResourceStr,
+  searchSlot: BottomBuilderParams,
+  menu?: Record<string, Object>,
+): Record<string, Object> {
+  const title: Record<string, Object> = { 'mainTitle': mainTitle }
+  const content: Record<string, Object> = { 'title': title, 'bottomBuilder': searchSlot }
+  if (menu !== undefined) {
+    content['menu'] = menu
+  }
   return immersiveTitleBarOpts(content)
 }

@@ -54,7 +54,9 @@ import {
   Favcat,
   FavSelectionState,
   connectFavSelection,
-  immersiveTitleBarOpts,
+  AppSearchTitleState,
+  SEARCH_TITLE_HEIGHT,
+  immersiveTitleBarWithSearch,
   SearchPageParams,
   GalleryFavoriteMutationState,
   connectGalleryFavoriteMutation,
@@ -70,14 +72,12 @@ import {
   GalleryLayoutHostAdapter,
 } from 'shared'
 import { common } from '@kit.AbilityKit'
-import { BottomBuilderShowType, HdsNavDestination, HideMode } from '@kit.UIDesignKit'
-import { ComponentContent, KeyboardAvoidMode, promptAction, UIContext } from '@kit.ArkUI'
+import { HdsNavDestination, HideMode } from '@kit.UIDesignKit'
+import { KeyboardAvoidMode, promptAction, UIContext } from '@kit.ArkUI'
 import { SearchViewModel } from '../viewmodel/SearchViewModel'
 import { SearchFilterSheet } from '../components/SearchFilterSheet'
-import { SearchPageFieldCCBuilder, SearchPageFieldState } from '../components/SearchPageField'
 import { SearchSessionState } from '../state/SearchSessionState'
 
-const SEARCH_FIELD_BOTTOM_HEIGHT: number = ThemeConstants.TITLE_BAR_HEIGHT + ThemeConstants.SPACE_SM
 const SEARCH_HISTORY_CHIP_ANIM_DURATION: number = 180
 
 /**
@@ -111,7 +111,7 @@ export struct GallerySearchPage {
   // as tag suggestions. This is the permission-free counterpart to clipboard auto-detection: the
   // user pastes explicitly, sees what will happen, then chooses the navigation action.
   @Local directOpenUrl: string = '';
-  @Local fieldState: SearchPageFieldState = new SearchPageFieldState();
+  @Local fieldState: AppSearchTitleState = new AppSearchTitleState();
   private stack: NavPathStack = connectNavStack().stack;
   private scroller: Scroller = new Scroller();
   private suggestionScroller: Scroller = new Scroller();
@@ -120,9 +120,6 @@ export struct GallerySearchPage {
   private galleryDetailTransitionScope: string = GalleryDetailTransitionCoordinator.allocateScope('search');
   private selectedJumpDate: Date = new Date();
   private historyTranslationRun: number = 0;
-  // Search field hosted in this pushed page's HDS title-bar bottomBuilder — cached ONCE (re-issuing
-  // the titleBar opts must reuse the same field instance, not remount it and flap the IME).
-  private fieldContent: ComponentContent<SearchPageFieldState> | null = null;
   // Continuous list reorder motion: a survivor of a data change is moved from its old measured window
   // position to the new one; a fresh item fades in at its landing spot. Shared coordinator, so the
   // same stagger/speed profile and settle window as every other gallery list (see MotionPolicy).
@@ -181,31 +178,13 @@ export struct GallerySearchPage {
 
   aboutToDisappear(): void {
     this.reorderSeq++
+    this.fieldState.dispose()
     this.feed.detach(this.vm.dataSource)
     this.layoutAdapter.deactivate()
     this.layoutAdapter.resetMotion()
     SearchFilterSettings.flush(this.ctx())
     this.vm.dataSource.cancelQueuedCoverPrefetches()
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.OFFSET)
-  }
-
-  private ensureFieldContent(): ComponentContent<SearchPageFieldState> {
-    if (this.fieldContent === null) {
-      this.fieldContent = new ComponentContent<SearchPageFieldState>(
-        this.getUIContext(),
-        wrapBuilder<[SearchPageFieldState]>(SearchPageFieldCCBuilder),
-        this.fieldState,
-      )
-    }
-    return this.fieldContent
-  }
-
-  private searchBottomBuilder(content: ComponentContent<SearchPageFieldState>): Record<string, Object> {
-    return {
-      'builderComponent': content,
-      'height': SEARCH_FIELD_BOTTOM_HEIGHT,
-      'showType': BottomBuilderShowType.DIRECTLY_SHOW,
-    }
   }
 
   private scopeTitle(): ResourceStr {
@@ -228,13 +207,9 @@ export struct GallerySearchPage {
   // Title text carries the active scope while the field lives in bottomBuilder; shares the app's
   // immersive title-bar style so the status/title/search bar gets the same GRADIENT_BLUR backdrop.
   private searchTitleBar(): Record<string, Object> {
-    const title: Record<string, Object> = { 'mainTitle': this.scopeTitle() }
-    const content: Record<string, Object> = {
-      'title': title,
-      'bottomBuilder': this.searchBottomBuilder(this.ensureFieldContent()),
-      'menu': this.searchMenu(),
-    }
-    return immersiveTitleBarOpts(content)
+    return immersiveTitleBarWithSearch(
+      this.scopeTitle(), this.fieldState.slot(this.getUIContext()), this.searchMenu(),
+    )
   }
 
   private searchMenu(): Record<string, Object> {
@@ -803,7 +778,7 @@ export struct GallerySearchPage {
     List({ space: ThemeConstants.SPACE_XS, scroller: this.suggestionScroller }) {
       ListItem() {
         Column() {
-          Blank().height(this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_FIELD_BOTTOM_HEIGHT)
+          Blank().height(this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_TITLE_HEIGHT)
         }
         .width('100%')
       }
@@ -866,7 +841,7 @@ export struct GallerySearchPage {
     List({ space: ThemeConstants.SPACE_XS, scroller: this.suggestionScroller }) {
       ListItem() {
         Column() {
-          Blank().height(this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_FIELD_BOTTOM_HEIGHT)
+          Blank().height(this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_TITLE_HEIGHT)
         }
         .width('100%')
       }
@@ -1014,7 +989,7 @@ export struct GallerySearchPage {
         .padding({
           left: this.searchBodySides().left,
           right: this.searchBodySides().right,
-          top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_FIELD_BOTTOM_HEIGHT +
+          top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_TITLE_HEIGHT +
           ThemeConstants.SPACE_MD,
           bottom: this.layout.bottomAvoidHeight + ThemeConstants.SPACE_LG,
         })
@@ -1036,7 +1011,7 @@ export struct GallerySearchPage {
       .padding({
         left: this.searchBodySides().left,
         right: this.searchBodySides().right,
-        top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_FIELD_BOTTOM_HEIGHT +
+        top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + SEARCH_TITLE_HEIGHT +
         ThemeConstants.SPACE_MD,
         bottom: ThemeConstants.SPACE_LG,
       })
@@ -1260,7 +1235,7 @@ export struct GallerySearchPage {
               highlightPrimary: false,
               open: (row: EhGallery, mode: string, current: () => boolean) => this.openGalleryDetail(row, mode, current),
               onLayoutSettled: () => this.refreshReorderBaseline(),
-              topPadding: SEARCH_FIELD_BOTTOM_HEIGHT,
+              topPadding: SEARCH_TITLE_HEIGHT,
               bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
               controller: this.refreshController,
               onRefresh: async () => {
@@ -1294,7 +1269,7 @@ export struct GallerySearchPage {
             PullRefreshListScaffold({
               scroller: this.scroller,
               reorderMotion: this.listReorder,
-              topPadding: SEARCH_FIELD_BOTTOM_HEIGHT,
+              topPadding: SEARCH_TITLE_HEIGHT,
               listSpace: ThemeConstants.SPACE_SM,
               bottomPadding: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
               itemCount: this.vm.itemCount,

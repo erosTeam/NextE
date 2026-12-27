@@ -5173,10 +5173,6 @@
       "value": "支持图片输入"
     },
     {
-      "name": "llm_source_support_manga_hint",
-      "value": "漫画翻译要求接口支持 Responses 与图片输入"
-    },
-    {
       "name": "llm_source_support_catalog",
       "value": "模型列表"
     },
@@ -5873,6 +5869,10 @@
       "value": "获取模型列表"
     },
     {
+      "name": "llm_check_budget",
+      "value": "短试用已耗尽输出额度，暂未验证模型能否翻译"
+    },
+    {
       "name": "llm_check_empty",
       "value": "未收到有效的模型文本回复"
     },
@@ -5951,6 +5951,14 @@
     {
       "name": "llm_check_verified",
       "value": "Key 已验证"
+    },
+    {
+      "name": "llm_model_manual_section",
+      "value": "手动模型 ID"
+    },
+    {
+      "name": "llm_model_manual_prepare",
+      "value": "使用输入的 ID"
     },
     {
       "name": "llm_manual_id",

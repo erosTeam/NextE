@@ -392,6 +392,7 @@ export class ComicTranslationRuntimeService {
       `${translator.sourceRevision()}`,
       translator.modelId(),
       translator.promptVersion(),
+      translator.runtimeIdentity?.() ?? '',
     ]))
     const existing: ComicVisualTranslationOrchestrator | undefined =
       ComicTranslationRuntimeService.orchestrators.get(runtimeKey)

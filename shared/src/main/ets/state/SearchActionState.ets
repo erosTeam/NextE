@@ -9,7 +9,7 @@ import { AppStorageV2 } from '@kit.ArkUI'
  * - `pendingQuery`: a cross-page "search for X" request (e.g. tapping a tag on the detail page);
  *   `<token>:<query>` form so a repeated request still fires. Index is the only consumer; it converts
  *   this into SearchPageParams.initialQuery. Per-page keyword/submit/filter state lives in
- *   SearchPageFieldState, not this singleton, so stacked Search pages cannot steal each other's query.
+ *   AppSearchTitleState, not this singleton, so stacked Search pages cannot steal each other's query.
  */
 @ObservedV2
 export class SearchActionState {

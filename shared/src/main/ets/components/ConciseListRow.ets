@@ -69,21 +69,25 @@ export struct ConciseListRow {
   @Event counterDecreaseAction?: () => void;
   @Event counterIncreaseAction?: () => void;
 
-  // A leading icon or image supplies the leading inset, so the title needs no extra text-indent.
+  // A leading icon or image supplies the leading inset.
   private hasLeading(): boolean {
     return this.leadingImageUrl.length > 0 || this.leadingIcon !== undefined ||
       this.prefixActsAsLeading
   }
 
   private primaryTextModifier(): TextModifier {
-    return new TextModifier()
-      .textIndent(this.hasLeading() ? undefined : ThemeConstants.LIST_ROW_TEXT_INDENT)
+    const modifier = new TextModifier()
       .fontSize(ThemeConstants.FONT_SIZE_LIST_ITEM)
       .fontWeight(FontWeight.Regular)
       .fontColor(this.primaryColor ?? (this.destructive ? Color.Red : $r('sys.color.font_primary')))
       .maxLines(this.wrapTitle ? 20 : 1)
       .wordBreak(this.wrapTitle ? WordBreak.BREAK_ALL : WordBreak.BREAK_WORD)
       .textOverflow({ overflow: this.wrapTitle ? TextOverflow.Clip : TextOverflow.Ellipsis })
+    if (!this.hasLeading()) {
+      // As with the subtitle, the whole title block owns the inset (Koma 0068297cb).
+      modifier.padding({ left: ThemeConstants.LIST_ROW_TEXT_INDENT })
+    }
+    return modifier
   }
 
   private secondaryTextModifier(): TextModifier {
@@ -379,6 +383,9 @@ export struct ConciseListRow {
     Row({ space: ThemeConstants.SPACE_SM }) {
       Text(this.title)
         .attributeModifier(this.primaryTextModifier())
+        // A custom title uses the same typography as the native HDS primary text.
+        .fontSize($r('sys.float.Body_L'))
+        .fontWeight(FontWeight.Medium)
         .layoutWeight(1)
       if (this.titlePreviewBuilder) {
         this.titlePreviewBuilder()
@@ -397,7 +404,7 @@ export struct ConciseListRow {
               this.TitlePreviewContent()
             }
           : undefined,
-        primaryText: this.titlePreviewBuilder ? undefined : {
+        primaryText: {
           text: this.title,
           modifier: this.primaryTextModifier(),
         },

@@ -37,6 +37,9 @@ export struct PullRefreshListScaffold {
   @Param listSpace: number = ThemeConstants.SPACE_SM - 2
   @Param horizontalPadding: number = ThemeConstants.SPACE_MD
   @Param topPadding: number = 0
+  // A native HDS bottomBuilder overlays the list. Its slot is reserved once in
+  // the scroll content, including the list gap before the first real item.
+  @Param titleSlotHeight: number = 0
   @Param bottomPadding: number = ThemeConstants.SPACE_XL
   // Opt-in only for ListItemGroup-based content such as viewed-history day sections.
   @Param stickyHeaders: boolean = false
@@ -110,7 +113,7 @@ export struct PullRefreshListScaffold {
       List({ space: this.listSpace, scroller: this.scroller }) {
         ListItem() {
           Column() {
-            Blank().height(this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + this.topPadding)
+            Blank().height(this.resolvedTopReserve())
           }
           .width('100%')
         }
@@ -182,11 +185,16 @@ export struct PullRefreshListScaffold {
     }
   }
 
+  private resolvedTopReserve(): number {
+    const slotReserve = Math.max(0, this.titleSlotHeight - this.listSpace)
+    return this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT + this.topPadding + slotReserve
+  }
+
   private resolvedIndicatorTop(): number {
     if (this.indicatorTop >= 0) {
       return this.indicatorTop
     }
-    return this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT / 2 + this.topPadding
+    return this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT / 2 + this.topPadding + this.titleSlotHeight
   }
 
   // Native List indexes include this scaffold's top reserve at 0 and the bottom reserve after the

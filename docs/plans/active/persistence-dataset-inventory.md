@@ -178,6 +178,7 @@ Allowed `Sync` values:
 | StorageKeys.LLM_SOURCE_USAGE_CACHE | volatile-cache | excluded | excluded | Regenerable source/account-scoped Codex quota snapshots |
 | StorageKeys.LLM_SOURCE_QUOTA_CACHE | volatile-cache | excluded | excluded | Regenerable API-provider balance/quota snapshots isolated by connection/key digest |
 | StorageKeys.LLM_PUBLIC_MODEL_ROUTES_CACHE | volatile-cache | excluded | excluded | Public preset model protocol/image restriction hints; never stores keys or custom URLs |
+| StorageKeys.LLM_SELECTED_MODEL_ROUTES_CACHE | volatile-cache | excluded | excluded | Selected custom model protocol and image restrictions keyed by connection, endpoint and credential digest |
 | StorageKeys.LLM_SOURCE_CHECK_HISTORY | volatile-cache | excluded | excluded | Device-local credential/capability check summary codes and timings |
 | StorageKeys.LLM_SOURCE_MIGRATION_VERSION | setting | plaintext | excluded | Idempotent legacy comment/manga provider migration marker |
 | StorageKeys.SYNC_WEBDAV_URL | credential-group | encrypted-only | excluded | WebDAV endpoint; restored atomically with the credential group |

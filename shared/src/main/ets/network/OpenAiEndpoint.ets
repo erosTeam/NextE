@@ -5,10 +5,16 @@ const OPENCODE_GO_MODELS_URL: string = 'https://opencode.ai/inference/go/v1/mode
 
 type OpenAiOperation = '/chat/completions' | '/responses' | '/models'
 
-// An explicit chat URL takes precedence when a connection offers both protocols.
-// Consumers requiring Responses must never send a Responses payload to a chat URL.
+const OPENAI_OPERATIONS: OpenAiOperation[] = ['/chat/completions', '/responses', '/models']
+
+export function configuredOpenAiOperation(baseUrl: string): OpenAiOperation | undefined {
+  const path: string = baseUrl.trim().split('?')[0].replace(/\/+$/, '')
+  return OPENAI_OPERATIONS.find((operation: OpenAiOperation): boolean => path.endsWith(operation))
+}
+
 export function useResponses(baseUrl: string, responses: boolean): boolean {
-  return responses && !baseUrl.split('?')[0].replace(/\/+$/, '').endsWith('/chat/completions')
+  const operation = configuredOpenAiOperation(baseUrl)
+  return responses && operation !== '/chat/completions' && operation !== '/models'
 }
 
 /** The configured path owns its version. A models request may use the sibling
@@ -26,12 +32,10 @@ export function resolveOpenAiEndpoint(baseUrl: string, operation: OpenAiOperatio
   if (path.endsWith(operation)) return configured
 
   let basePath = path
-  const endpoints: OpenAiOperation[] = ['/chat/completions', '/responses', '/models']
-  for (const endpoint of endpoints) {
-    if (!path.endsWith(endpoint)) continue
+  const endpoint = configuredOpenAiOperation(path)
+  if (endpoint !== undefined) {
     if (operation !== '/models') throw new Error('Provider URL does not match the configured API')
     basePath = path.slice(0, path.length - endpoint.length)
-    break
   }
   // Go exposes its model catalog outside the OpenAI-compatible route prefix.
   if (operation === '/models' && origin + basePath === OPENCODE_GO_BASE_URL) {

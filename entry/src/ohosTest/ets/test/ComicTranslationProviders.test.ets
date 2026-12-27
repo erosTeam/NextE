@@ -649,7 +649,7 @@ export default function comicTranslationProvidersTest(): void {
         false,
         false,
       )
-      expect(publicBody.includes('"max_output_tokens":8192')).assertEqual(true)
+      expect(publicBody.includes('"max_output_tokens"')).assertEqual(false)
       expect(publicBody.includes('"tool_choice"')).assertEqual(false)
       expect(publicBody.includes('"reasoning"')).assertEqual(false)
 

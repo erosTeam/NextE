@@ -8,13 +8,13 @@ import {
   LLM_CONSUMER_COMMENT_TRANSLATION,
   LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL,
   LlmConsumerBinding,
-  LlmSourceResolution,
 } from '../model/LlmSourceProfile'
 import {
   TEXT_TRANSLATION_CONTENT_COMMENT,
   TextTranslationPromptProfile,
 } from '../model/TextTranslationPromptProfile'
 import { AxiosHttpClient, AxiosTextResponse } from '../network/AxiosHttpClient'
+import { ResponsesInputMessage, buildPublicResponsesRequest } from '../network/OpenAiResponsesRequest'
 import { applyOpenAiSessionHeader, resolveOpenAiEndpoint } from '../network/OpenAiEndpoint'
 import { connectLanguageState } from '../state/AppearanceState'
 import {
@@ -28,12 +28,15 @@ import { CacheStat } from './CacheStat'
 import { ComicTranslationModelCatalogService } from './ComicTranslationModelCatalogService'
 import { ExperimentalCodexResponsesTextService } from './ExperimentalCodexResponsesTextService'
 import { LlmSourceRuntimeConfig, LlmSourceRuntimeResolver } from './LlmSourceRuntimeResolver'
+import { ChatCompletionsTextProtocol, MAX_OPENAI_TRANSLATION_RESPONSE_BYTES, ResponsesTextProtocol } from './ResponsesTextProtocol'
 import { TextTranslationPromptCatalog } from './TextTranslationPromptCatalog'
 import { TextTranslationPromptComposer } from './TextTranslationPromptComposer'
 
 const COMMENT_TRANSLATION_TTL_MS: number = 7 * 24 * 60 * 60 * 1000
 const TRANSLATION_CONNECT_TIMEOUT_MS: number = 12000
 const TRANSLATION_READ_TIMEOUT_MS: number = 30000
+// Match the existing public comic-generation read budget; the free translator keeps its own timeout.
+const PUBLIC_LLM_READ_TIMEOUT_MS: number = 120000
 const MAX_CONCURRENT_COMMENT_TRANSLATIONS: number = 2
 export const MAX_PENDING_COMMENT_TRANSLATIONS: number = 32
 const MAX_COMMENT_TRANSLATION_MEMORY_ENTRIES: number = 256
@@ -114,8 +117,8 @@ class ChatMessage {
 class ChatCompletionRequest {
   model: string = ''
   messages: ChatMessage[] = []
-  temperature: number = 0.3
-  max_tokens: number = 2048
+  stream: boolean = false
+  temperature?: number
 }
 
 class ChatCompletionRequestWithReasoning extends ChatCompletionRequest {
@@ -139,6 +142,7 @@ export class ChatCompletionRequestBuilder {
     if (reasoningEffort.length === 0) {
       const body: ChatCompletionRequest = new ChatCompletionRequest()
       body.model = model
+      body.temperature = 0.3
       body.messages = [system, user]
       return JSON.stringify(body)
     }
@@ -148,18 +152,6 @@ export class ChatCompletionRequestBuilder {
     body.reasoning_effort = reasoningEffort
     return JSON.stringify(body)
   }
-}
-
-class ChatCompletionMessage {
-  content: string = ''
-}
-
-class ChatCompletionChoice {
-  message: ChatCompletionMessage = new ChatCompletionMessage()
-}
-
-class ChatCompletionResponse {
-  choices: ChatCompletionChoice[] = []
 }
 
 class MemoryTranslationEntry {
@@ -1220,44 +1212,35 @@ export class CommentTranslationService {
         runtime.reasoningEffort,
       )
     }
-    try {
-      const endpoint: string = resolveOpenAiEndpoint(runtime.baseUrl, '/chat/completions')
-      const headers: Record<string, string> = {
-        'User-Agent': EhConstants.USER_AGENT,
-        'Accept': 'application/json',
-        'Content-Type': 'application/json',
-        'Authorization': `Bearer ${runtime.apiKey}`,
-      }
-      applyOpenAiSessionHeader(endpoint, headers, (): string => util.generateRandomUUID(true))
-      const resp: AxiosTextResponse = await AxiosHttpClient.requestText(
-        endpoint,
-        'POST',
-        headers,
-        ChatCompletionRequestBuilder.build(
-          runtime.modelId,
-          instructions,
-          text,
-          runtime.reasoningEffort,
-        ),
-        TRANSLATION_CONNECT_TIMEOUT_MS,
-        TRANSLATION_READ_TIMEOUT_MS,
-      )
-      const body: string = resp.body
-      if (resp.statusCode !== 200) {
-        throw new Error(`LLM HTTP ${resp.statusCode}`)
-      }
-      const raw: Object = JSON.parse(body) as Object
-      const parsed: ChatCompletionResponse = raw as ChatCompletionResponse
-      if (Array.isArray(parsed.choices) && parsed.choices.length > 0) {
-        const result: string = parsed.choices[0].message.content.trim()
-        if (result.length > 0) {
-          return result
-        }
-      }
-      throw new Error('LLM returned empty response')
-    } catch (error) {
-      throw error as Error
+    const api: string = runtime.generationApi
+    if (api !== 'responses' && api !== 'chat') throw new Error('Selected LLM source has no generation API')
+    const endpoint: string = resolveOpenAiEndpoint(runtime.baseUrl, api === 'responses' ? '/responses' : '/chat/completions')
+    const headers: Record<string, string> = {
+      'User-Agent': EhConstants.USER_AGENT,
+      'Accept': 'application/json',
+      'Content-Type': 'application/json',
     }
+    if (runtime.apiKey.length > 0) headers['Authorization'] = 'Bearer ' + runtime.apiKey
+    applyOpenAiSessionHeader(endpoint, headers, (): string => util.generateRandomUUID(true))
+    const message: ResponsesInputMessage = new ResponsesInputMessage()
+    message.content = [{ type: 'input_text', text: text }]
+    const body: string = api === 'responses'
+      ? buildPublicResponsesRequest(runtime.modelId, message, false, runtime.reasoningEffort, instructions)
+      : ChatCompletionRequestBuilder.build(runtime.modelId, instructions, text, runtime.reasoningEffort)
+    let response: AxiosTextResponse
+    try {
+      response = await AxiosHttpClient.requestText(
+        endpoint, 'POST', headers, body, TRANSLATION_CONNECT_TIMEOUT_MS,
+        PUBLIC_LLM_READ_TIMEOUT_MS, MAX_OPENAI_TRANSLATION_RESPONSE_BYTES,
+      )
+    } catch (error) {
+      const timedOut: boolean = (error as Error).message.toLowerCase().includes('timeout')
+      throw new Error(timedOut ? 'LLM request timed out' : 'LLM transport failed')
+    }
+    if (response.statusCode !== 200) throw new Error('LLM HTTP ' + response.statusCode)
+    return api === 'responses'
+      ? ResponsesTextProtocol.extract(response.body, false)
+      : ChatCompletionsTextProtocol.extract(response.body)
   }
 
   private static async callBing(text: string, targetLang: string): Promise<string> {
@@ -1467,47 +1450,16 @@ export class CommentTranslationService {
     reasoningEffort: string,
     promptProfileId: string,
     promptRevision: number,
+    generationApi: string = 'chat',
   ): string {
     const effortScope: string = reasoningEffort.length === 0 ? 'default' : reasoningEffort
     return targetLang + '|' + contentKind + '|' + sourceProfileId + '|r' + sourceRevision +
-      '|' + modelId + '|re:' + effortScope + '|' + promptProfileId + '|pr' + promptRevision
+      '|' + modelId + '|re:' + effortScope + '|' + promptProfileId + '|pr' + promptRevision + '|llm-v2:' + generationApi
   }
 
   static bingCacheScope(targetLang: string, contentKind: string, freeOnly: boolean): string {
     const suffix: string = freeOnly ? 'bing-v1' : 'bing-fallback-v1'
     return targetLang + '|' + contentKind + '|' + suffix
-  }
-
-  static cacheScopeForKind(targetLang: string, contentKind: string): string {
-    if (CommentTranslationSettings.current().useGoogleOnly) {
-      return CommentTranslationService.bingCacheScope(targetLang, contentKind, true)
-    }
-    try {
-      const binding: LlmConsumerBinding = LlmSourceProfileRepository.currentBinding(
-        LLM_CONSUMER_COMMENT_TRANSLATION,
-      )
-      const resolution: LlmSourceResolution | null = LlmSourceProfileRepository.resolve(
-        LlmSourceProfileRepository.currentProfiles(),
-        binding,
-      )
-      if (resolution !== null) {
-        const prompt: TextTranslationPromptProfile =
-          TextTranslationPromptProfileRepository.currentSelection()
-        return CommentTranslationService.llmCacheScope(
-          targetLang,
-          contentKind,
-          resolution.profile.sourceProfileId,
-          resolution.profile.sourceRevision,
-          resolution.modelId,
-          binding.reasoningEffort,
-          prompt.promptProfileId,
-          prompt.promptRevision,
-        )
-      }
-    } catch (_error) {
-      // Missing or damaged source selection follows the same explicit free-translator fallback as the request path.
-    }
-    return CommentTranslationService.bingCacheScope(targetLang, contentKind, false)
   }
 
   static cacheScopeForRoute(route: TranslationRoute): string {
@@ -1527,6 +1479,7 @@ export class CommentTranslationService {
         route.llm.reasoningEffort,
         route.llmProfile.promptProfileId,
         route.llmProfile.promptRevision,
+        route.llm.generationApi,
       )
     }
     return CommentTranslationService.bingCacheScope(route.targetLang, route.contentKind, false)

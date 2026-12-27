@@ -24,7 +24,9 @@
 - NextE 数据层：`shared/src/main/ets/model/LlmSourceProfile.ets`（无 `providerPresetId` / `disabledModelIds`）；`shared/src/main/ets/settings/LlmSourceProfileRepository.ets`；`shared/src/main/ets/services/LlmSourceProfileCodec.ets` / `LlmSourceProfileContract.ets` / `LlmSourceSecretStore.ets` / `LlmSourceRuntimeResolver.ets` / `LlmSourceMigrationService.ets`。
 - NextE 当前没有 Koma 新增的地址解析、模型路由、预设、探针传输、连接检查、检查记录、额度与额度缓存服务；`ComicTranslationModelCatalogService.ets`、`ComicResponsesPageAnalyzer.ets`、`ComicResponsesProtocol.ets`、`ComicResponsesTextTranslator.ets` 仍为旧版（`responsesUrl` 自动补 `/v1/responses`、仅 Responses、`input_text`，没有 Chat Completions 路径与预设观察）。
 - NextE 业务页：`ComicTranslationSettingsPage.ets`、`CommentTranslationSettingsPage.ets` 的 LLM 绑定目前是「LLM 源 + 模型」两个下拉菜单，绑定变更立即 `LlmSourceProfileRepository.saveBinding`，没有翻译整体草稿保存。
-- 组件能力对照：NextE 已有 `AppIconButton`、`AppModalScaffold`、`AppSearchField`、`SettingsTextField`（无密码态）、`ConciseListRow`（无 `wrapTitle`、`prefixBuilderParam`、`titlePreviewBuilder`、`trailingIcon` 等）、`GroupedListSection`（无 `title` / `actionLabel` / `action`）、`PullRefreshListScaffold`、`SectionHeader`、`PageState`（`CardEmptyState`）、`ListRowDivider`、`AppSheetOptions`；没有 `ModelProviderUsage` / `ModelProviderTime` / `AppDateTime` / 标题下搜索嵌入 / 阻塞 loading 组件；`bindSheet` 先例见 `LocalBlockSettingsPage.ets`、`ImageBlockSettingsPage.ets`。
+- 组件能力对照：NextE 已有 `AppIconButton`、`AppModalScaffold`、`AppSearchField`、`SettingsTextField`（无密码态）、`ConciseListRow`（无 `wrapTitle`、`prefixBuilderParam`、`titlePreviewBuilder`、`trailingIcon` 等）、`GroupedListSection`（无 `title` / `actionLabel` / `action`）、`PullRefreshListScaffold`、`SectionHeader`、`PageState`（`CardEmptyState`）、`ListRowDivider`、`AppSheetOptions`；没有 `ModelProviderUsage` / `ModelProviderTime` / `AppDateTime` / 阻塞 loading 组件。原迁移父版本 `08e2ef80` 已有画廊搜索以 `ComponentContent` 挂载 `AppSearchField` 的 HDS 标题下搜索槽。当前抽取的 `AppSearchTitleState` 沿用该实现。画廊和供应商相关页共用搜索槽、输入材质、高度和侧孔避让，各路由保留提交、实时过滤、焦点及返回策略；`bindSheet` 先例见 `LocalBlockSettingsPage.ets`、`ImageBlockSettingsPage.ets`。
+- 表单与分组对照：Koma 的连接、自部署账号和 Torii 表单用 40 vp 的 `KomaFormTextField`。NextE 沿用 `SettingsTextField` 的原生输入和 12/14 字号，这些调用显式使用紧凑高度，连接检查与密码框底边对齐。分组标题使用 `SectionHeader` 的 13 号 Medium、横向 8 vp、纵向 4 vp，余额刷新为可禁用的原生文字按钮。标题搜索沿用共享 40 vp 输入和 64 vp 标题槽。组间延续 NextE 普通设置列表的 6 vp，Koma 连接页外层为 16 vp；紧凑表单内部沿用 12 vp 字段间距。漫画设置的 MTU 字段走页内配置及即时保存，兼容路由当前仅注册，普通入口未引用。
+- 删除连接承接移植前 NextE `08e2ef80` 的危险操作行及消费者引用确认，添加草稿不显示删除。Koma 连接页用全宽次操作按钮，漫画配置删除在两端均用列表行。
 - 资源对照：NextE `entry/src/main/resources/{base,en_US,ja_JP,zh_CN}/element/string.json`，无 `ko_KR` / `zh_Hant`；没有 `docs/licenses/` 目录。Koma 本次新增约 90 个 `llm_*` key（另有 21 个 `chapter_order_*` 不在范围），15 个已有 key 改文案，另有 Koma 独有/NextE 独有各 77/17 个 `llm_*` key 分叉，必须按 key 合并而不能整文件覆盖。
 - 持久化契约证据：`docs/plans/active/persistence-dataset-inventory.md` 第 142–174 行登记了现有 LLM 存储键及分类；`scripts/test_settings_backup_contract.mjs`、`scripts/test_persistence_inventory_contract.mjs`、`scripts/test_secret_safety_contract.mjs`、`scripts/test_app_storage_v2_key_contract.mjs` 是本次新增存储键必须同步的契约。
 - 可复用工具：`shared/src/main/ets/constants/EhConstants.ets:50` 的 `USER_AGENT`；SHA-256 目前由 `shared/src/main/ets/backup/BackupChecksum.ets` 和同步服务内联使用，需要抽出小工具或复用同一实现；toast/alert 直接用 `UIContext` 的 `showToast` / `showAlertDialog`（`LlmSourceDetailPage.ets` 等已有先例）。
@@ -38,6 +40,12 @@
 4. **漫画翻译设置重写纳入范围**：移植 Koma 的多套翻译配置、Koharu 自部署、MTU 改为官方 Web 服务、新协议与对应运行链路、文案和文档；Koma 的章节整理、备份时间显示改动仍不移植。
 
 > 注：Koma 新漫画翻译设置的“草稿 + 显式保存”交互按决策 2 调整为 NextE 的即时保存；不影响其数据模型、路由、官方 MTU 协议、Koharu 与多套配置能力。
+
+## 翻译生成与失败边界（2026-12-27 核对）
+
+- 普通评论、画廊标题及漫画公开 Chat/Responses 的正式生成不发送固定输出上限。评论 Chat 默认沿用 0.3，显式思考深度请求省略 temperature 以兼容不接受自定义采样参数的思考模型。思考深度为空时省略，显式值按协议传递。普通评论公开生成沿用漫画生成的 120 秒读超时；内置在线翻译和实验性 Codex 继续采用各自原来的超时。正文、传输响应大小和本地缓存上限继续生效。
+- 试用仍须确认，32 token 上限及单次请求不变。达到预算只说明本次短试用未完成。正式生成拒收 length、incomplete、failed、拒答及缺少终止标志的流，失败可手动重试，禁止切换 API 或缓存半截结果。
+- 内置翻译回退沿用 [原提示方案计划](../completed/comment-title-translation-prompt-profiles.md)。无法解析绑定时使用独立的内置回退缓存，已发起的默认模型请求失败时可回退内置翻译，结果仍归本次请求域。显式思考深度的模型失败直接返回。任何失败均不重发到另一模型协议或保存生成片段。新请求域包含已确定的 API，漫画缓存和请求身份也包含 API 与思考深度，密钥变化只更新运行中的传输身份。
 
 ## 移植工作分解
 
@@ -63,7 +71,7 @@
 - 重写 `shared/src/main/ets/services/ComicTranslationModelCatalogService.ets` 为 Koma 新版行为：`fetchSource` 依据连接（含父页草稿）/预设/自定义获取目录；`fetchApi` 使用 `resolveOpenAiEndpoint`，支持带 Key/匿名请求（无 Key 不加 Authorization），解析并去重模型，调用 `LlmModelRoutes.observe`；Codex 目录分支保留；移除旧 `apiModelsUrl` 自动补版本号行为。
 - 修改 `shared/src/main/ets/services/ComicResponsesPageAnalyzer.ets`、`ComicResponsesProtocol.ets`、`ComicResponsesTextTranslator.ets`：双协议（Chat Completions 与 Responses），按 `LlmModelRoutes.api(profile, model)` 选择请求体与端点；Chat 转换 `input_text` / `image_url`、`max_tokens` / `reasoning_effort`；`resolveOpenAiEndpoint` + `applyOpenAiSessionHeader` 替换旧 `responsesUrl`；Chat 响应解析 `extractChatJson`（大小限制、`choices[0]`、无 refusal、content 字符串、finish_reason 为空或 stop）；调用前校验 `LlmModelRoutes.acceptsImage`，不满足时给出与 Koma 一致的中文/英文提示；不支持的协议不自动重发其他协议。
 - 修改 `shared/src/main/ets/services/LlmSourceRuntimeResolver.ets`：`resolveManga` / `resolveComment` 在返回运行时配置前校验模型禁用与对应协议/图片能力，确保禁用模型或切换地址/凭据后的旧配置被拦截；保留 `resolveCatalogSource` 的边界。
-- 修改 `shared/src/main/ets/services/CommentTranslationService.ets`（及评论翻译运行链路）：评论翻译保持 Chat Completions / Codex Responses 语义，增加 `modelDisabled` 与协议能力校验；如有禁用/能力不符，选择页与调用前均拦截。
+- 修改 `shared/src/main/ets/services/CommentTranslationService.ets`（及评论翻译运行链路）：评论与画廊标题共用自定义与预设的 Chat Completions / Responses，Codex 沿用独立 OAuth。通用 base 双开时按模型提示约束，未限定时沿用共享路由的 Responses 优先。完整端点仅使用其协议，开关、端点和模型提示冲突时不发请求。12 月 27 日用户要求取代原计划的 Chat/Codex 限制。
 - Codex 登录、token 刷新、账号用量继续复用 NextE 现有 `ExperimentalCodexOAuthService.ets`、`ExperimentalCodexResponsesTextService.ets`、`ComicTranslationCodexUsageService.ets`、`ExperimentalCodexOAuthService` 相关页面逻辑；不重写 Codex 凭据流程。
 
 ### 4. 连接检查、额度、用量与测试记录
@@ -89,6 +97,7 @@
   - 保存前使用连接草稿获取/校验目录；改名保留 Key；切换供应商清空旧 Key 与模型查询结果、保留模型禁用记录；旧手填连接保留编辑能力。
 - 新增「可用模型」独立路由页（如 `LlmSourceModelsPage.ets`）：从标题下常驻搜索框输入；下拉刷新保留旧列表；模型行开关只改父页连接草稿；逐模型测试需用户确认一次计费短请求，取消不发请求；显示检查结果与禁用状态；支持在无目录/目录失败时手动输入模型 ID 进行禁用/恢复；无结果空态区分失败/不支持/无模型并提供重试；一次会话临时目录，改 Key/地址/目录能力/供应商时清空；系统返回出栈。
 - 新增「选择模型」独立路由页（如 `LlmModelPickerPage.ets`）：供翻译设置页使用；复用模型列表与搜索，按连接草稿取目录；只允许选择 `LlmModelRoutes.api` 可用且符合功能要求的模型（禁用、只支持其他接口、要求图片等给出提示并过滤/拦截），支持手动输入模型 ID（受同样约束）；选择后立即写回翻译配置并返回（即时保存），返回保留父页滚动位置。
+- 两个模型页的目录搜索保留包含匹配。筛选只列真实的目录模型，点「使用输入的 ID」才展开手动行。已有精确可见行时省略该动作，目录外的已禁用 ID 可在手动分组恢复。合计可见行包含目录和手动分组，只要还有行可操作，刷新失败或空目录就不能盖住它。手动行使用完整 ID 作为列表标识，重新输入时退出本次手动操作。禁用、协议和图片要求继续使用原有校验。
 - 路由注册：更新 `entry/src/main/ets/model/IndexRouteCoordinator.ets`、`entry/src/main/ets/pages/Index.ets` 的页面映射/`NavPathStack` 参数；确认系统返回与路由出栈、父页状态保留。参数传递方式需在实现时验证 NavPathStack 页面返回时的状态保留（必要时由父页持有草稿对象传入模型页回写）。
 - 业务设置页接入：
   - `ComicTranslationSettingsPage.ets`：模型绑定区改为「选择连接」「选择模型」「管理连接」三项，始终显示；连接/模型行显示当前连接名、模型与绑定问题提示（未选连接/禁用/协议或图片不支持/无模型等）；切换连接清空原模型并即时保存；选择模型进入独立路由，返回即写回；管理连接进入 `LlmSourceManagerPage`；图片辅助开关切换后按新 `supportsMangaTranslation(profile, true, apiModel)` 校验并保留提示；选定模型的协议与图片限制随本机配置保存/失效。

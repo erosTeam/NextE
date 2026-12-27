@@ -11,6 +11,7 @@ import {
   supportsCommentTranslation,
   supportsMangaTranslation,
 } from '../model/LlmSourceProfile'
+import { LlmModelRoutes } from '../model/LlmModelRoutes'
 import { LlmSourceProfileRepository } from '../settings/LlmSourceProfileRepository'
 import { LlmSourceSecretStore } from './LlmSourceSecretStore'
 
@@ -20,8 +21,10 @@ export class LlmSourceRuntimeConfig {
   sourceType: string = ''
   baseUrl: string = ''
   modelId: string = ''
+  generationApi: string = ''
   reasoningEffort: string = ''
   apiKey: string = ''
+  profile: LlmSourceProfile = new LlmSourceProfile()
 
   requestIdentity(): string {
     return JSON.stringify([
@@ -30,11 +33,13 @@ export class LlmSourceRuntimeConfig {
       this.sourceType,
       this.modelId,
       this.reasoningEffort,
+      this.generationApi,
     ])
   }
 
   providerId(): string {
-    return 'llm-source:' + this.sourceProfileId + ':r' + this.sourceRevision
+    return 'llm-source:' + this.sourceProfileId + ':r' + this.sourceRevision +
+      ':' + this.generationApi + ':' + (this.reasoningEffort || 'default')
   }
 }
 
@@ -47,13 +52,14 @@ export class LlmSourceRuntimeResolver {
       context,
       LLM_CONSUMER_COMMENT_TRANSLATION,
     )
-    const profile: LlmSourceProfile = LlmSourceRuntimeResolver.profile(config.sourceProfileId)
+    const profile: LlmSourceProfile = config.profile
     if (profile.modelDisabled(config.modelId)) {
       throw new Error('Selected LLM model is disabled')
     }
     if (!supportsCommentTranslation(profile, config.modelId)) {
       throw new Error('Selected LLM source does not support comment translation')
     }
+    config.generationApi = LlmSourceRuntimeResolver.generationApi(config)
     return config
   }
 
@@ -65,14 +71,21 @@ export class LlmSourceRuntimeResolver {
       context,
       LLM_CONSUMER_MANGA_TRANSLATION,
     )
-    const profile: LlmSourceProfile = LlmSourceRuntimeResolver.profile(config.sourceProfileId)
+    const profile: LlmSourceProfile = config.profile
     if (profile.modelDisabled(config.modelId)) {
       throw new Error('Selected LLM model is disabled')
     }
     if (!supportsMangaTranslation(profile, requireImageInput, config.modelId)) {
       throw new Error('Selected LLM source does not support manga translation')
     }
+    config.generationApi = LlmSourceRuntimeResolver.generationApi(config)
     return config
+  }
+
+  private static generationApi(config: LlmSourceRuntimeConfig): string {
+    return config.sourceType === LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL
+      ? 'codex'
+      : LlmModelRoutes.api(config.profile, config.modelId)
   }
 
   static async resolveCatalogSource(
@@ -124,6 +137,7 @@ export class LlmSourceRuntimeResolver {
     reasoningEffort: string,
   ): Promise<LlmSourceRuntimeConfig> {
     const config: LlmSourceRuntimeConfig = new LlmSourceRuntimeConfig()
+    config.profile = profile
     config.sourceProfileId = profile.sourceProfileId
     config.sourceRevision = profile.sourceRevision
     config.sourceType = profile.sourceType
@@ -132,6 +146,8 @@ export class LlmSourceRuntimeResolver {
     config.reasoningEffort = reasoningEffort
     if (profile.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
       config.apiKey = await LlmSourceSecretStore.readApiKey(context, profile.sourceProfileId)
+      LlmModelRoutes.bindConnection(profile, config.apiKey)
+      LlmModelRoutes.restoreSelected(context, profile, modelId)
       if (config.apiKey.length === 0 && !allowsKeylessLlmSource(profile)) {
         throw new Error('Selected LLM source API key is missing')
       }

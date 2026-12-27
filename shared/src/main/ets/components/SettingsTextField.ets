@@ -8,6 +8,7 @@ export struct SettingsTextField {
   @Param placeholder: ResourceStr = '';
   @Param inputType: InputType = InputType.Normal;
   @Param isEnabled: boolean = true;
+  @Param inputHeight: number = 48;
   @Param hidePadding: boolean = false;
   @Param automaticInputFill: boolean = true;
   @Event onChange: (value: string) => void = () => {};
@@ -38,7 +39,7 @@ export struct SettingsTextField {
         .type(this.inputType)
         .enableAutoFill(this.automaticInputFill)
         .width('100%')
-        .height(48)
+        .height(this.inputHeight)
         .fontSize(ThemeConstants.FONT_SIZE_BODY)
         .backgroundColor($r('sys.color.ohos_id_color_button_normal'))
         .borderRadius(ThemeConstants.LIST_ROW_RADIUS)

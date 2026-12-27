@@ -2,16 +2,16 @@ import { common } from '@kit.AbilityKit'
 import { HdsNavDestination } from '@kit.UIDesignKit'
 import {
   AppIconButton,
-  AppSearchField,
+  AppSearchTitleState,
   AppStrings,
   CardEmptyState,
   CheckReceipt,
   ComicTranslationModelCatalogService,
   ConciseListRow,
   DefaultComicModelCatalogHttpTransport,
+  GroupedListItemSection,
   GroupedListSection,
   LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL,
-  LayoutSafeAreaState,
   ListRowDivider,
   LlmCheckHistory,
   LlmConnectionCheck,
@@ -22,17 +22,18 @@ import {
   PageErrorState,
   PageLoadingState,
   PullRefreshListScaffold,
+  SEARCH_TITLE_HEIGHT,
+  SectionHeader,
   ThemeConstants,
+  immersiveTitleBarWithSearch,
   appDateTime,
-  connectLayoutSafeArea,
-  immersiveTitleBar,
 } from 'shared'
 import { LlmSourceModelsRouteParams } from './LlmProviderUiHelper'
 
 @ComponentV2
 export struct LlmSourceModelsPage {
   @Local private editing: LlmSourceConnection = new LlmSourceConnection();
-  @Local private query: string = '';
+  @Local private manualRequested: boolean = false;
   @Local private catalogLoading: boolean = false;
   @Local private showSpinner: boolean = false;
   @Local private catalogModels: string[] = [];
@@ -41,8 +42,13 @@ export struct LlmSourceModelsPage {
   @Local private checking: string[] = [];
   private params: LlmSourceModelsRouteParams | null = null;
   private probes: Map<string, LlmConnectionCheck> = new Map<string, LlmConnectionCheck>();
-  private layout: LayoutSafeAreaState = connectLayoutSafeArea();
   private scroller: Scroller = new Scroller();
+  private search: AppSearchTitleState = new AppSearchTitleState(
+    $r('app.string.llm_model_search'), (): void => {
+      this.manualRequested = false
+      this.scroller.scrollEdge(Edge.Top)
+    },
+  );
   private loadingTimer: number = -1;
   private catalogGeneration: number = 0;
   private active: boolean = false;
@@ -53,6 +59,7 @@ export struct LlmSourceModelsPage {
 
   aboutToDisappear(): void {
     this.active = false
+    this.search.dispose()
     this.stopProbe()
     clearTimeout(this.loadingTimer)
     this.catalogGeneration++
@@ -83,25 +90,56 @@ export struct LlmSourceModelsPage {
     this.checking = Array.from(this.probes.keys())
   }
 
-  private visibleModels(): string[] {
-    const q: string = this.query.trim().toLowerCase()
-    const items: string[] = this.catalogModels.concat(
-      this.editing.profile.disabledModelIds.filter(
-        (id: string): boolean => !this.catalogModels.includes(id),
-      ),
-    )
-    return items.filter((id: string): boolean =>
+  @Computed
+  get visibleCatalogModels(): string[] {
+    const q: string = this.search.keyword.trim().toLowerCase()
+    return this.catalogModels.filter((id: string): boolean =>
       id.toLowerCase().includes(q) &&
       (this.isCodex() || this.editing.profile.modelDisabled(id) ||
         LlmModelRoutes.api(this.editing.profile, id).length > 0))
   }
 
-  private canAddManualId(): boolean {
-    return !this.catalogLoading &&
-      LlmSourceProfileContract.canonicalText(this.query, MAX_LLM_MODEL_ID_CHARS).length > 0
+  @Computed
+  get proposedManualId(): string {
+    const modelId: string = LlmSourceProfileContract.canonicalText(this.search.keyword, MAX_LLM_MODEL_ID_CHARS)
+    return !this.catalogLoading && !this.visibleCatalogModels.includes(modelId) &&
+      !this.editing.profile.disabledModelIds.includes(modelId) ? modelId : ''
   }
 
-  private async fetchCatalog(pull: boolean = false, cached?: string[]): Promise<void> {
+  @Computed
+  get manualModelIds(): string[] {
+    // Previously disabled IDs remain manageable even when the directory no longer lists them.
+    const keyword: string = this.search.keyword.trim().toLowerCase()
+    const ids: string[] = this.editing.profile.disabledModelIds.filter((id: string): boolean =>
+      !this.catalogModels.includes(id) && id.toLowerCase().includes(keyword))
+    if (this.manualRequested && this.proposedManualId.length > 0) {
+      ids.push(this.proposedManualId)
+    }
+    return ids
+  }
+
+  @Computed
+  get visibleModels(): string[] {
+    return this.visibleCatalogModels.concat(this.manualModelIds)
+  }
+
+  @Computed
+  get catalogStatusVisible(): boolean {
+    return this.visibleModels.length === 0
+  }
+
+  private pendingCatalog?: Promise<void>
+
+  private fetchCatalog(pull: boolean = false, cached?: string[]): Promise<void> {
+    if (this.pendingCatalog === undefined) {
+      this.pendingCatalog = this.readCatalog(pull, cached).finally(() => {
+        this.pendingCatalog = undefined
+      })
+    }
+    return this.pendingCatalog
+  }
+
+  private async readCatalog(pull: boolean = false, cached?: string[]): Promise<void> {
     if (!this.editing.profile.capabilities.modelCatalog) {
       this.catalogStatus = 'llm_manual_id'
       return
@@ -117,8 +155,8 @@ export struct LlmSourceModelsPage {
       }, 250)
     }
     try {
-      if (!this.isCodex() && !this.isPreset()) {
-        LlmModelRoutes.bind(this.editing.profile, this.editing.profile.sourceProfileId)
+      if (!this.isCodex()) {
+        LlmModelRoutes.bindConnection(this.editing.profile, this.editing.apiKey)
       }
       const models: string[] = cached !== undefined
         ? cached.slice()
@@ -148,7 +186,7 @@ export struct LlmSourceModelsPage {
         return
       }
       this.catalogStatus = 'reader_translation_model_catalog_failed'
-      if (this.visibleModels().length > 0) {
+      if (this.catalogModels.length > 0 || this.visibleModels.length > 0) {
         this.toast($r('app.string.reader_translation_model_catalog_failed'))
       }
     } finally {
@@ -229,7 +267,7 @@ export struct LlmSourceModelsPage {
   }
 
   private async runTrial(model: string): Promise<void> {
-    if (this.probes.has(model) || this.editing.profile.modelDisabled(model)) {
+    if (!this.active || this.probes.has(model) || this.editing.profile.modelDisabled(model)) {
       return
     }
     const check: LlmConnectionCheck = new LlmConnectionCheck()
@@ -276,8 +314,9 @@ export struct LlmSourceModelsPage {
             ? $r('sys.symbol.checkmark_circle')
             : $r('sys.symbol.exclamationmark_circle')),
         labelText: AppStrings.get('llm_check_trial') + ' ' + model + ' · ' + this.checkSummary(model),
-        buttonSize: 36,
-        iconSize: 18,
+        buttonSize: ThemeConstants.LIST_ROW_ACTION_SIZE,
+        iconSize: ThemeConstants.FONT_SIZE_H2,
+        tint: $r('sys.color.font_primary'),
         loading: this.checking.includes(model),
         isEnabled: !this.editing.profile.modelDisabled(model),
         action: () => {
@@ -287,40 +326,60 @@ export struct LlmSourceModelsPage {
     }
   }
 
+  @Builder
+  private ModelRow(model: string) {
+    ConciseListRow({
+      title: model,
+      wrapTitle: true,
+      hasSwitch: true,
+      showChevron: false,
+      titlePreviewBuilder: () => {
+        this.TrialButton(model)
+      },
+      checked: !this.editing.profile.modelDisabled(model),
+      switchAction: (enabled: boolean) => {
+        this.setModelEnabled(model, enabled)
+      },
+    })
+  }
+
+  @Builder
+  private ModelRows() {
+    Repeat<string>(this.visibleCatalogModels)
+      .each((row: RepeatItem<string>) => {
+        ListItem() {
+          Column() {
+            this.ModelRow(row.item)
+            if (row.index < this.visibleCatalogModels.length - 1) {
+              ListRowDivider({ insetStart: ThemeConstants.SPACE_LG })
+            }
+          }.width('100%')
+        }
+      })
+      .key((model: string) => model)
+      .virtualScroll({ totalCount: this.visibleCatalogModels.length, reusable: false })
+  }
+
   build() {
     HdsNavDestination() {
       Column() {
-        Blank().height(this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT)
-        Row() {
-          AppSearchField({
-            text: this.query,
-            placeholder: $r('app.string.llm_model_search'),
-            onTextChange: (value: string) => {
-              this.query = value
-              this.scroller.scrollEdge(Edge.Top)
-            },
-          })
-        }
-        .width('100%')
-        .padding({
-          left: ThemeConstants.SPACE_MD,
-          right: ThemeConstants.SPACE_MD,
-          bottom: ThemeConstants.SPACE_SM,
-        })
-        Column() {
-          PullRefreshListScaffold({
-            scroller: this.scroller,
-            listSpace: ThemeConstants.SPACE_MD,
-            onRefresh: (): Promise<void> => this.fetchCatalog(true),
-          }) {
-          if (this.showSpinner && this.visibleModels().length === 0) {
-            ListItem() {
-              PageLoadingState({ expand: false })
-            }
-          } else if (this.catalogStatus.length > 0 && this.query.trim().length === 0 &&
-            this.visibleModels().length === 0) {
-            ListItem() {
-              if (this.catalogStatus === 'reader_translation_model_catalog_failed') {
+        PullRefreshListScaffold({
+          scroller: this.scroller,
+          titleSlotHeight: SEARCH_TITLE_HEIGHT,
+          listSpace: ThemeConstants.SPACE_MD,
+          onRefresh: (): Promise<void> => this.fetchCatalog(true),
+        }) {
+          if (this.visibleCatalogModels.length > 0) {
+            GroupedListItemSection({ content: () => {
+              this.ModelRows()
+            } })
+          } else if (this.catalogStatusVisible) {
+            if (this.showSpinner) {
+              ListItem() {
+                PageLoadingState({ expand: false })
+              }
+            } else if (this.catalogStatus === 'reader_translation_model_catalog_failed') {
+              ListItem() {
                 PageErrorState({
                   message: AppStrings.get(this.catalogStatus),
                   retryLabel: $r('app.string.common_retry'),
@@ -329,68 +388,41 @@ export struct LlmSourceModelsPage {
                     void this.fetchCatalog(false)
                   },
                 })
-              } else {
-                CardEmptyState({
-                  message: AppStrings.get(this.catalogStatus),
-                  expand: false,
-                })
               }
-            }
-          } else if (this.visibleModels().length > 0) {
-            ListItem() {
-              GroupedListSection() {
-                ForEach(
-                  this.visibleModels(),
-                  (model: string, index: number) => {
-                    if (index > 0) {
-                      ListRowDivider()
-                    }
-                    ConciseListRow({
-                      title: model,
-                      wrapTitle: true,
-                      hasSwitch: true,
-                      showChevron: false,
-                      titlePreviewBuilder: () => {
-                        this.TrialButton(model)
-                      },
-                      checked: !this.editing.profile.modelDisabled(model),
-                      switchAction: (value: boolean) => {
-                        this.setModelEnabled(model, value)
-                      },
-                    })
-                  },
-                  (id: string) => id,
-                )
-              }
-            }
-          } else if (this.canAddManualId()) {
-            ListItem() {
-              GroupedListSection() {
-                ConciseListRow({
-                  title: this.query.trim(),
-                  wrapTitle: true,
-                  hasSwitch: true,
-                  showChevron: false,
-                  titlePreviewBuilder: () => {
-                    this.TrialButton(this.query.trim())
-                  },
-                  checked: !this.editing.profile.modelDisabled(this.query.trim()),
-                  switchAction: (enabled: boolean) => {
-                    this.setModelEnabled(this.query.trim(), enabled)
-                  },
-                })
+            } else if (!this.catalogLoading && this.catalogStatus.length > 0 && this.search.keyword.trim().length === 0) {
+              ListItem() {
+                CardEmptyState({ message: AppStrings.get(this.catalogStatus), expand: false })
               }
             }
           }
+          if (this.proposedManualId.length > 0 || this.manualModelIds.length > 0) {
+            ListItem() {
+              SectionHeader({
+                title: $r('app.string.llm_model_manual_section'),
+                actionLabel: !this.manualRequested && this.proposedManualId.length > 0
+                  ? $r('app.string.llm_model_manual_prepare') : undefined,
+                action: () => {
+                  this.manualRequested = true
+                },
+              })
+            }
+            ForEach(this.manualModelIds, (modelId: string) => {
+              ListItem() {
+                GroupedListSection() {
+                  this.ModelRow(modelId)
+                }
+              }
+            }, (modelId: string): string => modelId)
+          }
         }
-        }
-        .width('100%')
-        .layoutWeight(1)
       }
       .width('100%')
       .height('100%')
     }
-    .titleBar(immersiveTitleBar(AppStrings.get('llm_model_available')))
+    .titleBar(immersiveTitleBarWithSearch(
+      $r('app.string.llm_model_available'), this.search.slot(this.getUIContext()),
+    ))
+    .bindToScrollable([this.scroller])
     .backgroundColor($r('sys.color.ohos_id_color_sub_background'))
     .onReady((context: NavDestinationContext) => {
       const params: LlmSourceModelsRouteParams | null =

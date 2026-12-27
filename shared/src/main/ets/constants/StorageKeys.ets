@@ -198,6 +198,7 @@ export class StorageKeys {
   static readonly LLM_SOURCE_QUOTA_CACHE: string = 'llmSources.quotaCache'
   // Public preset model route hints (protocol/image restrictions). Device-local volatile cache.
   static readonly LLM_PUBLIC_MODEL_ROUTES_CACHE: string = 'llmSources.publicModelRoutes'
+  static readonly LLM_SELECTED_MODEL_ROUTES_CACHE: string = 'llmSources.selectedModelRoutes'
   // Connection-scoped credential/capability check history. Device-local volatile cache.
   static readonly LLM_SOURCE_CHECK_HISTORY: string = 'llmSources.checkHistory'
   static readonly LLM_SOURCE_MIGRATION_VERSION: string = 'llmSources.migrationVersion'

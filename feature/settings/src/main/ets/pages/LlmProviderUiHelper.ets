@@ -25,8 +25,7 @@ export class LlmModelPickerRouteParams {
   sourceProfileId: string = ''
   selectedModelId: string = ''
   requireImage: boolean = false
-  commentMode: boolean = false
-  onSelect: (modelId: string) => void = () => {}
+  onSelect: (modelId: string, profile: LlmSourceProfile) => Promise<boolean> = async () => false
 }
 
 export function llmProviderName(preset: LlmProviderPreset): string {

@@ -3,12 +3,13 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import vm from 'node:vm'
 import { createRequire } from 'node:module'
+import { createHash } from 'node:crypto'
 
 const require = createRequire(import.meta.url)
 const ts = require('/Applications/DevEco-Studio.app/Contents/tools/hvigor/hvigor/node_modules/typescript')
 
-function loadEts(relPath, mocks = {}) {
-  const src = fs.readFileSync(new URL(`../${relPath}`, import.meta.url), 'utf8')
+function loadEts(relPath, mocks = {}, transform = source => source, globals = {}) {
+  const src = transform(fs.readFileSync(new URL(`../${relPath}`, import.meta.url), 'utf8'))
   const transpiled = ts.transpileModule(src, {
     compilerOptions: {
       module: ts.ModuleKind.CommonJS,
@@ -17,6 +18,7 @@ function loadEts(relPath, mocks = {}) {
   }).outputText
   const ctx = {
     exports: {},
+    ...globals,
     Date,
     Set,
     Map,
@@ -52,6 +54,10 @@ const routes = loadEts('shared/src/main/ets/model/LlmModelRoutes.ets', {
 const profileMod = loadEts('shared/src/main/ets/model/LlmSourceProfile.ets', {
   '@kit.ArkTS': { util: { generateRandomUUID: () => '00000000-0000-4000-8000-000000000001' } },
   './LlmModelRoutes': routes,
+})
+const profileContract = loadEts('shared/src/main/ets/services/LlmSourceProfileContract.ets', {
+  '../model/LlmSourceProfile': profileMod,
+  '../model/LlmProviderPresets': presets,
 })
 const quota = loadEts('shared/src/main/ets/services/LlmQuota.ets', {
   '../constants/EhConstants': { EhConstants: { USER_AGENT: 'NextE-test' } },
@@ -125,10 +131,11 @@ test('LlmModelRoutes, modelDisabled and capability guards work together', () => 
     { id: 'embed-only', supported_endpoints: ['/embeddings'] },
   ])
 
+  assert.equal(routes.LlmModelRoutes.api(p, 'unlisted-manual-model'), 'responses')
   assert.equal(routes.LlmModelRoutes.api(p, 'chat-only'), 'chat')
   assert.equal(routes.LlmModelRoutes.acceptsImage(p, 'chat-only'), false)
   assert.equal(profileMod.supportsCommentTranslation(p, 'chat-only'), true)
-  assert.equal(profileMod.supportsCommentTranslation(p, 'resp-vision'), false)
+  assert.equal(profileMod.supportsCommentTranslation(p, 'resp-vision'), true)
   assert.equal(profileMod.supportsMangaTranslation(p, true, 'chat-only'), false)
   assert.equal(profileMod.supportsMangaTranslation(p, false, 'chat-only'), true)
   assert.equal(profileMod.supportsMangaTranslation(p, true, 'resp-vision'), true)
@@ -136,12 +143,246 @@ test('LlmModelRoutes, modelDisabled and capability guards work together', () => 
 
   p.disabledModelIds = ['resp-vision']
   assert.equal(p.modelDisabled('resp-vision'), true)
+  assert.equal(profileMod.supportsCommentTranslation(p, 'resp-vision'), false)
   assert.equal(profileMod.supportsMangaTranslation(p, true, 'resp-vision'), false)
+
+  p.baseUrl = 'https://example.com/v1/chat/completions?ver=1'
+  assert.equal(routes.LlmModelRoutes.api(p, 'unlisted-manual-model'), 'chat')
+  assert.equal(routes.LlmModelRoutes.api(p, 'resp-vision'), '')
+  p.baseUrl = 'https://example.com/v1/responses?ver=1'
+  assert.equal(routes.LlmModelRoutes.api(p, 'chat-only'), '')
+  p.baseUrl = 'https://example.com/v1/models'
+  assert.equal(profileMod.supportsCommentTranslation(p), false)
+  p.baseUrl = 'https://example.com/v1'
+  p.capabilities.chatCompletions = false
+  p.capabilities.responses = false
+  assert.equal(profileMod.supportsCommentTranslation(p), false)
 
   const ds = new profileMod.LlmSourceProfile()
   ds.providerPresetId = 'deepseek'
   ds.capabilities.imageInput = true
   assert.equal(routes.LlmModelRoutes.acceptsImage(ds, 'deepseek-v4-pro'), false)
+})
+
+test('selected custom route survives restart only for the original endpoint and credential', () => {
+  const stored = new Map()
+  const store = {
+    getSync: (key, fallback) => stored.get(key) ?? fallback,
+    putSync: (key, value) => stored.set(key, value),
+  }
+  const loadRoutes = () => loadEts('shared/src/main/ets/model/LlmModelRoutes.ets', {
+    '../network/OpenAiEndpoint': endpoint,
+    '../constants/StorageKeys': { StorageKeys: { STORE_SETTINGS: 'settings', LLM_SELECTED_MODEL_ROUTES_CACHE: 'selected' } },
+    '@kit.ArkData': { preferences: { getPreferencesSync: () => store } },
+    '@kit.ArkTS': { util: { TextEncoder: class { encodeInto(value) { return Buffer.from(value) } } } },
+    '../utils/Sha256': { sha256Hex: bytes => createHash('sha256').update(bytes).digest('hex') },
+  }).LlmModelRoutes
+  const profile = new profileMod.LlmSourceProfile()
+  profile.sourceProfileId = 'isolated-fixture'
+  profile.baseUrl = 'http://127.0.0.1:18091/v1/'
+  profile.capabilities.chatCompletions = true
+  profile.capabilities.responses = true
+  profile.capabilities.imageInput = true
+  profile.capabilities.modelCatalog = true
+
+  const liveRoutes = loadRoutes()
+  liveRoutes.bindConnection(profile, 'fixture-account-one')
+  liveRoutes.observe(liveRoutes.scope(profile), [
+    { id: 'fixture-chat', supported_endpoints: ['/chat/completions'], modalities: { input: ['text'] } },
+    { id: 'fixture-private', supported_endpoints: ['/embeddings'] },
+  ])
+  liveRoutes.rememberSelected(store, profile, 'fixture-chat')
+  assert.equal(stored.get('selected').includes('fixture-private'), false)
+  assert.equal(stored.get('selected').includes('fixture-account-one'), false)
+  assert.equal(stored.get('selected').includes('127.0.0.1'), false)
+
+  const restoredRoutes = loadRoutes()
+  profile.baseUrl = 'http://127.0.0.1:18091/v1'
+  restoredRoutes.bindConnection(profile, 'fixture-account-one')
+  restoredRoutes.restoreSelected({}, profile, 'fixture-chat')
+  assert.equal(restoredRoutes.api(profile, 'fixture-chat'), 'chat')
+  assert.equal(restoredRoutes.acceptsImage(profile, 'fixture-chat'), false)
+  restoredRoutes.bindConnection(profile, 'fixture-account-two')
+  restoredRoutes.restoreSelected({}, profile, 'fixture-chat')
+  assert.equal(restoredRoutes.api(profile, 'fixture-chat'), 'responses')
+  assert.equal(restoredRoutes.acceptsImage(profile, 'fixture-chat'), true)
+  profile.baseUrl = 'http://127.0.0.1:18091/short'
+  restoredRoutes.bindConnection(profile, 'fixture-account-one')
+  restoredRoutes.restoreSelected({}, profile, 'fixture-chat')
+  assert.equal(restoredRoutes.api(profile, 'fixture-chat'), 'responses')
+})
+
+function loadModelPage(name, bindings) {
+  const module = loadEts(`feature/settings/src/main/ets/pages/${name}.ets`, {
+    shared: {
+      ...profileMod,
+      ...routes,
+      ...profileContract,
+      AppSearchTitleState: class {
+        keyword = ''
+        constructor(_placeholder, onChange) { this.onChange = onChange }
+        change(keyword) {
+          this.keyword = keyword
+          this.onChange()
+        }
+      },
+      DefaultComicModelCatalogHttpTransport: class {},
+      ...bindings,
+    },
+  }, src => src.slice(0, src.indexOf('  @Builder'))
+    .replace(`export struct ${name}`, `export class ${name}`)
+    .replace(/@(ComponentV2|Local|Computed)/g, '') + '}', {
+    $r: value => value,
+    Scroller: class { scrollEdge() {} },
+    Edge: { Top: 0 },
+    clearTimeout,
+    setTimeout,
+  })
+  return new module[name]()
+}
+
+test('selecting a catalog row keeps results open on write failure and pops once on success', async () => {
+  let pops = 0
+  const page = loadModelPage('LlmModelPickerPage', {
+    connectLlmSourceProfiles: () => ({}),
+    connectNavStack: () => ({ stack: { pop: () => { pops++ } } }),
+  })
+  page.active = true
+  page.connection.profile.baseUrl = 'http://127.0.0.1:18091/v1'
+  page.connection.profile.capabilities.chatCompletions = true
+  page.connection.profile.disabledModelIds = ['fixture-disabled']
+  page.catalogModels = ['fixture-disabled', 'fixture-chat', 'different']
+  page.search.keyword = 'fixture'
+  assert.deepEqual(Array.from(page.visibleModels), ['fixture-chat'])
+
+  let calls = 0
+  let resolve
+  page.onSelect = () => {
+    calls++
+    return new Promise(done => { resolve = done })
+  }
+  const pending = page.pickModel('fixture-chat')
+  await page.pickModel('fixture-chat')
+  await page.pickModel('fixture-disabled')
+  assert.equal(calls, 1)
+  assert.equal(pops, 0)
+  resolve(false)
+  await pending
+  assert.equal(pops, 0)
+  page.onSelect = async () => true
+  await page.pickModel('fixture-chat')
+  assert.equal(pops, 1)
+})
+
+test('directory failure keeps previous rows and disabled IDs and can recover on refresh', async () => {
+  let offline = false
+  let models = ['fixture-first', ...Array.from({ length: 180 }, (_, index) => `fixture-${index}`), 'fixture-last']
+  let fetches = 0
+  const page = loadModelPage('LlmSourceModelsPage', {
+    ComicTranslationModelCatalogService: {
+      fetchDraftApi: async () => {
+        fetches++
+        if (offline) throw new Error('fixture unavailable')
+        return models.slice()
+      },
+    },
+  })
+  page.active = true
+  page.ctx = () => ({})
+  page.toast = () => {}
+  page.editing.profile.providerPresetId = 'openai'
+  page.editing.profile.baseUrl = 'http://127.0.0.1:18091/v1'
+  page.editing.profile.capabilities.chatCompletions = true
+  page.editing.profile.capabilities.modelCatalog = true
+  page.editing.profile.disabledModelIds = ['delisted']
+  await Promise.all([page.fetchCatalog(true), page.fetchCatalog(true)])
+  assert.equal(fetches, 1)
+  assert.equal(page.visibleModels.length, 183)
+  assert.equal(page.visibleCatalogModels.length, 182)
+  assert.deepEqual(Array.from(page.manualModelIds), ['delisted'])
+  page.search.keyword = 'LAST'
+  assert.deepEqual(Array.from(page.visibleModels), ['fixture-last'])
+  offline = true
+  await page.fetchCatalog(true)
+  assert.equal(page.catalogStatus, 'reader_translation_model_catalog_failed')
+  assert.deepEqual(Array.from(page.visibleModels), ['fixture-last'])
+  page.search.keyword = 'delisted'
+  assert.deepEqual(Array.from(page.visibleModels), ['delisted'])
+  assert.deepEqual(Array.from(page.visibleCatalogModels), [])
+  assert.equal(page.catalogStatusVisible, false)
+  let savedDisabledIds
+  page.params = { onUpdateDisabled: ids => { savedDisabledIds = ids } }
+  page.setModelEnabled('delisted', true)
+  assert.deepEqual(Array.from(savedDisabledIds), [])
+  assert.equal(page.visibleModels.length, 0)
+  assert.equal(page.catalogStatusVisible, true)
+  page.params = null
+  offline = false
+  models = ['fixture-short']
+  page.search.keyword = ''
+  await page.fetchCatalog(true)
+  assert.deepEqual(Array.from(page.visibleModels), ['fixture-short'])
+  models = []
+  page.editing.profile.disabledModelIds = ['delisted-from-empty-catalog']
+  await page.fetchCatalog(true)
+  assert.equal(page.catalogStatus, 'comment_translation_models_empty')
+  assert.deepEqual(Array.from(page.visibleModels), ['delisted-from-empty-catalog'])
+  assert.equal(page.catalogStatusVisible, false)
+})
+
+test('directory search waits for explicit manual action and selection still enforces model constraints', async () => {
+  const profiles = new profileMod.LlmSourceProfile()
+  profiles.sourceProfileId = 'manual-fixture'
+  profiles.baseUrl = 'http://127.0.0.1:18091/v1'
+  profiles.capabilities.chatCompletions = true
+  profiles.capabilities.imageInput = true
+  profiles.disabledModelIds = ['fixture-disabled']
+  routes.LlmModelRoutes.bind(profiles, 'manual-model-regression')
+  routes.LlmModelRoutes.observe(routes.LlmModelRoutes.scope(profiles), [
+    { id: 'fixture-embedding', supported_endpoints: ['/embeddings'] },
+    { id: 'fixture-text', supported_endpoints: ['/chat/completions'], architecture: { input_modalities: ['text'] } },
+  ])
+  const picker = loadModelPage('LlmModelPickerPage', {
+    connectLlmSourceProfiles: () => ({}),
+    connectNavStack: () => ({ stack: { pop() {} } }),
+  })
+  const manager = loadModelPage('LlmSourceModelsPage', {})
+  picker.connection.profile = profiles
+  manager.editing.profile = profiles
+  for (const page of [manager, picker]) {
+    page.catalogModels = ['fixture-alpha-v2', 'fixture-image']
+    page.search.change('fixture-alpha')
+    assert.deepEqual(Array.from(page.visibleModels), ['fixture-alpha-v2'])
+    assert.deepEqual(Array.from(page.manualModelIds), [])
+    assert.equal(page.proposedManualId, 'fixture-alpha')
+    page.manualRequested = true
+    assert.deepEqual(Array.from(page.manualModelIds), ['fixture-alpha'])
+    const catalog = page.visibleCatalogModels ?? page.visibleModels
+    assert.deepEqual(Array.from(catalog), ['fixture-alpha-v2'])
+    page.search.change('fixture-alpha-v2')
+    assert.deepEqual(Array.from(page.manualModelIds), [])
+    assert.equal(page.proposedManualId, '')
+  }
+
+  const persisted = []
+  picker.onSelect = async id => { persisted.push(id); return true }
+  picker.requireImage = true
+  for (const [id, reason] of [
+    ['fixture-disabled', 'llm_model_blocked'],
+    ['fixture-embedding', 'llm_no_model_api'],
+    ['fixture-text', 'llm_no_vision_models'],
+  ]) {
+    picker.search.change(id)
+    picker.manualRequested = true
+    assert.deepEqual(Array.from(picker.manualModelIds), [id])
+    assert.equal(picker.choiceProblem(id), reason)
+    await picker.pickModel(id)
+  }
+  assert.deepEqual(persisted, [])
+  picker.search.change('fixture-alpha')
+  picker.manualRequested = true
+  await picker.pickModel(picker.manualModelIds[0])
+  assert.deepEqual(persisted, ['fixture-alpha'])
 })
 
 test('LlmQuota detects GLM/Z.ai HTTP 200 auth errors and parses provider balances', () => {
@@ -493,4 +734,246 @@ test('creating a configuration aborts on old-config save failure and keeps name 
   assert.equal(page.configSnapshot.activeId, 'cfg-created')
   assert.equal(page.configNameSheetShown, false)
   assert.equal(page.configBusy, false)
+})
+
+const responsesProtocol = loadEts('shared/src/main/ets/services/ResponsesTextProtocol.ets')
+const responsesRequest = loadEts('shared/src/main/ets/network/OpenAiResponsesRequest.ets')
+const responsesBody = (text, status = 'completed') => JSON.stringify({
+  status,
+  output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text }] }],
+})
+const streamPayload = (...events) => events.map(event => 'data: ' + JSON.stringify(event) + '\n\n').join('')
+
+test('public translation parses completed output and rejects partial, failed or unterminated replies', () => {
+  const { ResponsesTextProtocol, ChatCompletionsTextProtocol } = responsesProtocol
+  const complete = { type: 'response.completed', response: JSON.parse(responsesBody('译文')) }
+  const delta = { type: 'response.output_text.delta', delta: '前半段', output_index: 0 }
+  const completedItem = { type: 'response.output_item.done', item: complete.response.output[0] }
+  assert.equal(ResponsesTextProtocol.extract(responsesBody('译文'), false), '译文')
+  assert.equal(ResponsesTextProtocol.extract(streamPayload(delta, complete), false), '译文')
+  assert.throws(() => ResponsesTextProtocol.extract(streamPayload(delta, completedItem), true), /incomplete/)
+  assert.throws(() => ResponsesTextProtocol.extract(streamPayload(delta, { type: 'response.failed' }), true), /failed/)
+  assert.throws(() => ResponsesTextProtocol.extract(streamPayload(delta, {
+    type: 'response.incomplete', response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' } },
+  }), true), /output_budget/)
+  assert.throws(() => ResponsesTextProtocol.extract(responsesBody('片段', 'incomplete'), false), /incomplete/)
+  assert.throws(() => ChatCompletionsTextProtocol.extract(JSON.stringify({
+    choices: [{ finish_reason: 'length', message: { content: '片段' } }],
+  })), /output_budget/)
+})
+
+test('resolved comments and titles use the selected protocol, preserve legacy fallback, and cache completed output', async () => {
+  const source = new profileMod.LlmSourceProfile()
+  source.sourceType = profileMod.LLM_SOURCE_TYPE_OPENAI_COMPATIBLE
+  source.sourceProfileId = 'fixture-text-source'
+  source.baseUrl = 'http://127.0.0.1:18593/v1/responses?test=full'
+  source.capabilities.responses = true
+  const writes = []
+  const requests = []
+  const logs = { DiagnosticLogger: { info() {}, warn() {}, ownerHash: () => 'fixture-hash' } }
+  const binding = new profileMod.LlmConsumerBinding()
+  binding.sourceProfileId = source.sourceProfileId
+  binding.modelId = 'manual-fixture-model'
+  binding.reasoningEffort = 'high'
+  const prefs = { LlmSourceProfileRepository: {
+    currentProfiles: () => [source],
+    currentBinding: () => binding,
+    resolve: () => ({ profile: source.copy(), modelId: binding.modelId, reasoningEffort: binding.reasoningEffort }),
+  } }
+  const runtime = loadEts('shared/src/main/ets/services/LlmSourceRuntimeResolver.ets', {
+    '../model/LlmSourceProfile': profileMod,
+    '../model/LlmModelRoutes': routes,
+    '../settings/LlmSourceProfileRepository': prefs,
+    './LlmSourceSecretStore': { LlmSourceSecretStore: { readApiKey: async () => '' } },
+  })
+  let reply
+  const service = loadEts('shared/src/main/ets/services/CommentTranslationService.ets', {
+    '../model/LlmSourceProfile': profileMod,
+    '../network/OpenAiEndpoint': endpoint,
+    '../network/OpenAiResponsesRequest': responsesRequest,
+    '../network/AxiosHttpClient': { AxiosHttpClient: { async requestText(url, method, headers, payload, connect, read, size) {
+      requests.push({ url, method, headers, payload, connect, read, size })
+      return reply
+    } } },
+    '../settings/LlmSourceProfileRepository': prefs,
+    '../settings/CommentTranslationSettings': { CommentTranslationSettings: { current: () => ({ useGoogleOnly: false }) } },
+    '../settings/TextTranslationPromptProfileRepository': { TextTranslationPromptProfileRepository: {
+      currentSelection: () => ({ promptProfileId: 'fixture', promptRevision: 1, styleInstructions: '' }),
+    } },
+    '../constants/EhConstants': { EhConstants: { USER_AGENT: 'fixture-agent' } },
+    '../diagnostics/DiagnosticLogger': logs,
+    '../storage/LocalDataStore': { LocalDataStore: { open: async () => ({
+      executeSql: async (sql, args) => { if (sql.startsWith('INSERT')) writes.push(args) },
+      querySql: async () => ({ goToFirstRow: () => false, close() {} }),
+    }) } },
+    '../model/TextTranslationPromptProfile': {
+      TEXT_TRANSLATION_CONTENT_COMMENT: 'comment', TEXT_TRANSLATION_CONTENT_GALLERY_TITLE: 'gallery_title',
+    },
+    './LlmSourceRuntimeResolver': runtime,
+    './ResponsesTextProtocol': responsesProtocol,
+    './TextTranslationPromptComposer': { TextTranslationPromptComposer: {
+      composeInstructions: (_target, kind) => 'fixture ' + kind,
+    } },
+  }, undefined, { clearTimeout, setTimeout })
+  const title = loadEts('shared/src/main/ets/services/GalleryTitleTranslationService.ets', {
+    './CommentTranslationService': service,
+    '../model/TextTranslationPromptProfile': { TEXT_TRANSLATION_CONTENT_GALLERY_TITLE: 'gallery_title' },
+  })
+  const textService = service.CommentTranslationService
+  textService.targetLanguage = () => 'zh-CN'
+  textService.textHash = value => value
+  textService.callBing = async () => '内置回退'
+  reply = { statusCode: 200, body: responsesBody('正文译文') }
+  assert.equal(await textService.translate({}, 'same input'), '正文译文')
+  const first = requests[0]
+  assert.equal(first.url, source.baseUrl)
+  assert.equal(first.headers.Authorization, undefined)
+  assert.equal(first.read, 120000)
+  assert.equal(first.size, 8 * 1024 * 1024)
+  const body = JSON.parse(first.payload)
+  assert.deepEqual(body.reasoning, { effort: 'high' })
+  assert.equal(body.instructions, 'fixture comment')
+  assert.equal(body.max_output_tokens, undefined)
+  assert.equal(body.store, false)
+  assert.equal(body.stream, false)
+  assert.equal(await title.GalleryTitleTranslationService.translate({}, 'same input'), '正文译文')
+  assert.equal(JSON.parse(requests[1].payload).instructions, 'fixture gallery_title')
+  assert.notEqual(writes[0][1], writes[1][1])
+  assert.equal(await textService.translate({}, 'same input'), '正文译文')
+  assert.equal(requests.length, 2)
+
+  reply = { statusCode: 200, body: responsesBody('片段', 'incomplete') }
+  await assert.rejects(textService.translate({}, 'reject partial'), /incomplete/)
+  assert.equal(writes.length, 2)
+  binding.reasoningEffort = ''
+  assert.equal(await textService.translate({}, 'fallback partial'), '内置回退')
+  assert.equal(writes.at(-1)[2], '内置回退')
+  assert.match(writes.at(-1)[1], /llm-v2:responses$/)
+  assert.equal(requests.length, 4)
+  assert.ok(requests.every(request => request.url === source.baseUrl))
+
+  source.baseUrl = 'http://127.0.0.1:18593/v1/chat/completions'
+  source.capabilities.chatCompletions = true
+  source.capabilities.responses = false
+  reply = { statusCode: 200, body: JSON.stringify({ choices: [{ finish_reason: 'stop', message: { content: 'Chat 译文' } }] }) }
+  assert.equal(await textService.translate({}, 'same input'), 'Chat 译文')
+  const chat = JSON.parse(requests.at(-1).payload)
+  assert.equal(chat.max_tokens, undefined)
+  assert.equal(chat.temperature, 0.3)
+  assert.equal(chat.reasoning_effort, undefined)
+  binding.reasoningEffort = 'low'
+  await textService.translate({}, 'explicit Chat reasoning')
+  const chatReasoning = JSON.parse(requests.at(-1).payload)
+  assert.equal(chatReasoning.reasoning_effort, 'low')
+  assert.equal(chatReasoning.temperature, undefined)
+
+  source.disabledModelIds = [binding.modelId]
+  assert.equal(await textService.translate({}, 'disabled binding'), '内置回退')
+  assert.match(writes.at(-1)[1], /bing-fallback-v1$/)
+  assert.equal(requests.length, 6)
+})
+
+test('comic text and image share untruncated generation and reject incomplete output on the same request', async () => {
+  const comicProtocol = loadEts('shared/src/main/ets/services/ComicResponsesProtocol.ets', {
+    './ResponsesTextProtocol': responsesProtocol,
+  })
+  const { ComicResponsesCallConfig, ComicResponsesProviderCore } = loadEts(
+    'shared/src/main/ets/services/ComicResponsesPageAnalyzer.ets', {
+      '../network/OpenAiEndpoint': endpoint,
+      '../network/OpenAiResponsesRequest': responsesRequest,
+      '../constants/EhConstants': { EhConstants: { USER_AGENT: 'fixture-agent' } },
+      '../diagnostics/DiagnosticLogger': { DiagnosticLogger: { warn() {} } },
+      './ResponsesTextProtocol': responsesProtocol,
+      './ComicResponsesProtocol': comicProtocol,
+      '@kit.ArkTS': { util: { generateRandomUUID: () => 'fixture-session' } },
+    })
+  const requests = []
+  let reply = { statusCode: 200, body: responsesBody('{"result":"sample"}') }
+  const core = new ComicResponsesProviderCore({ async requestText(url, method, headers, body) {
+    requests.push({ url, method, headers, body: JSON.parse(body) })
+    return reply
+  } })
+  const config = new ComicResponsesCallConfig()
+  config.baseUrl = 'http://127.0.0.1:18593/fixture/v1'
+  config.model = 'fixture'
+  config.reasoningEffort = 'medium'
+  config.allowAnonymous = true
+  assert.equal(await core.requestJson('text-only request', '', config), '{"result":"sample"}')
+  assert.equal(await core.requestJson('image-assisted request', 'data:image/jpeg;base64,QUJD', config), '{"result":"sample"}')
+  assert.equal(requests[0].url, config.baseUrl + '/responses')
+  assert.equal(requests[0].body.max_output_tokens, undefined)
+  assert.deepEqual(requests[0].body.reasoning, { effort: 'medium' })
+  assert.equal(requests[0].body.input[0].content.length, 1)
+  assert.equal(requests[1].body.input[0].content[1].type, 'input_image')
+  config.chat = true
+  reply = { statusCode: 200, body: JSON.stringify({
+    choices: [{ finish_reason: 'length', message: { content: '{"result":"misleading-valid-json"}' } }],
+  }) }
+  await assert.rejects(core.requestJson('full-page request', 'data:image/jpeg;base64,QUJD', config), {
+    stageCode: 'protocol', detailCode: 'output_budget',
+  })
+  assert.equal(requests.length, 3)
+  assert.equal(requests[2].body.max_tokens, undefined)
+  assert.equal(requests[2].body.reasoning_effort, 'medium')
+  assert.equal(requests[2].url, config.baseUrl + '/chat/completions')
+})
+
+test('model trials keep one bounded request and classify an exhausted budget as inconclusive', async () => {
+  const { LlmConnectionCheck } = loadEts('shared/src/main/ets/services/LlmConnectionCheck.ets', {
+    '../constants/EhConstants': { EhConstants: { USER_AGENT: 'fixture-agent' } },
+    '../model/LlmModelRoutes': routes,
+    '../model/LlmProviderPresets': presets,
+    '../model/LlmSourceProfile': profileMod,
+    '../network/OpenAiEndpoint': endpoint,
+    './LlmProbeTransport': { NetworkProbe: class {}, probeHttpError: () => '' },
+    './LlmSourceProfileContract': { LlmSourceProfileContract: { canonicalText: value => value } },
+    './ResponsesTextProtocol': responsesProtocol,
+    '@kit.ArkTS': { util: { generateRandomUUID: () => 'fixture-session' } },
+  })
+  const source = new profileMod.LlmSourceConnection()
+  source.profile.baseUrl = 'http://127.0.0.1:18593/fixture'
+  source.profile.sourceType = profileMod.LLM_SOURCE_TYPE_OPENAI_COMPATIBLE
+  source.profile.capabilities.responses = true
+  const calls = []
+  const transport = { async send(request) {
+    calls.push(request)
+    return { statusCode: 200, body: JSON.stringify({
+      status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' },
+    }) }
+  } }
+  assert.equal(await new LlmConnectionCheck().run(source, 'fixture', transport), 'budget')
+  assert.equal(calls.length, 1)
+  assert.equal(JSON.parse(calls[0].body).max_output_tokens, 32)
+  assert.match(calls[0].url, /\/responses$/)
+})
+
+test('experimental Codex text keeps its OAuth refresh and stream envelope without switching APIs', async () => {
+  const requests = []
+  const refreshed = []
+  const { ExperimentalCodexResponsesTextService } = loadEts(
+    'shared/src/main/ets/services/ExperimentalCodexResponsesTextService.ets', {
+      './ResponsesTextProtocol': responsesProtocol,
+      './ExperimentalCodexOAuthService': { ExperimentalCodexOAuthService: {
+        async usableSourceTokens(_context, _source, refresh = false) {
+          refreshed.push(refresh)
+          return { accountId: 'fixture-account', accessToken: refresh ? 'fixture-new' : 'fixture-old' }
+        },
+      } },
+    })
+  const transport = { async requestText(url, method, headers, body) {
+    requests.push({ url, method, headers, body: JSON.parse(body) })
+    if (requests.length === 1) return { statusCode: 401, body: '' }
+    return { statusCode: 200, body: streamPayload({
+      type: 'response.completed', response: JSON.parse(responsesBody('Codex 测试译文')),
+    }) }
+  } }
+  assert.equal(await ExperimentalCodexResponsesTextService.generate(
+    {}, 'fixture-codex', 'fixture-model', 'fixture prompt', 'fixture text', 'low', transport,
+  ), 'Codex 测试译文')
+  assert.deepEqual(refreshed, [false, true])
+  assert.ok(requests.every(request => request.url.endsWith('/backend-api/codex/responses')))
+  assert.equal(requests[1].headers['ChatGPT-Account-ID'], 'fixture-account')
+  assert.equal(requests[1].body.stream, true)
+  assert.equal(requests[1].body.max_output_tokens, undefined)
+  assert.deepEqual(requests[1].body.reasoning, { effort: 'low' })
 })

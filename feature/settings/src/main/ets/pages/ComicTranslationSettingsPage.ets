@@ -46,6 +46,7 @@ import {
   MangaTranslatorUiSessionService,
   MangaTranslatorUiWholePageBackend,
   SecondaryListScaffold,
+  SectionHeader,
   SettingsTextField,
   SettingsCheckedMenuItem,
   TORII_DEFAULT_MODEL_ID,
@@ -537,6 +538,7 @@ export struct ComicTranslationSettingsPage {
       ListItem() {
         GroupedListSection({ inModal: true }) {
           SettingsTextField({
+            inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
             label: $r('app.string.comic_translation_configuration_name'),
             value: this.configNameDraft,
             placeholder: $r('app.string.comic_translation_configuration_default'),
@@ -946,20 +948,22 @@ export struct ComicTranslationSettingsPage {
       : $r('app.string.llm_binding_not_configured')
   }
 
-  private bindingHint(): ResourceStr {
-    const binding: LlmConsumerBinding = this.currentBinding()
-    const profile: LlmSourceProfile | null = this.currentProfile()
+  private bindingHint(
+    profile: LlmSourceProfile | null = this.currentProfile(),
+    modelId: string = this.currentBinding().modelId,
+    requireImage: boolean = this.multimodalTranslationEnabled,
+  ): ResourceStr {
     if (profile === null) {
       return $r('app.string.llm_pick_connection_first')
     }
-    if (binding.modelId.length > 0 && profile.modelDisabled(binding.modelId)) {
+    if (modelId.length > 0 && profile.modelDisabled(modelId)) {
       return $r('app.string.llm_model_blocked')
     }
-    if (!supportsMangaTranslation(profile, false, binding.modelId)) {
+    if (!supportsMangaTranslation(profile, false, modelId)) {
       return $r('app.string.llm_no_model_api')
     }
-    if (this.multimodalTranslationEnabled &&
-      !supportsMangaTranslation(profile, true, binding.modelId)) {
+    if (requireImage &&
+      !supportsMangaTranslation(profile, true, modelId)) {
       return $r('app.string.llm_no_vision_models')
     }
     return ''
@@ -1017,30 +1021,27 @@ export struct ComicTranslationSettingsPage {
     params.sourceProfileId = sourceProfileId
     params.selectedModelId = selectedModelId
     params.requireImage = this.multimodalTranslationEnabled
-    params.commentMode = false
-    params.onSelect = (modelId: string) => {
-      const profile: LlmSourceProfile | null = this.llmSources.findById(sourceProfileId)
-      if (profile === null ||
-        !supportsMangaTranslation(profile, this.multimodalTranslationEnabled, modelId)) {
-        this.toast(this.multimodalTranslationEnabled
-          ? $r('app.string.comic_translation_multimodal_source_unsupported')
-          : $r('app.string.llm_no_model_api'))
-        return
+    params.onSelect = async (modelId: string, selected: LlmSourceProfile): Promise<boolean> => {
+      const issue: ResourceStr = this.bindingHint(selected, modelId)
+      if (issue !== '') {
+        this.toast(issue)
+        return false
       }
       const binding: LlmConsumerBinding = new LlmConsumerBinding()
       binding.consumerId = LLM_CONSUMER_MANGA_TRANSLATION
       binding.sourceProfileId = sourceProfileId
       binding.modelId = modelId
       binding.reasoningEffort = this.currentBinding().reasoningEffort
-      LlmSourceProfileRepository.saveBinding(this.ctx(), binding)
-        .then(() => {
-          this.liveEvaluationReport = null
-          this.toriiLiveEvaluationReport = null
-          void this.persistVisualSettings(false)
-        })
-        .catch((error: Error) => {
-          this.toast($r('app.string.llm_binding_save_failed', error.message))
-        })
+      try {
+        await LlmSourceProfileRepository.saveBinding(this.ctx(), binding, selected)
+        this.liveEvaluationReport = null
+        this.toriiLiveEvaluationReport = null
+        void this.persistVisualSettings(false)
+        return true
+      } catch (error) {
+        this.toast($r('app.string.llm_binding_save_failed', (error as Error).message))
+        return false
+      }
     }
     this.stack.pushPathByName('LlmModelPicker', params)
   }
@@ -1049,9 +1050,16 @@ export struct ComicTranslationSettingsPage {
     if (value) {
       const binding: LlmConsumerBinding = this.currentBinding()
       const profile: LlmSourceProfile | null = this.currentProfile()
-      if (profile !== null && !supportsMangaTranslation(profile, true, binding.modelId)) {
-        this.toast($r('app.string.comic_translation_multimodal_source_unsupported'))
-        return
+      if (profile !== null) {
+        const issue: ResourceStr = this.bindingHint(profile, binding.modelId, false)
+        if (issue !== '') {
+          this.toast(issue)
+          return
+        }
+        if (!supportsMangaTranslation(profile, true, binding.modelId)) {
+          this.toast($r('app.string.comic_translation_multimodal_source_unsupported'))
+          return
+        }
       }
     }
     this.multimodalTranslationEnabled = value
@@ -1162,14 +1170,6 @@ export struct ComicTranslationSettingsPage {
 
   private toast(message: ResourceStr): void {
     this.getUIContext().getPromptAction().showToast({ message: message })
-  }
-
-  @Builder
-  private SectionTitle(title: ResourceStr) {
-    Text(title)
-      .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-      .fontColor($r('sys.color.font_secondary'))
-      .padding({ left: ThemeConstants.SPACE_MD })
   }
 
   @Builder
@@ -1286,6 +1286,8 @@ export struct ComicTranslationSettingsPage {
   @Builder
   private ToriiSecretRow() {
     SettingsTextField({
+      inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
+      hidePadding: true,
       label: $r('app.string.comic_torii_api_key'),
       value: this.toriiApiKeyDraft,
       inputType: InputType.Password,
@@ -1343,7 +1345,7 @@ export struct ComicTranslationSettingsPage {
   private Configurations() {
     ListItem() {
       Column({ space: ThemeConstants.SPACE_XS }) {
-        this.SectionTitle($r('app.string.comic_translation_configurations'))
+        SectionHeader({ title: $r('app.string.comic_translation_configurations') })
         GroupedListSection() {
           ConciseListRow({
             title: $r('app.string.comic_translation_configuration_use'),
@@ -1400,7 +1402,7 @@ export struct ComicTranslationSettingsPage {
   private RouteAndLanguages() {
     ListItem() {
       Column({ space: ThemeConstants.SPACE_XS }) {
-        this.SectionTitle($r('app.string.comic_translation_group_language'))
+        SectionHeader({ title: $r('app.string.comic_translation_group_language') })
         GroupedListSection() {
           ConciseListRow({
             title: $r('app.string.comic_visual_route'),
@@ -1448,7 +1450,7 @@ export struct ComicTranslationSettingsPage {
   private ModelBinding() {
     ListItem() {
       Column({ space: ThemeConstants.SPACE_XS }) {
-        this.SectionTitle($r('app.string.llm_translation_model'))
+        SectionHeader({ title: $r('app.string.llm_translation_model') })
         GroupedListSection() {
           if (this.compatibleSources().length > 0) {
             ConciseListRow({
@@ -1557,7 +1559,7 @@ export struct ComicTranslationSettingsPage {
   private MtuSettings() {
     ListItem() {
       Column({ space: ThemeConstants.SPACE_XS }) {
-        this.SectionTitle($r('app.string.comic_render_service_title'))
+        SectionHeader({ title: $r('app.string.comic_render_service_title') })
         GroupedListSection() {
           ConciseListRow({
             title: $r('app.string.comic_render_service_guide'),
@@ -1568,37 +1570,43 @@ export struct ComicTranslationSettingsPage {
             },
           })
           ListRowDivider()
-          SettingsTextField({
-            label: $r('app.string.comic_render_service_url'),
-            value: this.selfHostedUrlDraft,
-            placeholder: 'http://192.168.1.100:8000',
-            onChange: (value: string) => {
-              this.selfHostedUrlDraft = value
-              this.selfHostedUrlDirty = true
-              this.selfHostedStatus = ''
-            },
-          })
-          ListRowDivider()
-          SettingsTextField({
-            label: $r('app.string.comic_render_service_username'),
-            value: this.selfHostedUsernameDraft,
-            onChange: (value: string) => {
-              this.selfHostedUsernameDraft = value
-              this.selfHostedCredentialDirty = true
-              this.selfHostedStatus = ''
-            },
-          })
-          ListRowDivider()
-          SettingsTextField({
-            label: $r('app.string.comic_render_service_password'),
-            value: this.selfHostedPasswordDraft,
-            inputType: InputType.Password,
-            onChange: (value: string) => {
-              this.selfHostedPasswordDraft = value
-              this.selfHostedCredentialDirty = true
-              this.selfHostedStatus = ''
-            },
-          })
+          Column({ space: ThemeConstants.SPACE_MD }) {
+            SettingsTextField({
+              inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
+              hidePadding: true,
+              label: $r('app.string.comic_render_service_url'),
+              value: this.selfHostedUrlDraft,
+              placeholder: 'http://192.168.1.100:8000',
+              onChange: (value: string) => {
+                this.selfHostedUrlDraft = value
+                this.selfHostedUrlDirty = true
+                this.selfHostedStatus = ''
+              },
+            })
+            SettingsTextField({
+              inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
+              hidePadding: true,
+              label: $r('app.string.comic_render_service_username'),
+              value: this.selfHostedUsernameDraft,
+              onChange: (value: string) => {
+                this.selfHostedUsernameDraft = value
+                this.selfHostedCredentialDirty = true
+                this.selfHostedStatus = ''
+              },
+            })
+            SettingsTextField({
+              inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
+              hidePadding: true,
+              label: $r('app.string.comic_render_service_password'),
+              value: this.selfHostedPasswordDraft,
+              inputType: InputType.Password,
+              onChange: (value: string) => {
+                this.selfHostedPasswordDraft = value
+                this.selfHostedCredentialDirty = true
+                this.selfHostedStatus = ''
+              },
+            })
+          }.padding(ThemeConstants.SPACE_MD)
           ListRowDivider()
           ConciseListRow({
             title: $r('app.string.comic_render_service_check'),
@@ -1628,7 +1636,7 @@ export struct ComicTranslationSettingsPage {
   private KoharuSettings() {
     ListItem() {
       Column({ space: ThemeConstants.SPACE_XS }) {
-        this.SectionTitle($r('app.string.comic_visual_route_koharu'))
+        SectionHeader({ title: $r('app.string.comic_visual_route_koharu') })
         GroupedListSection() {
           ConciseListRow({
             title: $r('app.string.comic_koharu_guide'),
@@ -1639,25 +1647,30 @@ export struct ComicTranslationSettingsPage {
             },
           })
           ListRowDivider()
-          SettingsTextField({
-            label: $r('app.string.comic_render_service_url'),
-            value: this.koharuUrlDraft,
-            placeholder: 'http://192.168.1.100:8080',
-            onChange: (value: string) => {
-              this.koharuUrlDraft = value
-              this.koharuStatus = ''
-            },
-          })
-          ListRowDivider()
-          SettingsTextField({
-            label: $r('app.string.comic_koharu_token'),
-            value: this.koharuTokenDraft,
-            inputType: InputType.Password,
-            onChange: (value: string) => {
-              this.koharuTokenDraft = value
-              this.koharuStatus = ''
-            },
-          })
+          Column({ space: ThemeConstants.SPACE_MD }) {
+            SettingsTextField({
+              inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
+              hidePadding: true,
+              label: $r('app.string.comic_render_service_url'),
+              value: this.koharuUrlDraft,
+              placeholder: 'http://192.168.1.100:8080',
+              onChange: (value: string) => {
+                this.koharuUrlDraft = value
+                this.koharuStatus = ''
+              },
+            })
+            SettingsTextField({
+              inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
+              hidePadding: true,
+              label: $r('app.string.comic_koharu_token'),
+              value: this.koharuTokenDraft,
+              inputType: InputType.Password,
+              onChange: (value: string) => {
+                this.koharuTokenDraft = value
+                this.koharuStatus = ''
+              },
+            })
+          }.padding(ThemeConstants.SPACE_MD)
           ListRowDivider()
           ConciseListRow({
             title: $r('app.string.comic_render_service_check'),
@@ -1686,9 +1699,11 @@ export struct ComicTranslationSettingsPage {
   private ToriiSettings() {
     ListItem() {
       Column({ space: ThemeConstants.SPACE_XS }) {
-        this.SectionTitle($r('app.string.comic_visual_route_torii'))
+        SectionHeader({ title: $r('app.string.comic_visual_route_torii') })
         GroupedListSection() {
-          this.ToriiSecretRow()
+          Column() {
+            this.ToriiSecretRow()
+          }.padding(ThemeConstants.SPACE_MD)
           ListRowDivider()
           ConciseListRow({
             title: $r('app.string.comic_torii_model'),

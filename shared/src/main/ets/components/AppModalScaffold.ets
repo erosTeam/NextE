@@ -1,6 +1,6 @@
 import { ContentSidePadding, CutoutRect, viewportFromArea } from '../utils/ContentCutout'
 import { deviceInfo } from '@kit.BasicServicesKit'
-import { HdsNavigation, HdsNavigationTitleMode, IconStyleMode, ScrollEffectType, BlurStrategy, hdsMaterial } from '@kit.UIDesignKit'
+import { BottomBuilderParams, HdsNavigation, HdsNavigationTitleMode, IconStyleMode, ScrollEffectType, BlurStrategy, hdsMaterial } from '@kit.UIDesignKit'
 import { ThemeConstants } from '../theme/ThemeConstants'
 import { connectLayoutSafeArea, LayoutSafeAreaState } from '../state/LayoutSafeAreaState'
 import { AppPrompt } from '../utils/AppPrompt'
@@ -10,6 +10,7 @@ export struct AppModalScaffold {
   @Provider('nexte.modal.groupedCards') private modalGroupedCards: boolean = true
   @BuilderParam content: () => void
   @Param title: ResourceStr = ''
+  @Param titleBottom?: BottomBuilderParams = undefined
   @Param enableComponentSafeArea: boolean = true
   @Param contentBackgroundColor: ResourceColor = $r('sys.color.ohos_id_color_sub_background')
   @Param contentHorizontalPadding: number = ThemeConstants.SPACE_MD
@@ -113,6 +114,7 @@ export struct AppModalScaffold {
           },
         },
         content: {
+          bottomBuilder: this.titleBottom,
           title: {
             mainTitle: this.title,
           },

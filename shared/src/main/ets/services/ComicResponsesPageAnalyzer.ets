@@ -1,3 +1,4 @@
+import { ResponsesInputContent, ResponsesInputImage, ResponsesInputMessage, ResponsesInputText, buildPublicResponsesRequest } from '../network/OpenAiResponsesRequest'
 import { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
 import { EhConstants } from '../constants/EhConstants'
@@ -19,6 +20,7 @@ import {
   ComicPageAnalyzer,
   ComicPageAnalyzerCapabilities,
 } from './ComicPageAnalyzer'
+import { OpenAiTextOutputError } from './ResponsesTextProtocol'
 import { ComicResponsesProtocol } from './ComicResponsesProtocol'
 import { ComicResponsesImagePayload } from './ComicResponsesImagePayload'
 import { ExperimentalCodexOAuthService } from './ExperimentalCodexOAuthService'
@@ -31,24 +33,6 @@ const COMIC_RESPONSES_READ_TIMEOUT_MS: number = 120000
 export const CODEX_RESPONSES_BASE_URL: string = 'https://chatgpt.com/backend-api/codex'
 const CODEX_RESPONSES_ORIGINATOR: string = 'codex_cli_rs'
 const CODEX_RESPONSES_USER_AGENT: string = 'codex_cli_rs/0.0.0 (NextE experimental)'
-
-interface ResponsesInputText {
-  type: string
-  text: string
-}
-
-interface ResponsesInputImage {
-  type: string
-  image_url: string
-  detail: string
-}
-
-type ResponsesInputContent = ResponsesInputText | ResponsesInputImage
-
-class ResponsesInputMessage {
-  role: string = 'user'
-  content: ResponsesInputContent[] = []
-}
 
 export class ComicResponsesLabeledImage {
   label: string = ''
@@ -75,24 +59,7 @@ interface ChatRequest {
   model: string
   messages: ChatMessage[]
   stream: boolean
-  max_tokens: number
   reasoning_effort?: string
-}
-
-class PublicResponsesRequestBody {
-  model: string = ''
-  input: ResponsesInputMessage[] = []
-  stream: boolean = false
-  store: boolean = false
-  max_output_tokens: number = 8192
-}
-
-class ResponsesReasoning {
-  effort: string = ''
-}
-
-class PublicResponsesRequestBodyWithReasoning extends PublicResponsesRequestBody {
-  reasoning: ResponsesReasoning = new ResponsesReasoning()
 }
 
 class CodexResponsesReasoning {
@@ -182,7 +149,6 @@ export class ComicResponsesRequestBuilder {
         model: model,
         messages: [chatMessage],
         stream: false,
-        max_tokens: 8192,
       }
       if (reasoningEffort.length > 0) {
         chatBody.reasoning_effort = reasoningEffort
@@ -202,19 +168,7 @@ export class ComicResponsesRequestBuilder {
       body.reasoning.effort = reasoningEffort
       return JSON.stringify(body)
     }
-    if (reasoningEffort.length === 0) {
-      const body: PublicResponsesRequestBody = new PublicResponsesRequestBody()
-      body.model = model
-      body.stream = eventStream
-      body.input = [message]
-      return JSON.stringify(body)
-    }
-    const body: PublicResponsesRequestBodyWithReasoning = new PublicResponsesRequestBodyWithReasoning()
-    body.model = model
-    body.stream = eventStream
-    body.input = [message]
-    body.reasoning.effort = reasoningEffort
-    return JSON.stringify(body)
+    return buildPublicResponsesRequest(model, message, eventStream, reasoningEffort)
   }
 }
 
@@ -403,12 +357,9 @@ export class ComicResponsesProviderCore {
       )
     } catch (error) {
       const failure: Error = error as Error
-      DiagnosticLogger.warn(
-        'comic-translation',
-        'provider_transport_exception',
-        `name=${failure.name} message=${failure.message}`,
-      )
-      throw ComicResponsesProviderCore.stageError('transport', failure)
+      const stage: ComicProviderStageError = ComicResponsesProviderCore.stageError('transport', failure)
+      DiagnosticLogger.warn('comic-translation', 'provider_transport_exception', stage.detailCode)
+      throw stage
     }
     if (response.statusCode !== 200) {
       throw new ComicProviderHttpError(response.statusCode, response.body)
@@ -489,6 +440,9 @@ export class ComicResponsesProviderCore {
       return new ComicProviderStageError(stageCode, 'request_exception')
     }
     if (stageCode === 'protocol') {
+      if (error instanceof OpenAiTextOutputError) {
+        return new ComicProviderStageError(stageCode, error.kind)
+      }
       if (message.includes('response size')) {
         return new ComicProviderStageError(stageCode, 'response_size')
       }
@@ -704,7 +658,7 @@ export class ComicPageAnalyzerFactory {
       )
     }
     if (runtime.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
-      const profile: LlmSourceProfile = LlmSourceRuntimeResolver.profile(runtime.sourceProfileId)
+      const profile: LlmSourceProfile = runtime.profile
       if (!LlmModelRoutes.acceptsImage(profile, runtime.modelId)) {
         throw new Error('Comic page evaluation requires image input')
       }
@@ -715,7 +669,7 @@ export class ComicPageAnalyzerFactory {
         transport,
         runtime.providerId(),
         runtime.reasoningEffort,
-        LlmModelRoutes.api(profile, runtime.modelId) === 'chat',
+        runtime.generationApi === 'chat',
         allowsKeylessLlmSource(profile),
       )
     }

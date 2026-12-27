@@ -1,3 +1,4 @@
+import { common } from '@kit.AbilityKit'
 import { HdsNavDestination } from '@kit.UIDesignKit'
 import {
   AppStrings,
@@ -6,7 +7,10 @@ import {
   GroupedListSection,
   LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL,
   ListRowDivider,
+  PageErrorState,
+  PageLoadingState,
   LlmSourceProfile,
+  LlmSourceProfileRepository,
   LlmSourceProfilesState,
   SecondaryListScaffold,
   ThemeConstants,
@@ -60,14 +64,30 @@ export struct LlmSourceManagerPage {
         bottomPadding: ThemeConstants.SPACE_XL,
         alwaysEnableEdgeSpring: true,
       }) {
-        if (this.sources.profiles.length === 0) {
+        if (this.sources.loadFailed) {
+          ListItem() {
+            PageErrorState({
+              message: $r('app.string.reader_translation_settings_load_failed'),
+              expand: false,
+              retryAction: () => {
+                const context: common.UIAbilityContext = this.getUIContext().getHostContext() as common.UIAbilityContext
+                void LlmSourceProfileRepository.restore(context)
+              },
+            })
+          }
+        }
+        if (this.sources.profiles.length === 0 && this.sources.loading) {
+          ListItem() {
+            PageLoadingState({ expand: false })
+          }
+        } else if (this.sources.profiles.length === 0 && !this.sources.loadFailed) {
           ListItem() {
             CardEmptyState({
               message: $r('app.string.llm_sources_empty'),
               expand: false,
             })
           }
-        } else {
+        } else if (this.sources.profiles.length > 0) {
           ListItem() {
             GroupedListSection() {
               ForEach(
@@ -107,7 +127,7 @@ export struct LlmSourceManagerPage {
         immersiveTitleBarAction(
           AppStrings.get('llm_source_add'),
           $r('sys.symbol.plus'),
-          true,
+          !this.sources.loading && !this.sources.loadFailed,
           () => {
             this.openNewSource()
           },

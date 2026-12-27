@@ -5,7 +5,7 @@ import { HdsNavDestination } from '@kit.UIDesignKit'
 import {
   AppIconButton,
   AppModalScaffold,
-  AppSearchField,
+  AppSearchTitleState,
   AppStrings,
   CardEmptyState,
   CheckReceipt,
@@ -40,9 +40,12 @@ import {
   LlmSourceProfilesState,
   LlmSourceSecretStore,
   ModelProviderUsage,
+  PageErrorState,
+  PageLoadingState,
   QuotaLine,
   QuotaSnapshot,
   SecondaryListScaffold,
+  SectionHeader,
   SettingsTextField,
   ThemeConstants,
   appDateTime,
@@ -70,8 +73,9 @@ export struct LlmSourceDetailPage {
   @Local private isNew: boolean = false;
   @Local private providerPending: boolean = false;
   @Local private providerSheet: boolean = false;
-  @Local private providerQuery: string = '';
   @Local private loaded: boolean = false;
+  @Local private loadFailed: boolean = false;
+  private sourceProfileId: string = '';
   @Local private secretLoaded: boolean = false;
   @Local private deleting: boolean = false;
   @Local private receipts: CheckReceipt[] = [];
@@ -101,6 +105,9 @@ export struct LlmSourceDetailPage {
   private suppressDisappearSave: boolean = false;
   private scroller: Scroller = new Scroller();
   private providerSheetScroller: Scroller = new Scroller();
+  private providerSearch: AppSearchTitleState = new AppSearchTitleState(
+    $r('app.string.llm_provider_search'), (): void => { this.providerSheetScroller.scrollEdge(Edge.Top) },
+  );
   private stack: NavPathStack = connectNavStack().stack;
 
   aboutToAppear(): void {
@@ -110,11 +117,12 @@ export struct LlmSourceDetailPage {
 
   aboutToDisappear(): void {
     this.active = false
+    this.providerSearch.dispose()
     this.stopProbe()
-    this.resetQuota()
     if (!this.deleting && !this.suppressDisappearSave) {
       void this.persistDrafts(false)
     }
+    this.resetQuota()
     this.getUIContext().setKeyboardAvoidMode(KeyboardAvoidMode.OFFSET)
   }
 
@@ -142,6 +150,10 @@ export struct LlmSourceDetailPage {
   private async load(sourceProfileId: string): Promise<void> {
     this.editorLifetime++
     const lifetime: number = this.editorLifetime
+    this.sourceProfileId = sourceProfileId
+    this.loadFailed = false
+    this.loaded = false
+    this.secretLoaded = false
     this.nameEdited = false
     this.codexConnected = false
     this.codexAccountId = ''
@@ -183,18 +195,26 @@ export struct LlmSourceDetailPage {
     this.isNew = false
     this.providerPending = false
     this.editing = connection
-    this.loaded = true
 
     if (profile.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
-      const apiKey: string = await LlmSourceSecretStore.readApiKey(this.ctx(), sourceProfileId)
+      let apiKey: string
+      try {
+        apiKey = await LlmSourceSecretStore.readApiKey(this.ctx(), sourceProfileId)
+        LlmModelRoutes.bindConnection(connection.profile, apiKey)
+      } catch (_) {
+        if (this.editorCurrent(sourceProfileId, lifetime)) {
+          this.loadFailed = true
+        }
+        return
+      }
       if (!this.editorCurrent(sourceProfileId, lifetime)) {
         return
       }
       const hydrated: LlmSourceConnection = this.editing.copy()
       hydrated.apiKey = apiKey
-      LlmModelRoutes.bind(hydrated.profile, sourceProfileId)
       this.editing = hydrated
       this.secretLoaded = true
+      this.loaded = true
       this.savedCheckIdentity = LlmCheckHistory.identity(hydrated)
       this.receipts = LlmCheckHistory.read(this.ctx(), hydrated)
       if (this.hasQuota()) {
@@ -207,6 +227,7 @@ export struct LlmSourceDetailPage {
     }
 
     this.secretLoaded = true
+    this.loaded = true
     this.savedCheckIdentity = LlmCheckHistory.identity(connection)
     this.receipts = LlmCheckHistory.read(this.ctx(), connection)
     void this.loadCodexAccount(lifetime)
@@ -241,9 +262,6 @@ export struct LlmSourceDetailPage {
     next.profile.capabilities.modelCatalog = preset?.modelCatalog ?? true
     next.profile.capabilities.chatCompletions = !codex
     next.profile.capabilities.usage = codex
-    if (!codex && next.profile.providerPresetId.length === 0) {
-      LlmModelRoutes.bind(next.profile, next.profile.sourceProfileId)
-    }
     this.editorLifetime++
     this.stopProbe()
     this.resetQuota()
@@ -296,6 +314,7 @@ export struct LlmSourceDetailPage {
     const lifetime: number = this.editorLifetime
     const source: LlmSourceConnection = this.editing.copy()
     const receipts: CheckReceipt[] = this.receipts.slice()
+    const quotaSnapshot: QuotaSnapshot | undefined = this.quotaSnapshot
     const candidate: LlmSourceProfile = source.profile.copy()
     candidate.displayName = candidate.displayName.trim() || this.presetName()
     if (candidate.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
@@ -314,14 +333,8 @@ export struct LlmSourceDetailPage {
       candidate.capabilities.usage = true
     }
     try {
-      await LlmSourceProfileRepository.upsert(this.ctx(), candidate)
-      if (candidate.sourceType === LLM_SOURCE_TYPE_OPENAI_COMPATIBLE) {
-        await LlmSourceSecretStore.saveApiKey(
-          this.ctx(),
-          candidate.sourceProfileId,
-          source.apiKey.trim(),
-        )
-      }
+      // The connection metadata and API key must become visible together at automatic save.
+      await LlmSourceProfileRepository.upsert(this.ctx(), candidate, source.apiKey.trim())
       source.profile = candidate.copy()
       source.apiKey = source.apiKey.trim()
       LlmCheckHistory.save(this.ctx(), source, receipts)
@@ -330,7 +343,7 @@ export struct LlmSourceDetailPage {
         ? LlmQuotaCache.identity(source)
         : ''
       if (identity !== this.savedQuotaIdentity) {
-        LlmQuotaCache.saveConnection(this.ctx(), source, identity, this.quotaSnapshot)
+        LlmQuotaCache.saveConnection(this.ctx(), source, identity, quotaSnapshot)
         if (this.editorCurrent(id, lifetime)) {
           this.savedQuotaIdentity = identity
         }
@@ -981,7 +994,7 @@ export struct LlmSourceDetailPage {
   }
 
   private providers(gateway: boolean): LlmProviderPreset[] {
-    const query: string = this.providerQuery.trim().toLowerCase()
+    const query: string = this.providerSearch.keyword.trim().toLowerCase()
     return LLM_PROVIDER_PRESETS.filter((preset: LlmProviderPreset): boolean => {
       const aliases: string = preset.id === 'glm-cn' || preset.id === 'zai'
         ? ' glm 智谱 智譜 zhipu'
@@ -992,7 +1005,7 @@ export struct LlmSourceDetailPage {
   }
 
   private matchesProvider(key: string): boolean {
-    return AppStrings.get(key).toLowerCase().includes(this.providerQuery.trim().toLowerCase())
+    return AppStrings.get(key).toLowerCase().includes(this.providerSearch.keyword.trim().toLowerCase())
   }
 
   private selectedProvider(id: string): boolean {
@@ -1049,10 +1062,7 @@ export struct LlmSourceDetailPage {
     if (this.providers(gateway).length > 0) {
       ListItem() {
         Column({ space: ThemeConstants.SPACE_XS }) {
-          Text(AppStrings.get(gateway ? 'llm_provider_gateways' : 'llm_provider_direct'))
-            .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-            .fontColor($r('sys.color.font_secondary'))
-            .padding({ left: ThemeConstants.SPACE_MD })
+          SectionHeader({ title: AppStrings.get(gateway ? 'llm_provider_gateways' : 'llm_provider_direct') })
           GroupedListSection({ inModal: true }) {
             ForEach(this.providers(gateway), (item: LlmProviderPreset, index: number) => {
               if (index > 0) {
@@ -1070,22 +1080,13 @@ export struct LlmSourceDetailPage {
   private ProviderPicker() {
     AppModalScaffold({
       title: AppStrings.get('llm_provider_choose'),
+      titleBottom: this.providerSearch.slot(this.getUIContext()),
       showConfirmAction: false,
       closeAction: () => {
         this.providerSheet = false
       },
       scroller: this.providerSheetScroller,
     }) {
-      ListItem() {
-        AppSearchField({
-          text: this.providerQuery,
-          placeholder: $r('app.string.llm_provider_search'),
-          useSystemMaterial: true,
-          onTextChange: (value: string) => {
-            this.providerQuery = value
-          },
-        })
-      }
       this.ProviderSection(false)
       this.ProviderSection(true)
       if (this.matchesProvider('llm_source_custom') ||
@@ -1122,6 +1123,7 @@ export struct LlmSourceDetailPage {
         value: this.editing.apiKey,
         inputType: InputType.Password,
         automaticInputFill: false,
+        inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
         hidePadding: true,
         isEnabled: !this.deleting,
         onInputBlur: () => {
@@ -1139,7 +1141,11 @@ export struct LlmSourceDetailPage {
       AppIconButton({
         icon: this.connectionIcon(),
         labelText: this.probeLabel(),
-        buttonSize: 48,
+        isEnabled: !this.deleting,
+        // Detection shares the native input surface height and aligns to its bottom.
+        buttonSize: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
+        iconSize: ThemeConstants.FONT_SIZE_H2,
+        tint: $r('sys.color.font_primary'),
         loading: this.checking.includes(''),
         action: () => {
           this.inspectConnection()
@@ -1176,7 +1182,8 @@ export struct LlmSourceDetailPage {
                 isEnabled: !this.deleting && !this.codexLoginBusy && !this.codexConnected,
                 action: () => {
                   this.getUIContext().getFocusController().clearFocus()
-                  this.providerQuery = ''
+                  this.providerSearch.keyword = ''
+                  this.providerSearch.seedSeq++
                   this.providerSheet = true
                 },
               })
@@ -1191,6 +1198,7 @@ export struct LlmSourceDetailPage {
                   placeholder: this.presetName().length > 0
                     ? this.presetName()
                     : $r('app.string.llm_source_name_hint'),
+                  inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
                   hidePadding: true,
                   isEnabled: !this.deleting,
                   onChange: (value: string) => {
@@ -1205,6 +1213,7 @@ export struct LlmSourceDetailPage {
                       label: $r('app.string.llm_source_base_url'),
                       value: this.editing.profile.baseUrl,
                       placeholder: 'https://api.openai.com/v1',
+                      inputHeight: ThemeConstants.COMPACT_FORM_INPUT_HEIGHT,
                       hidePadding: true,
                       isEnabled: !this.deleting,
                       onChange: (value: string) => {
@@ -1254,10 +1263,7 @@ export struct LlmSourceDetailPage {
             } else {
               ListItem() {
                 Column({ space: ThemeConstants.SPACE_XS }) {
-                  Text($r('app.string.llm_supported_apis'))
-                    .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
-                    .fontColor($r('sys.color.font_secondary'))
-                    .padding({ left: ThemeConstants.SPACE_MD })
+                  SectionHeader({ title: $r('app.string.llm_supported_apis') })
                   GroupedListSection() {
                     ConciseListRow({
                       title: 'Chat Completions',
@@ -1327,6 +1333,8 @@ export struct LlmSourceDetailPage {
                       AppIconButton({
                         icon: this.connectionIcon(),
                         labelText: this.probeLabel(),
+                        iconSize: ThemeConstants.FONT_SIZE_H2,
+                        tint: $r('sys.color.font_primary'),
                         loading: this.checking.includes(''),
                         action: () => {
                           this.inspectConnection()
@@ -1395,6 +1403,20 @@ export struct LlmSourceDetailPage {
                 })
               }
             }
+          }
+        } else if (this.loadFailed) {
+          ListItem() {
+            PageErrorState({
+              message: $r('app.string.reader_translation_settings_load_failed'),
+              expand: false,
+              retryAction: () => {
+                void this.load(this.sourceProfileId)
+              },
+            })
+          }
+        } else {
+          ListItem() {
+            PageLoadingState({ expand: false })
           }
         }
       }

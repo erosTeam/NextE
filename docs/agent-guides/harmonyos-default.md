@@ -48,6 +48,11 @@ allowlist、临时桥接或时间戳/随机 key 强制重渲染的 workaround。
 - 修复功能问题时不顺手改变颜色、字体、间距、布局、文案、导航或交互模型。
 - 设置项按用户心智归类，根设置页只放分类入口；半模态、设置页、管理页和选择列表先查项目内
   同类实现，再决定是否需要局部扩展。
+- 带搜索的模型目录沿用画廊的原生 HDS 标题与搜索槽。列表覆盖完整视口，标题和搜索只在首个
+  可滚动留白中避让一次，底部安全区随列表滚动。搜索槽接入见
+  [PullRefreshListScaffold](../../shared/src/main/ets/components/PullRefreshListScaffold.ets)。
+- `ConciseListRow` 的标题与说明使用整段文字内边距，普通标题与带行内操作的标题共用该规则。
+  前置图标、图片或声明承担对齐的自定义前缀已经提供左侧空间。依据 [Koma 公共行修复](https://github.com/honjow/Koma/commit/0068297cb)。
 - 公共半模态列表保留原生标题避让。滚动时列表项可以继续绘制到 HDS 标题下方的渐变区，回顶后首行恢复清晰。
 - 系统沉浸材质半模态里的公共分组卡片沿用 Koma 的 50% 不透明度，仅作用于卡片填充。浅色和深色分别使用 NextE 自己的卡片底色。页面内联 builder 若跨组件边界则显式传入半模态场景，旧系统、普通页面和显式指定的底色使用原色。依据 [Koma 半模态卡片](https://github.com/honjow/Koma/commit/d97125d6) 与 [阅读分组场景](https://github.com/honjow/Koma/commit/8e6d8b72)。
 - 一个 ArkUI 触发节点只拥有一个 `bindMenu` 或 `bindSheet`；弹层必须绑定到实际触发按钮，不用
