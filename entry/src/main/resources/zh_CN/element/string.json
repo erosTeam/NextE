@@ -5161,6 +5161,10 @@
       "value": "API Key"
     },
     {
+      "name": "llm_source_edit_conflict",
+      "value": "此连接已更改，请重新打开后再编辑。"
+    },
+    {
       "name": "llm_source_save_failed",
       "value": "保存 LLM 源失败：%s"
     },
@@ -5686,7 +5690,7 @@
     },
     {
       "name": "reader_settings_tab_mode",
-      "value": "阅读模式"
+      "value": "布局"
     },
     {
       "name": "reader_settings_tab_general",
@@ -5754,23 +5758,23 @@
     },
     {
       "name": "reader_settings_tab_favorites",
-      "value": "常用"
+      "value": "快捷"
     },
     {
       "name": "reader_settings_favorites_empty",
-      "value": "长按设置项即可加入常用"
+      "value": "长按设置项即可加入「快捷」"
     },
     {
       "name": "reader_setting_favorite_added",
-      "value": "已加入常用"
+      "value": "已加入「快捷」"
     },
     {
       "name": "reader_setting_favorite_removed",
-      "value": "已从常用移除"
+      "value": "已从「快捷」移除"
     },
     {
       "name": "reader_setting_favorite_save_failed",
-      "value": "无法保存常用设置"
+      "value": "无法保存快捷设置"
     },
     {
       "name": "reader_series_override_different",

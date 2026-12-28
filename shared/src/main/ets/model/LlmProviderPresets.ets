@@ -1,4 +1,6 @@
-import { COMMAND_CODE_BASE_URL, OPENAI_DEFAULT_BASE_URL, OPENCODE_GO_BASE_URL } from '../network/OpenAiEndpoint'
+import {
+  COMMAND_CODE_BASE_URL, GLM_CHAT_BASE_URL, OPENAI_DEFAULT_BASE_URL, OPENCODE_GO_BASE_URL,
+} from '../network/OpenAiEndpoint'
 
 export interface LlmProviderPreset {
   id: string
@@ -19,7 +21,7 @@ export const LLM_PROVIDER_PRESETS: LlmProviderPreset[] = [
     modelCatalog: true },
   { id: 'deepseek', name: 'DeepSeek', baseUrl: 'https://api.deepseek.com', responses: true, imageInput: true,
     modelCatalog: true },
-  { id: 'glm-cn', name: 'GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', responses: false, imageInput: true,
+  { id: 'glm-cn', name: 'GLM', baseUrl: GLM_CHAT_BASE_URL, responses: false, imageInput: true,
     modelCatalog: true },
   { id: 'zai', name: 'Z.ai', baseUrl: 'https://api.z.ai/api/paas/v4', responses: false, imageInput: true,
     modelCatalog: true },

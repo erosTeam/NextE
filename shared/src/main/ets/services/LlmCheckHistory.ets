@@ -1,6 +1,7 @@
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { StorageKeys } from '../constants/StorageKeys'
+import { LlmGenerationRoute, LlmModelRoutes } from '../model/LlmModelRoutes'
 import { LlmSourceConnection } from '../model/LlmSourceProfile'
 import { LlmQuotaCache } from './LlmQuotaCache'
 
@@ -21,6 +22,7 @@ type CheckStoreMap = Record<string, CheckStore>
 
 const CHECK_LIMIT: number = 64
 const CREDENTIAL_CHECK_VERSION: number = 2
+const GLM_GENERAL_SUFFIX: string = ':glm-general'
 
 // Only local summary codes, model IDs and timings. Never save headers, bodies,
 // errors from the provider, tokens or the endpoint. A rename keeps the receipts.
@@ -86,18 +88,31 @@ export class LlmCheckHistory {
     try {
       const all: CheckStoreMap = LlmCheckHistory.readAll(context)
       const data: CheckStore | undefined = all[source.profile.sourceProfileId]
-      if (data === undefined || !data.identity ||
-        data.identity !== LlmCheckHistory.identity(source) ||
+      const identity: string = LlmCheckHistory.identity(source)
+      const testedGeneral: boolean = data?.identity === identity + GLM_GENERAL_SUFFIX
+      if (data === undefined || identity.length === 0 ||
+        (data.identity !== identity && !testedGeneral) ||
         !Array.isArray(data.results) || data.results.length > CHECK_LIMIT) {
         return []
       }
-      return data.results.filter((item: CheckReceipt): boolean =>
+      const profile = source.profile
+      const testedProfile = testedGeneral === (profile.glmGeneral === true) ? profile : profile.copy()
+      if (testedProfile !== profile) testedProfile.glmGeneral = testedGeneral
+      const valid: CheckReceipt[] = data.results.filter((item: CheckReceipt): boolean =>
         // Pre-v2 connection receipts could describe only a catalog. Model tests are unchanged.
         !!item && typeof item.model === 'string' &&
         (item.model.length > 0 || data.version === CREDENTIAL_CHECK_VERSION) &&
         typeof item.result === 'string' && /^[a-z]+$/.test(item.result) &&
         Number.isFinite(item.at) && item.at > 0 &&
         Number.isFinite(item.elapsed) && item.elapsed >= 0)
+      // A route change only invalidates trials that used a different generation API or URL.
+      if (testedProfile === profile) return valid
+      return valid.filter((item: CheckReceipt): boolean => {
+        if (item.model.length === 0) return true
+        const before: LlmGenerationRoute = LlmModelRoutes.generation(testedProfile, item.model)
+        const after: LlmGenerationRoute = LlmModelRoutes.generation(profile, item.model)
+        return before.api === after.api && before.baseUrl === after.baseUrl
+      })
     } catch (_) {
       return []
     }
@@ -132,7 +147,7 @@ export class LlmCheckHistory {
     }
     if (identity.length > 0 && results.length > 0) {
       const data: CheckStore = {
-        identity: identity,
+        identity: source.profile.glmGeneral === true ? identity + GLM_GENERAL_SUFFIX : identity,
         results: results,
         version: CREDENTIAL_CHECK_VERSION,
       }

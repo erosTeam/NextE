@@ -945,6 +945,160 @@ test('model trials keep one bounded request and classify an exhausted budget as 
   assert.equal(calls.length, 1)
   assert.equal(JSON.parse(calls[0].body).max_output_tokens, 32)
   assert.match(calls[0].url, /\/responses$/)
+
+  source.apiKey = 'fixture-key'
+  source.profile.providerPresetId = 'glm-cn'
+  source.profile.baseUrl = endpoint.GLM_CHAT_BASE_URL
+  source.profile.capabilities.chatCompletions = true
+  source.profile.capabilities.responses = false
+  for (const [general, model, expected] of [
+    [undefined, 'glm-5.4', 'https://open.bigmodel.cn/api/paas/v4/chat/completions'],
+    [true, 'glm-5.4', 'https://open.bigmodel.cn/api/v1/responses'],
+    [true, 'glm-unlisted', 'https://open.bigmodel.cn/api/paas/v4/chat/completions'],
+  ]) {
+    source.profile.glmGeneral = general
+    const before = calls.length
+    await new LlmConnectionCheck().run(source.copy(), model, transport)
+    assert.equal(calls.length, before + 1)
+    assert.equal(calls.at(-1).url, expected)
+  }
+  source.profile.providerPresetId = ''
+  await new LlmConnectionCheck().run(source, 'glm-5.4', transport)
+  assert.equal(calls.at(-1).url, 'https://open.bigmodel.cn/api/paas/v4/chat/completions')
+})
+
+function llmPersistenceFixture() {
+  const values = new Map()
+  const store = {
+    getSync: (key, fallback) => values.get(key) ?? fallback,
+    putSync: (key, value) => values.set(key, value),
+    deleteSync: key => values.delete(key),
+    flushSync() {},
+    async flush() {},
+  }
+  const storage = {
+    '@kit.ArkData': { preferences: { getPreferences: async () => store, getPreferencesSync: () => store } },
+    '../constants/StorageKeys': {
+      StorageKeys: {
+        STORE_SETTINGS: 'settings', LLM_SOURCE_PROFILES: 'profiles', LLM_SOURCE_CHECK_HISTORY: 'checks',
+        LLM_SOURCE_API_KEYS: 'api-keys', LLM_SOURCE_CODEX_OAUTH_TOKENS: 'codex-tokens',
+      },
+    },
+  }
+  const codec = loadEts('shared/src/main/ets/services/LlmSourceProfileCodec.ets', {
+    '../model/LlmSourceProfile': profileMod,
+    '../model/LlmProviderPresets': presets,
+    './LlmSourceProfileContract': profileContract,
+  })
+  const providerModel = loadEts('shared/src/main/ets/model/ComicTranslationProvider.ets')
+  const tokenCodec = loadEts('shared/src/main/ets/services/CodexOAuthTokenCodec.ets', {
+    '../model/ComicTranslationProvider': providerModel,
+  })
+  const secrets = loadEts('shared/src/main/ets/services/LlmSourceSecretStore.ets', {
+    ...storage,
+    '../model/LlmSourceProfile': profileMod,
+    './CodexOAuthTokenCodec': tokenCodec,
+    './LlmSourceProfileContract': profileContract,
+  })
+  const state = {}
+  const repository = loadEts('shared/src/main/ets/settings/LlmSourceProfileRepository.ets', {
+    ...storage,
+    '../model/LlmSourceProfile': profileMod,
+    '../services/LlmSourceProfileCodec': codec,
+    '../services/LlmSourceProfileContract': profileContract,
+    '../services/LlmSourceSecretStore': secrets,
+    '../state/LlmSourceProfilesState': { connectLlmSourceProfiles: () => state },
+  }).LlmSourceProfileRepository
+  return { storage, values, state, codec, repository, secrets: secrets.LlmSourceSecretStore, providerModel }
+}
+
+test('GLM route persists per connection, keeps account checks, and rejects stale saves', async () => {
+  const { storage, values, state, codec, repository, secrets } = llmPersistenceFixture()
+  const history = loadEts('shared/src/main/ets/services/LlmCheckHistory.ets', {
+    ...storage,
+    '../model/LlmModelRoutes': routes,
+    './LlmQuotaCache': { LlmQuotaCache: { identity: connection => connection.apiKey } },
+  }).LlmCheckHistory
+  const connection = new profileMod.LlmSourceConnection()
+  connection.profile.sourceProfileId = 'glm-fixture'
+  connection.profile.displayName = 'GLM fixture'
+  connection.profile.baseUrl = endpoint.GLM_CHAT_BASE_URL
+  connection.profile.providerPresetId = 'glm-cn'
+  connection.profile.capabilities.chatCompletions = true
+  connection.profile.capabilities.imageInput = true
+  connection.profile.capabilities.modelCatalog = true
+  connection.apiKey = 'fixture-account'
+  const legacy = await repository.upsert({}, connection.profile, connection.apiKey, null)
+  assert.equal(codec.LlmSourceProfileCodec.decode(values.get('profiles'))[0].glmGeneral, undefined)
+  connection.profile = legacy.copy()
+  history.save({}, connection, ['', 'glm-5.4', 'glm-unlisted'].map(model => ({
+    model, result: 'verified', at: 12345, elapsed: 21,
+  })))
+  connection.profile.glmGeneral = true
+  const saved = await repository.upsert({}, connection.profile, connection.apiKey, legacy.updatedAt)
+  legacy.displayName = 'Stale name'
+  await assert.rejects(repository.upsert({}, legacy, 'stale-key', legacy.updatedAt), /llm_source_edit_conflict/)
+  await assert.rejects(repository.remove({}, legacy.sourceProfileId, legacy.updatedAt), /llm_source_edit_conflict/)
+  assert.equal(await secrets.readApiKey({}, saved.sourceProfileId), connection.apiKey)
+  connection.profile = codec.LlmSourceProfileCodec.decode(values.get('profiles'))[0]
+  assert.equal(connection.profile.glmGeneral, true)
+  assert.deepEqual(Array.from(history.read({}, connection), receipt => receipt.model), ['', 'glm-unlisted'])
+
+  const binding = new profileMod.LlmConsumerBinding()
+  binding.sourceProfileId = saved.sourceProfileId
+  binding.modelId = 'glm-5.4'
+  const { LlmSourceRuntimeResolver } = loadEts('shared/src/main/ets/services/LlmSourceRuntimeResolver.ets', {
+    '../model/LlmSourceProfile': profileMod,
+    '../model/LlmModelRoutes': routes,
+    '../settings/LlmSourceProfileRepository': { LlmSourceProfileRepository: {
+      currentProfiles: () => state.profiles,
+      currentBinding: consumerId => {
+        const selected = binding.copy()
+        selected.consumerId = consumerId
+        return selected
+      },
+      resolve: repository.resolve,
+    } },
+    './LlmSourceSecretStore': { LlmSourceSecretStore: { readApiKey: async () => connection.apiKey } },
+  })
+  const comment = await LlmSourceRuntimeResolver.resolveComment({})
+  const manga = await LlmSourceRuntimeResolver.resolveManga({}, false)
+  assert.equal(comment.generationApi, 'responses')
+  assert.equal(comment.baseUrl, 'https://open.bigmodel.cn/api/v1')
+  assert.equal(manga.baseUrl, comment.baseUrl)
+  const catalog = await LlmSourceRuntimeResolver.resolveCatalogSource({}, saved.sourceProfileId)
+  assert.equal(catalog.baseUrl, 'https://open.bigmodel.cn/api/paas/v4')
+})
+
+test('renaming a Codex source keeps refreshed credentials and logout rejects a late refresh', async () => {
+  const { repository, secrets, providerModel } = llmPersistenceFixture()
+  const draft = new profileMod.LlmSourceProfile()
+  draft.sourceProfileId = 'codex-fixture'
+  draft.sourceType = profileMod.LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL
+  draft.displayName = 'Codex fixture'
+  draft.capabilities.responses = true
+  const original = new providerModel.CodexOAuthTokenSet()
+  original.accessToken = 'fixture-access'
+  original.refreshToken = 'fixture-refresh'
+  draft.accountIdentityHash = 'a'.repeat(64)
+  const loggedIn = await repository.upsert({}, draft, undefined, null, original)
+  const rotated = original.copy()
+  rotated.refreshToken = 'fixture-rotated'
+  await secrets.saveCodexTokens({}, draft.sourceProfileId, rotated, original.refreshToken)
+
+  loggedIn.displayName = 'Renamed Codex'
+  const renamed = await repository.upsert({}, loggedIn, undefined, loggedIn.updatedAt)
+  assert.equal(renamed.sourceRevision, loggedIn.sourceRevision)
+  assert.equal((await secrets.readCodexTokens({}, draft.sourceProfileId)).refreshToken, rotated.refreshToken)
+  const loggedInAgain = await repository.upsert({}, renamed, undefined, renamed.updatedAt, rotated)
+  assert.equal(loggedInAgain.sourceRevision, renamed.sourceRevision + 1)
+  loggedInAgain.accountIdentityHash = ''
+  await repository.upsert({}, loggedInAgain, undefined, loggedInAgain.updatedAt, null)
+  await assert.rejects(
+    secrets.saveCodexTokens({}, draft.sourceProfileId, original, rotated.refreshToken),
+    /LLM source credentials changed/,
+  )
+  assert.equal(await secrets.readCodexTokens({}, draft.sourceProfileId), null)
 })
 
 test('experimental Codex text keeps its OAuth refresh and stream envelope without switching APIs', async () => {

@@ -5161,6 +5161,10 @@
       "value": "API key"
     },
     {
+      "name": "llm_source_edit_conflict",
+      "value": "This connection changed. Reopen it before editing."
+    },
+    {
       "name": "llm_source_save_failed",
       "value": "Could not save source: %s"
     },
@@ -5686,7 +5690,7 @@
     },
     {
       "name": "reader_settings_tab_mode",
-      "value": "Reading mode"
+      "value": "Layout"
     },
     {
       "name": "reader_settings_tab_general",

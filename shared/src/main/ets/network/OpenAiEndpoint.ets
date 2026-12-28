@@ -1,3 +1,5 @@
+export const GLM_CHAT_BASE_URL: string = 'https://open.bigmodel.cn/api/paas/v4'
+export const GLM_RESPONSES_BASE_URL: string = 'https://open.bigmodel.cn/api/v1'
 export const OPENAI_DEFAULT_BASE_URL: string = 'https://api.openai.com/v1'
 export const COMMAND_CODE_BASE_URL: string = 'https://api.commandcode.ai/provider/v1'
 export const OPENCODE_GO_BASE_URL: string = 'https://opencode.ai/inference/go/openai/v1'

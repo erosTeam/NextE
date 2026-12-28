@@ -53,6 +53,8 @@ export class LlmSourceProfile {
   sourceType: string = LLM_SOURCE_TYPE_OPENAI_COMPATIBLE
   baseUrl: string = ''
   providerPresetId: string = ''
+  // Existing GLM connections keep their original billing route unless explicitly changed.
+  glmGeneral?: boolean
   // Local to this connection. Never rewrite a consumer's selection or blacklist
   // the same model on another connection, even if their endpoints match.
   disabledModelIds: string[] = []
@@ -74,6 +76,7 @@ export class LlmSourceProfile {
     value.sourceType = this.sourceType
     value.baseUrl = this.baseUrl
     value.providerPresetId = this.providerPresetId
+    value.glmGeneral = this.glmGeneral
     value.disabledModelIds = this.disabledModelIds.slice()
     value.sourceRevision = this.sourceRevision
     value.capabilities = this.capabilities.copy()
@@ -91,6 +94,7 @@ export class LlmSourceProfile {
       this.accountIdentityHash,
       this.capabilities.requestIdentity(),
       this.disabledModelIds,
+      this.glmGeneral === true,
     ])
   }
 }

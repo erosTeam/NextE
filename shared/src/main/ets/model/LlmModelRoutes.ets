@@ -2,7 +2,9 @@ import { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
 import { preferences } from '@kit.ArkData'
 import type { LlmSourceProfile } from './LlmSourceProfile'
-import { configuredOpenAiOperation, useResponses } from '../network/OpenAiEndpoint'
+import {
+  GLM_CHAT_BASE_URL, GLM_RESPONSES_BASE_URL, configuredOpenAiOperation, useResponses,
+} from '../network/OpenAiEndpoint'
 import { StorageKeys } from '../constants/StorageKeys'
 import { sha256Hex } from '../utils/Sha256'
 
@@ -17,9 +19,18 @@ export interface LlmRouteEntry {
 }
 export type RouteEntry = LlmRouteEntry
 export interface RouteHint { id: string; api: string; textOnly: boolean }
+export interface LlmGenerationRoute { api: string; baseUrl: string }
 interface SavedHints { updated: number; hints: RouteHint[] }
 type SavedRoutes = Record<string, SavedHints>
 type SelectedRoutes = Record<string, RouteHint[]>
+
+// Exact model IDs from Koma 15a276c6b. Catalog and credential checks still use the saved endpoint.
+const GLM_GENERAL_MODELS: string[] = [
+  'glm-4.5', 'glm-4.5-air', 'glm-4.5-flash', 'glm-4.5v', 'glm-4.6', 'glm-4.6v',
+  'glm-4.6v-flash', 'glm-4.6v-flashx', 'glm-4.7', 'glm-4.7-flash', 'glm-4.7-flashx',
+  'glm-5', 'glm-5-turbo', 'glm-5.1', 'glm-5.2', 'glm-5.3', 'glm-5.3-flash',
+  'glm-5.3-flashx', 'glm-5.3-flashx-legal', 'glm-5.4', 'glm-5v-turbo',
+]
 
 // A gateway may advertise Responses for one model and only Chat for another.
 // Only consume the protocol names, never a base URL supplied by a catalog.
@@ -197,6 +208,18 @@ export class LlmModelRoutes {
   }
 
   static api(p: LlmSourceProfile, model: string): string {
+    return LlmModelRoutes.generation(p, model).api
+  }
+
+  static generation(p: LlmSourceProfile, model: string): LlmGenerationRoute {
+    if (p.glmGeneral === true && p.providerPresetId === 'glm-cn' &&
+      p.baseUrl === GLM_CHAT_BASE_URL && GLM_GENERAL_MODELS.includes(model)) {
+      return { api: 'responses', baseUrl: GLM_RESPONSES_BASE_URL }
+    }
+    return { api: LlmModelRoutes.configuredApi(p, model), baseUrl: p.baseUrl }
+  }
+
+  private static configuredApi(p: LlmSourceProfile, model: string): string {
     const hint = LlmModelRoutes.hint(p, model)
     if (hint?.api === 'unsupported') return ''
     const endpoint = configuredOpenAiOperation(p.baseUrl)

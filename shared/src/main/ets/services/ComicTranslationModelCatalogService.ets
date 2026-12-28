@@ -108,7 +108,7 @@ export class ComicTranslationModelCatalogService {
       )
     }
     return ComicTranslationModelCatalogService.fetchApi(
-      runtime.baseUrl,
+      runtime.profile.baseUrl,
       runtime.apiKey,
       LlmModelRoutes.scope(runtime.profile),
       transport,

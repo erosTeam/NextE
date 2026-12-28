@@ -244,7 +244,7 @@ export class ExperimentalCodexOAuthService {
       stored,
       transport,
     )
-    await LlmSourceSecretStore.saveCodexTokens(context, sourceProfileId, refreshed)
+    await LlmSourceSecretStore.saveCodexTokens(context, sourceProfileId, refreshed, stored.refreshToken)
     return refreshed.copy()
   }
 
@@ -383,9 +383,9 @@ export class ExperimentalCodexOAuthService {
     }
   }
 
-  private static async completeLogin(
+  static async completeLogin(
     session: CodexOAuthDeviceSession,
-    transport: CodexOAuthHttpTransport,
+    transport: CodexOAuthHttpTransport = new DefaultCodexOAuthHttpTransport(),
   ): Promise<CodexOAuthTokenSet> {
     ExperimentalCodexOAuthService.requireValidSession(session)
     while (Date.now() < session.expiresAt) {

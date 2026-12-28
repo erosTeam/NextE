@@ -1,6 +1,6 @@
 import { util } from '@kit.ArkTS'
 import { EhConstants } from '../constants/EhConstants'
-import { LlmModelRoutes } from '../model/LlmModelRoutes'
+import { LlmGenerationRoute, LlmModelRoutes } from '../model/LlmModelRoutes'
 import { findLlmProviderPreset, LlmProviderPreset } from '../model/LlmProviderPresets'
 import { LLM_SOURCE_TYPE_OPENAI_COMPATIBLE, LlmSourceConnection } from '../model/LlmSourceProfile'
 import { applyOpenAiSessionHeader, resolveOpenAiEndpoint } from '../network/OpenAiEndpoint'
@@ -99,14 +99,14 @@ export class LlmConnectionCheck {
     }
     let url: string = ''
     let body: string = ''
-    const protocol: string = LlmModelRoutes.api(p, model)
-    const responses: boolean = protocol === 'responses'
+    const route: LlmGenerationRoute = LlmModelRoutes.generation(p, model)
+    const responses: boolean = route.api === 'responses'
     try {
       if (LlmSourceProfileContract.canonicalText(model, MAX_LLM_MODEL_ID_CHARS) !== model ||
-        p.modelDisabled(model) || protocol.length === 0) {
+        p.modelDisabled(model) || route.api.length === 0) {
         return 'invalid'
       }
-      url = resolveOpenAiEndpoint(p.baseUrl, responses ? '/responses' : '/chat/completions')
+      url = resolveOpenAiEndpoint(route.baseUrl, responses ? '/responses' : '/chat/completions')
       const prompt: string = 'Reply only with OK.'
       const chat: ChatProbe = {
         model: model,

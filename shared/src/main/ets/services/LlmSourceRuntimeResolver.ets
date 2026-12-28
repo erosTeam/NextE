@@ -11,7 +11,7 @@ import {
   supportsCommentTranslation,
   supportsMangaTranslation,
 } from '../model/LlmSourceProfile'
-import { LlmModelRoutes } from '../model/LlmModelRoutes'
+import { LlmGenerationRoute, LlmModelRoutes } from '../model/LlmModelRoutes'
 import { LlmSourceProfileRepository } from '../settings/LlmSourceProfileRepository'
 import { LlmSourceSecretStore } from './LlmSourceSecretStore'
 
@@ -59,7 +59,7 @@ export class LlmSourceRuntimeResolver {
     if (!supportsCommentTranslation(profile, config.modelId)) {
       throw new Error('Selected LLM source does not support comment translation')
     }
-    config.generationApi = LlmSourceRuntimeResolver.generationApi(config)
+    LlmSourceRuntimeResolver.applyGenerationRoute(config)
     return config
   }
 
@@ -78,14 +78,18 @@ export class LlmSourceRuntimeResolver {
     if (!supportsMangaTranslation(profile, requireImageInput, config.modelId)) {
       throw new Error('Selected LLM source does not support manga translation')
     }
-    config.generationApi = LlmSourceRuntimeResolver.generationApi(config)
+    LlmSourceRuntimeResolver.applyGenerationRoute(config)
     return config
   }
 
-  private static generationApi(config: LlmSourceRuntimeConfig): string {
-    return config.sourceType === LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL
-      ? 'codex'
-      : LlmModelRoutes.api(config.profile, config.modelId)
+  private static applyGenerationRoute(config: LlmSourceRuntimeConfig): void {
+    if (config.sourceType === LLM_SOURCE_TYPE_CODEX_OAUTH_EXPERIMENTAL) {
+      config.generationApi = 'codex'
+      return
+    }
+    const route: LlmGenerationRoute = LlmModelRoutes.generation(config.profile, config.modelId)
+    config.generationApi = route.api
+    config.baseUrl = route.baseUrl
   }
 
   static async resolveCatalogSource(

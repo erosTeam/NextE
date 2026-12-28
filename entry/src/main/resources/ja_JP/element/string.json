@@ -5161,6 +5161,10 @@
       "value": "API キー"
     },
     {
+      "name": "llm_source_edit_conflict",
+      "value": "この接続は変更されました。開き直してから編集してください。"
+    },
+    {
       "name": "llm_source_save_failed",
       "value": "ソースを保存できません：%s"
     },
@@ -5686,7 +5690,7 @@
     },
     {
       "name": "reader_settings_tab_mode",
-      "value": "閲覧モード"
+      "value": "レイアウト"
     },
     {
       "name": "reader_settings_tab_general",
