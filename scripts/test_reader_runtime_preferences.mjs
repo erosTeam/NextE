@@ -186,12 +186,16 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   const dependencies = {
     ...modes, ...loadShared('constants/StorageKeys'), ...loadShared('utils/ReaderTapZoneResolver'),
     connectReadMode: () => globalMode, preferences: { getPreferences: async () => store },
-    ReaderDisplayState: class { async finishWrites() {} },
+    ReaderDisplayState: class { async load() {} async finishWrites() {} },
     ReaderPageCropDetector: { normalizeStrength: value => value },
     ReaderPageCropStrength: { STANDARD: 'standard' },
     ReaderSuperResolutionModelRegistry: { find: () => null },
     DiagnosticLogger: { warn: (...args) => assert.fail(args.join(' ')) },
   }
+  let nextId = 0
+  Object.assign(dependencies, loadShared('settings/ReaderLayoutPresets', {
+    ...dependencies, util: { generateRandomUUID: () => 'layout-' + ++nextId },
+  }))
   const { ReaderGallerySettings } = loadShared('settings/ReaderGallerySettings', dependencies)
   const { ReadModeSettings } = loadShared('settings/ReadModeSettings', dependencies)
   const { GapHost } = compile(`import { ReadMode, isHorizontalContinuousReadMode, continuousPageGapVp,
@@ -236,6 +240,52 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   await ReadModeSettings.restore({}, reopened)
   assert.equal(reopened.hasOverrides, false)
   assert.deepEqual(gaps(reopened.mode), ['compact', 'normal'])
+
+  const { ReaderLayoutPresets: presets, ReaderLayout } = dependencies
+  const initial = new Map(values)
+  const saved = new ReaderLayout(reopened.mode)
+  const [a] = await presets.create({}, '  单页  ', saved)
+  const [, b] = await presets.create({}, '双页', { ...saved, doublePageEnabled: true, pageGapPaged: 'none' })
+  await assert.rejects(presets.rename({}, a.id, ' '.repeat(4)))
+  await assert.rejects(presets.rename({}, a.id, 'x'.repeat(33)))
+  await presets.rename({}, a.id, 'x'.repeat(32))
+  await presets.move({}, b.id, 0)
+  assert.deepEqual((await presets.list({})).map(row => row.name), ['双页', 'x'.repeat(32)])
+  const flush = store.flushSync
+  const fail = () => { store.flushSync = flush; throw new Error('disk full') }
+  store.flushSync = fail
+  await assert.rejects(ReadModeSettings.applyPreset({}, reopened, b.id), /disk full/)
+  assert.equal(reopened.hasOverrides, false)
+  assert.deepEqual(new ReaderLayout(reopened.mode), saved)
+  assert.deepEqual(new Map([...values].filter(([key]) => !key.startsWith('reader.layoutPresets.'))), initial)
+  await ReadModeSettings.applyPreset({}, reopened, b.id)
+  assert.deepEqual(gaps(reopened.mode), ['none', 'normal'])
+  assert.equal(reopened.mode.doublePageEnabled, true)
+  await ReadModeSettings.applyPreset({}, reopened, a.id)
+  const scoped = [...values].filter(([key]) => key.startsWith(reopened.prefix))
+  assert.equal(scoped.length, 10)
+  assert.deepEqual(new ReaderLayout(reopened.mode), saved)
+  assert.ok(reopened.hasOverrides)
+  store.flushSync = fail
+  await assert.rejects(presets.remove({}, a.id), /disk full/)
+  assert.equal((await presets.list({})).length, 2)
+  await presets.remove({}, a.id)
+  await ReadModeSettings.setPageGap({}, false, 'wide')
+  const same = new ReaderGallerySettings('42')
+  const other = new ReaderGallerySettings('43')
+  await ReadModeSettings.restore({}, same)
+  await ReadModeSettings.restore({}, other)
+  assert.deepEqual(new ReaderLayout(same.mode), saved)
+  assert.equal(other.mode.pageGapPaged, 'wide')
+  assert.equal(other.hasOverrides, false)
+  store.flushSync = fail
+  await assert.rejects(same.reset({}), /disk full/)
+  assert.deepEqual([...values].filter(([key]) => key.startsWith(same.prefix)), scoped)
+  await same.reset({})
+  await ReadModeSettings.restore({}, same)
+  assert.equal(same.hasOverrides, false)
+  assert.deepEqual(gaps(same.mode), gaps(globalMode))
+  console.log('PASS named presets: save, order, rename, explicit overrides, isolated reopen, reset and failure rollback')
 }
 
 const { ReaderUnitKey } = require(path.join(root, 'third_party/reader-kit/tests/load-core.cjs'))('ReaderSession')
@@ -251,7 +301,7 @@ function observationHost() {
     exports: exported, ReaderUnitKey,
     ReaderKeepScreenOn: Empty, NextEReaderLabAdapter: Empty, ReaderSystemImageSaveHost: Empty,
     ReaderMediaActions: Empty, NextEReaderImageBlockProvider: Empty, NextEReaderSuperResolutionProvider: Empty,
-    NextEReaderTranslationProvider: Empty, NextEReaderSourcePreloadHost: Empty, ReaderPagedSession: Empty,
+    NextEReaderTranslationProvider: Empty, NextEReaderSourcePreloadHost: Empty, NextEBookmarkSession: Empty,
     connectNextEReaderTranslationProbe: () => ({ bindAction() {} }),
     readerSuperResolutionSetInteractionPaused() {}, clearTimeout() {},
     connectReaderOverlayNavigation: () => ({ publishReading() {} }),

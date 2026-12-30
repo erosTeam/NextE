@@ -1,4 +1,5 @@
 import { relationalStore } from '@kit.ArkData'
+import { PageBookmarkRepository } from '../storage/PageBookmarkRepository'
 import { LocalDataStore } from '../storage/LocalDataStore'
 import { common } from '@kit.AbilityKit'
 import { ReadProgressEntry } from '../state/GalleryReadProgressState'
@@ -35,7 +36,7 @@ import {
 // paths, and restoring it advances sync clocks. It cannot undo a partially applied restore.
 export class BackupLocalRollback {
   private readonly tables: string[] = [
-    'gallery_read_progress', 'viewed_history', 'local_favorites', 'search_history',
+    'reader_page_bookmarks', 'gallery_read_progress', 'viewed_history', 'local_favorites', 'search_history',
     'local_block_settings', 'local_block_rules', 'image_block_user_rules',
     'custom_profiles', 'custom_profile_selection',
   ]
@@ -91,6 +92,7 @@ export class BackupLocalRollback {
 export class BackupLocalDataAdapter {
   static async exportSection(context: common.UIAbilityContext): Promise<BackupLocalDataSection> {
     return {
+      pageBookmarks: await PageBookmarkRepository.exportActive(context),
       readProgress: await BackupLocalDataAdapter.exportReadProgress(context),
       viewedHistory: await BackupLocalDataAdapter.exportViewedHistory(context),
       localFavorites: await BackupLocalDataAdapter.exportLocalFavorites(context),
@@ -299,6 +301,7 @@ export class BackupLocalDataAdapter {
     }
     const candidate: BackupLocalDataSection = section as BackupLocalDataSection
     if (
+      (candidate.pageBookmarks !== undefined && !PageBookmarkRepository.validBackup(candidate.pageBookmarks)) ||
       !Array.isArray(candidate.readProgress) ||
       !Array.isArray(candidate.viewedHistory) ||
       !Array.isArray(candidate.localFavorites) ||
@@ -516,6 +519,10 @@ export class BackupLocalDataAdapter {
   ): Promise<void> {
     if (!BackupLocalDataAdapter.hasCompleteRestoreShape(section)) {
       throw new Error('backup local data is malformed')
+    }
+    // Absence means this backup predates bookmarks. Only an explicit empty array clears them.
+    if (section.pageBookmarks !== undefined) {
+      await PageBookmarkRepository.restore(context, section.pageBookmarks)
     }
     const entries: ReadProgressEntry[] = []
     let source: BackupReadProgressEntry[] = []

@@ -1,4 +1,5 @@
-import { ReaderSettingOption, ReaderSettingsTabs, ReaderDisplaySettingsContent,
+import { ReaderPresetPanel } from './ReaderPresetPanel'
+import { ReaderLayoutPresets, ReaderLayoutPreset, ReaderSettingOption, ReaderSettingsTabs, ReaderDisplaySettingsContent,
   ReaderGallerySettings, READER_SUPER_RESOLUTION_INPUT_OPTIONS, connectReaderDisplay } from 'shared'
 import { HdsNavDestination, IconStyleMode } from '@kit.UIDesignKit'
 import { common } from '@kit.AbilityKit'
@@ -107,6 +108,7 @@ export struct ReaderSettingsPage {
   @Param sheetPresentation: boolean = false;
   @Param gallerySettings: ReaderGallerySettings | null = null
   @Local private resettingGallery: boolean = false
+  @Local private presetCount: number = -1
   @Local readMode: ReadModeState = connectReadMode();
   @Local installedSuperResolutionModels: string[] = [];
   @Local superResolutionModelsPanelShown: boolean = false;
@@ -979,7 +981,11 @@ export struct ReaderSettingsPage {
                       this.setDoublePageEnabled(!this.readMode.doublePageEnabled)
                     }
                   },
+                  // SuffixSwitch also reports programmatic changes. Echoing the restored
+                  // value would recreate a gallery key after "follow global". Explicit
+                  // preset application bypasses these callbacks and writes all layout keys.
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.doublePageEnabled) return
                     if (this.doublePageAvailable()) {
                       this.setDoublePageEnabled(value)
                     }
@@ -1018,6 +1024,7 @@ export struct ReaderSettingsPage {
                     this.setPageTurnAnimation(!this.readMode.pageTurnAnimation)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.pageTurnAnimation) return
                     this.setPageTurnAnimation(value)
                   },
                 })
@@ -1069,6 +1076,7 @@ export struct ReaderSettingsPage {
                     this.setCropBordersPaged(!this.readMode.cropBordersPaged)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.cropBordersPaged) return
                     this.setCropBordersPaged(value)
                   },
                 })
@@ -1150,6 +1158,7 @@ export struct ReaderSettingsPage {
                     this.setCropBordersContinuous(!this.readMode.cropBordersContinuous)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.cropBordersContinuous) return
                     this.setCropBordersContinuous(value)
                   },
                 })
@@ -1183,6 +1192,9 @@ export struct ReaderSettingsPage {
 
   @Builder
   private ModeSettingsListItems(favoritesOnly: boolean = false) {
+    if (!favoritesOnly && this.gallerySettings !== null) {
+      ListItem() { ReaderPresetPanel({ gallery: this.gallerySettings }) }
+    }
     if (!favoritesOnly || this.hasFavorite(LAYOUT_SETTING_KEYS)) {
       ListItem() {
         Column({ space: ThemeConstants.SPACE_XS }) {
@@ -1228,6 +1240,7 @@ export struct ReaderSettingsPage {
         this.setIndicator(option, !option.read(this.readMode))
       },
       switchAction: (value: boolean) => {
+        if (this.gallerySettings !== null && value === option.read(this.readMode)) return
         this.setIndicator(option, value)
       },
     })
@@ -1287,6 +1300,7 @@ export struct ReaderSettingsPage {
                     this.setFullscreen(!this.readMode.fullscreen)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.fullscreen) return
                     this.setFullscreen(value)
                   },
                 })
@@ -1306,6 +1320,7 @@ export struct ReaderSettingsPage {
                     this.setKeepScreenOn(!this.readMode.keepScreenOn)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.keepScreenOn) return
                     this.setKeepScreenOn(value)
                   },
                 })
@@ -1378,6 +1393,7 @@ export struct ReaderSettingsPage {
                     }
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.superResolutionEnabled) return
                     this.setSuperResolutionEnabled(value)
                   },
                 })
@@ -1492,6 +1508,7 @@ export struct ReaderSettingsPage {
                     this.setVolumeKeyTurn(!this.readMode.volumeKeyTurn)
                   },
                   switchAction: (value: boolean) => {
+                    if (this.gallerySettings !== null && value === this.readMode.volumeKeyTurn) return
                     this.setVolumeKeyTurn(value)
                   },
                 })
@@ -1596,6 +1613,14 @@ export struct ReaderSettingsPage {
 
   @Builder
   private SettingsListItems() {
+    ListItem() {
+      GroupedListSection() {
+        ConciseListRow({ title: AppStrings.get('reader_presets'),
+          trailingText: this.presetCount < 0 ? '' : this.presetCount === 0 ?
+            AppStrings.get('reader_preset_none') : String(this.presetCount),
+          action: (): void => { this.stack.pushPathByName('ReaderPresets', null) } })
+      }
+    }
     this.ModeSettingsListItems()
     this.GeneralSettingsListItems()
   }
@@ -1690,6 +1715,10 @@ export struct ReaderSettingsPage {
       })
       .onWillShow(() => {
         this.refreshFirstSecondaryDestination(this.stack)
+        // Re-read when returning from management, including after deleting the last preset.
+        void ReaderLayoutPresets.list(this.context()).then((items: ReaderLayoutPreset[]): void => {
+          this.presetCount = items.length
+        }).catch((): void => { this.presetCount = -1 })
         this.refreshSuperResolutionModels()
       })
     }

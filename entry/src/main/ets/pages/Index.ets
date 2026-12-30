@@ -135,6 +135,7 @@ import {
   LayoutSettingsPage,
   ColumnDensityPage,
   CacheSettingsPage,
+  ReaderPresetPanel,
   ReaderSettingsPage,
   ReaderSuperResolutionModelsPage,
   DownloadSettingsPage,
@@ -563,6 +564,11 @@ function IndexThumbnailColumnDensityRoute() {
 @Builder
 function IndexCacheSettingsRoute() {
   CacheSettingsPage()
+}
+
+@Builder
+function IndexReaderPresetsRoute() {
+  ReaderPresetPanel()
 }
 
 @Builder
@@ -1356,6 +1362,7 @@ struct Index {
     'columnDensity': wrapBuilder<[]>(IndexColumnDensityRoute),
     'thumbnailColumnDensity': wrapBuilder<[]>(IndexThumbnailColumnDensityRoute),
     'cacheSettings': wrapBuilder<[]>(IndexCacheSettingsRoute),
+    'readerPresets': wrapBuilder<[]>(IndexReaderPresetsRoute),
     'readerSettings': wrapBuilder<[]>(IndexReaderSettingsRoute),
     'readerSuperResolutionModels': wrapBuilder<[]>(IndexReaderSuperResolutionModelsRoute),
     'downloadSettings': wrapBuilder<[]>(IndexDownloadSettingsRoute),
@@ -2504,6 +2511,8 @@ struct Index {
           }
         },
       })
+    } else if (name === 'ReaderPresets') {
+      ReaderPresetPanel()
     } else if (name === 'ReaderSettings') {
       ReaderSettingsPage()
     } else if (name === 'ReaderSuperResolutionModels') {

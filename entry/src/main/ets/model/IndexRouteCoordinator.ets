@@ -24,6 +24,7 @@ export type IndexDestinationFamily =
   'columnDensity' |
   'thumbnailColumnDensity' |
   'cacheSettings' |
+  'readerPresets' |
   'readerSettings' |
   'readerSuperResolutionModels' |
   'downloadSettings' |
@@ -78,6 +79,7 @@ export class IndexRouteCoordinator {
     'ColumnDensity': 'columnDensity',
     'ThumbnailColumnDensity': 'thumbnailColumnDensity',
     'CacheSettings': 'cacheSettings',
+    'ReaderPresets': 'readerPresets',
     'ReaderSettings': 'readerSettings',
     'ReaderSuperResolutionModels': 'readerSuperResolutionModels',
     'DownloadSettings': 'downloadSettings',

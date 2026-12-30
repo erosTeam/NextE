@@ -1461,6 +1461,50 @@
       "value": "現在の画像の読み込みを待ってください"
     },
     {
+      "name": "page_bookmarks",
+      "value": "ページしおり"
+    },
+    {
+      "name": "page_bookmark_action",
+      "value": "ページのしおり"
+    },
+    {
+      "name": "page_bookmark_add",
+      "value": "このページにしおりを挟む"
+    },
+    {
+      "name": "page_bookmark_remove",
+      "value": "このページのしおりを外す"
+    },
+    {
+      "name": "page_bookmark_jump",
+      "value": "このページへ移動"
+    },
+    {
+      "name": "page_bookmark_empty",
+      "value": "ページしおりはありません"
+    },
+    {
+      "name": "page_bookmark_selected",
+      "value": "%s 件選択中"
+    },
+    {
+      "name": "page_bookmark_done",
+      "value": "完了"
+    },
+    {
+      "name": "page_bookmark_failed",
+      "value": "ページしおりを更新できませんでした"
+    },
+    {
+      "name": "page_bookmark_left",
+      "value": "左ページ"
+    },
+    {
+      "name": "page_bookmark_right",
+      "value": "右ページ"
+    },
+    {
       "name": "reader_image_block_mark",
       "value": "現在の画像をブロック"
     },
@@ -5723,6 +5767,74 @@
     {
       "name": "reader_display_paper_strength",
       "value": "強さ"
+    },
+    {
+      "name": "reader_presets",
+      "value": "読書プリセット"
+    },
+    {
+      "name": "reader_preset_apply",
+      "value": "プリセットを適用"
+    },
+    {
+      "name": "reader_preset_save",
+      "value": "現在のレイアウトを新規保存…"
+    },
+    {
+      "name": "reader_preset_none",
+      "value": "未作成"
+    },
+    {
+      "name": "reader_preset_new",
+      "value": "読書プリセットを作成"
+    },
+    {
+      "name": "reader_preset_name",
+      "value": "プリセット名"
+    },
+    {
+      "name": "reader_preset_rename",
+      "value": "プリセット名を変更"
+    },
+    {
+      "name": "reader_preset_delete",
+      "value": "プリセットを削除しますか？"
+    },
+    {
+      "name": "reader_preset_delete_hint",
+      "value": "適用済みの作品のレイアウトは変わりません"
+    },
+    {
+      "name": "reader_preset_empty",
+      "value": "リーダーの「設定 › レイアウト」で現在のレイアウトを保存できます"
+    },
+    {
+      "name": "reader_preset_limit",
+      "value": "%s 文字以内で入力してください"
+    },
+    {
+      "name": "reader_preset_saved",
+      "value": "プリセットを保存しました"
+    },
+    {
+      "name": "reader_preset_applied",
+      "value": "プリセットを適用しました"
+    },
+    {
+      "name": "reader_preset_failed",
+      "value": "プリセットを更新できませんでした"
+    },
+    {
+      "name": "reader_preset_width",
+      "value": "幅 %s%"
+    },
+    {
+      "name": "reader_preset_gap",
+      "value": "間隔 %s"
+    },
+    {
+      "name": "reader_preset_trim",
+      "value": "余白カット"
     },
     {
       "name": "reader_settings_tab_mode",

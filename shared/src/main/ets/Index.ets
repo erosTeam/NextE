@@ -11,6 +11,12 @@ export { StorageKeys } from './constants/StorageKeys'
 export { EhConstants } from './constants/EhConstants'
 export { InternalQaRoutes } from './constants/InternalQaRoutes'
 
+// Page bookmarks are local data. Both hosts use the same sheet and mutation signal.
+export { PageBookmark } from './storage/PageBookmarkFiles'
+export { PageBookmarkChanges, pageBookmarkChanges, PageBookmarkRepository } from './storage/PageBookmarkRepository'
+export { PageBookmarkThumbnail } from './storage/PageBookmarkThumbnail'
+export { PageBookmarkGallery } from './components/PageBookmarkGallery'
+
 // model
 export { SimpleTag } from './model/SimpleTag'
 export { EhTagSuggestion } from './model/EhTagSuggestion'
@@ -1418,6 +1424,7 @@ export { ReaderDisplaySettingsContent } from './components/ReaderDisplaySettings
 export { ReaderDisplayState, connectReaderDisplay, readerImageEffects } from './state/ReaderDisplayState'
 export { ReaderBrightnessController } from './model/ReaderBrightnessController'
 
+export { ReaderLayout, ReaderLayoutPreset, ReaderLayoutPresets, PRESET_NAME_LIMIT } from './settings/ReaderLayoutPresets'
 export { ReaderGallerySettings } from './settings/ReaderGallerySettings'
 export { READER_SUPER_RESOLUTION_INPUT_OPTIONS } from './state/ReadModeState'
 

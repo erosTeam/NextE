@@ -40,6 +40,7 @@ Allowed `Sync` values:
 | StorageKeys.GALLERY_DETAIL_TRANSITION_MODE | setting | plaintext | excluded | Selected gallery-detail transition mode |
 | StorageKeys.READER_THUMBNAIL_TRANSITION_ENABLED | setting | plaintext | excluded | Reader thumbnail transition enabled |
 | shared/src/main/ets/state/ReaderDisplayState.ets#KEY_DISPLAY_SETTINGS | setting | plaintext | excluded | Reader display filters and brightness; transient previews are not stored |
+| reader.layoutPresets.v1[.<id>] | setting | plaintext | excluded | Ordered named layout snapshots. Count zero explicitly clears the list, missing in older backups preserves local presets |
 | reader.favoriteSettings.v1 | setting | plaintext | excluded | Shared list of favorite reader settings |
 | reader.gallery.v1.<gid>.* | setting | plaintext | excluded | Explicit reading-mode and display overrides for one gallery; absent fields inherit the global defaults |
 | StorageKeys.LIST_ITEM_FIXED_HEIGHT | setting | plaintext | excluded | List-row height mode |
@@ -227,6 +228,7 @@ Allowed `Sync` values:
 | eh_page_cache | cache | excluded | excluded | EH page payload cache |
 | comment_translation_cache | cache | excluded | excluded | Comment translation cache |
 | comic_translation_document_cache | cache | excluded | excluded | Bounded generated normalized page documents; no raw response, image, credential, or user edits |
+| reader_page_bookmarks | local-data | localData | excluded | Active page identities only. Omitted in old backups. Device thumbnails and tombstones stay local. |
 | gallery_read_progress | local-data | localData | WebDAV+HuaweiCloud | Durable reader progress |
 | viewed_history | local-data | localData | WebDAV+HuaweiCloud | Durable viewed history |
 | local_favorites | local-data | localData | WebDAV+HuaweiCloud | Durable local favorites |

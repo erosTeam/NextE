@@ -37,6 +37,7 @@ export interface BackupCounts {
 }
 
 export interface BackupLocalDataCounts {
+  pageBookmarks?: number
   readProgress: number
   viewedHistory: number
   localFavorites: number
@@ -53,7 +54,15 @@ export interface BackupReadProgressEntry {
   c?: string
 }
 
+export interface BackupPageBookmark {
+  gid: string
+  pageIndex: number
+  pageKey: string
+  updatedAt: number
+}
+
 export interface BackupLocalDataSection {
+  pageBookmarks?: BackupPageBookmark[]
   readProgress: BackupReadProgressEntry[]
   viewedHistory: BackupViewedHistoryEntry[]
   localFavorites: BackupLocalFavoriteEntry[]

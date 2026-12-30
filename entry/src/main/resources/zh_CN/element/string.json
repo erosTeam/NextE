@@ -1461,6 +1461,50 @@
       "value": "等待当前图片加载完成"
     },
     {
+      "name": "page_bookmarks",
+      "value": "页书签"
+    },
+    {
+      "name": "page_bookmark_action",
+      "value": "页书签"
+    },
+    {
+      "name": "page_bookmark_add",
+      "value": "收藏此页"
+    },
+    {
+      "name": "page_bookmark_remove",
+      "value": "取消收藏此页"
+    },
+    {
+      "name": "page_bookmark_jump",
+      "value": "跳转至该页"
+    },
+    {
+      "name": "page_bookmark_empty",
+      "value": "暂无页书签"
+    },
+    {
+      "name": "page_bookmark_selected",
+      "value": "已选 %s"
+    },
+    {
+      "name": "page_bookmark_done",
+      "value": "完成"
+    },
+    {
+      "name": "page_bookmark_failed",
+      "value": "页书签操作失败"
+    },
+    {
+      "name": "page_bookmark_left",
+      "value": "左页"
+    },
+    {
+      "name": "page_bookmark_right",
+      "value": "右页"
+    },
+    {
       "name": "reader_image_block_mark",
       "value": "屏蔽当前图片"
     },
@@ -5723,6 +5767,74 @@
     {
       "name": "reader_display_paper_strength",
       "value": "强度"
+    },
+    {
+      "name": "reader_presets",
+      "value": "阅读预设"
+    },
+    {
+      "name": "reader_preset_apply",
+      "value": "套用预设"
+    },
+    {
+      "name": "reader_preset_save",
+      "value": "将当前布局存为新预设…"
+    },
+    {
+      "name": "reader_preset_none",
+      "value": "未创建"
+    },
+    {
+      "name": "reader_preset_new",
+      "value": "新建阅读预设"
+    },
+    {
+      "name": "reader_preset_name",
+      "value": "预设名称"
+    },
+    {
+      "name": "reader_preset_rename",
+      "value": "重命名预设"
+    },
+    {
+      "name": "reader_preset_delete",
+      "value": "删除预设？"
+    },
+    {
+      "name": "reader_preset_delete_hint",
+      "value": "已套用此预设的作品会保留原布局"
+    },
+    {
+      "name": "reader_preset_empty",
+      "value": "在阅读器中打开「设置 › 布局」，将当前布局存为新预设"
+    },
+    {
+      "name": "reader_preset_limit",
+      "value": "名称最多 %s 个字符"
+    },
+    {
+      "name": "reader_preset_saved",
+      "value": "预设已保存"
+    },
+    {
+      "name": "reader_preset_applied",
+      "value": "已套用预设"
+    },
+    {
+      "name": "reader_preset_failed",
+      "value": "预设读写失败"
+    },
+    {
+      "name": "reader_preset_width",
+      "value": "宽度 %s%"
+    },
+    {
+      "name": "reader_preset_gap",
+      "value": "页缝%s"
+    },
+    {
+      "name": "reader_preset_trim",
+      "value": "裁边"
     },
     {
       "name": "reader_settings_tab_mode",

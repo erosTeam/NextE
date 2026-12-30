@@ -1,3 +1,8 @@
+import { BusinessError } from '@kit.BasicServicesKit'
+import { PageBookmark, PageBookmarkChanges, pageBookmarkChanges, PageBookmarkRepository, PageBookmarkThumbnail,
+  PageBookmarkGallery, appMenuOptions } from 'shared'
+import { ReaderChromeAppearance, DEFAULT_READER_CHROME_APPEARANCE } from '@reader-kit/ui'
+import { ReaderImageMenuTarget, ReaderPagedSnapshot } from '@reader-kit/core'
 import { NextEReaderStatusBarContrast, sampleReaderStatusBarLightIcons } from './NextEReaderStatusBarContrast'
 import { NextEReaderStatusFontSize, NextEReaderStatusHeightVp, ReaderCornerIndicators } from './ReaderCornerIndicators'
 import { NextEReaderSuperResolutionViewport } from './NextEReaderSuperResolutionViewport'
@@ -56,6 +61,64 @@ import { NextEReaderSourcePreloadHost } from './NextEReaderSourcePreloadHost'
 // A custom thumbnail entry still uses its root proxy's actual handoff.
 const READER_ENTRY_STATUS_BAR_HIDE_DELAY_MS: number = 500
 const READER_FILTER_PREVIEW_MAX_HEIGHT_RATIO: number = 0.55
+
+// A continuous long press can address a visible neighbour without moving the reading anchor.
+// Keep validation side-effect free for ArkUI. Only menu opening publishes its label target.
+class NextEBookmarkSession extends ReaderPagedSession {
+  pressedPage: number = -1
+  private openOptions: MenuOptions | null = null
+  private menuLabel: string = ''
+  private menuItem: ReaderHostAction | undefined = undefined
+
+  // ReaderChrome opens the native menu synchronously. A parent @Local update reaches
+  // it too late. Bind both the current action copy and any refresh while it is open.
+  bindItem(item: ReaderHostAction | undefined): void {
+    this.menuItem = item
+    if (item && this.openOptions) item.label = this.menuLabel
+  }
+
+  bindMenu(options: MenuOptions, label: string): void {
+    this.openOptions = options
+    this.menuLabel = label
+    if (this.menuItem) this.menuItem.label = label
+    const dismiss = options.onDisappear
+    options.onDisappear = (): void => {
+      // A previous menu may finish dismissing after another press on the same page.
+      if (this.openOptions === options) {
+        this.openOptions = null
+        this.pressedPage = -1
+      }
+      dismiss?.()
+    }
+  }
+
+  imageMenuSnapshot(target: ReaderImageMenuTarget): ReaderPagedSnapshot | null {
+    const state = super.imageMenuSnapshot(target)
+    this.pressedPage = state?.anchor?.sourceIndexHint ?? -1
+    return state
+  }
+}
+
+// ReaderHostActions.items() returns copies. Only the bookmark label in NextE's
+// own menu needs the pressed target, which can differ from the progress anchor.
+class NextEHostActions extends ReaderHostActions {
+  private readonly session: ReaderPagedSession | null
+
+  constructor(session: ReaderPagedSession | null, actions: ReaderHostAction[],
+    request: (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number,
+      target?: ReaderImageMenuTarget) => void) {
+    super(actions, request)
+    this.session = session
+  }
+
+  items(): ReaderHostAction[] {
+    const items = super.items()
+    if (this.session instanceof NextEBookmarkSession) {
+      this.session.bindItem(items.find((item: ReaderHostAction): boolean => item.id === 'bookmark-page'))
+    }
+    return items
+  }
+}
 
 class NextERootEntryHandoffHost implements ReaderRootEntryHandoffHost {
   private authorize: (entry: ReaderEntryTransition) => boolean
@@ -148,6 +211,11 @@ export struct NextEReaderLabPage {
     (): boolean => this.rootWindowPresentationSettled())
   private keepScreenOn: ReaderKeepScreenOn | null = null
   @Local private closeRequested: boolean = false
+  @Local private bookmarkSheetShown: boolean = false
+  @Local private bookmarkChanges: PageBookmarkChanges = pageBookmarkChanges
+  @Local private pageBookmarks: PageBookmark[] = []
+  @Local private bookmarkBusy: boolean = false
+  @Local private bookmarksLoaded: boolean = false
   @Local private readerSettingsSheetShown: boolean = false
   private volumeDisposed: boolean = false
   private entrySettledNotified: boolean = false
@@ -251,7 +319,7 @@ export struct NextEReaderLabPage {
     const autoReadSourceHost = lab?.autoReadSourceProbe === 'delay-once'
       ? new NextEReaderAutoReadSourceProbe(adapter, lab.autoReadSourceProbe) : adapter
     const sourcePreloadHost = new NextEReaderSourcePreloadHost(preloadSource)
-    const session = new ReaderPagedSession(adapter, assetProvider,
+    const session = new NextEBookmarkSession(adapter, assetProvider,
       this.request.readingChrome ? sourcePreloadHost : adapter, adapter, autoReadSourceHost)
     if (this.request.readingChrome) {
       if (scope === null) {
@@ -282,6 +350,7 @@ export struct NextEReaderLabPage {
     }
     console.info(`[NextEReaderLab] initial_policy column=${column} cover=${policy.firstPageAlone} layout=${policy.layout} axis=${policy.pagingAxis} direction=${policy.direction} spread=${policy.spreadLayout}`)
     this.session = session
+    void this.loadPageBookmarks()
   }
 
   private readerCanvasDark(): boolean {
@@ -292,7 +361,7 @@ export struct NextEReaderLabPage {
 
   private preprocessingActive(): boolean {
     return this.request.readingChrome && !this.volumeDisposed && !this.closeRequested && !this.hostClosing &&
-      this.routeActive && this.labVisibility.foreground && !this.readerSettingsSheetShown
+      this.routeActive && this.labVisibility.foreground && !this.readerSettingsSheetShown && !this.bookmarkSheetShown
   }
 
   private async preloadProcessingSource(adapter: NextEReaderLabAdapter, imageBlock: NextEReaderImageBlockProvider,
@@ -316,7 +385,7 @@ export struct NextEReaderLabPage {
     }
   }
 
-  @Monitor('routeActive', 'labVisibility.foreground', 'closeRequested', 'hostClosing', 'readerSettingsSheetShown', 'session')
+  @Monitor('routeActive', 'labVisibility.foreground', 'closeRequested', 'hostClosing', 'readerSettingsSheetShown', 'bookmarkSheetShown', 'session')
   private syncPreprocessingActivity(): void {
     this.session?.setProcessingActive(this.preprocessingActive())
   }
@@ -608,8 +677,165 @@ export struct NextEReaderLabPage {
     ]
   }
 
+  @Monitor('bookmarkChanges.revision')
+  private async loadPageBookmarks(): Promise<void> {
+    const session = this.session
+    if (!session || !this.request.productionSources || !this.request.progressReadWrite ||
+      this.bookmarkChanges.restoring) return
+    const revision = this.bookmarkChanges.revision
+    try {
+      const rows = await PageBookmarkRepository.list(this.getUIContext().getHostContext() as common.UIAbilityContext,
+        this.request.work)
+      if (session !== this.session || this.bookmarkChanges.restoring || revision !== this.bookmarkChanges.revision) return
+      this.pageBookmarks = rows
+      this.bookmarksLoaded = true
+      const position = session.snapshot().observedPosition()
+      if (position) this.fillBookmarkImages(position)
+    } catch (_) {
+      this.bookmarkError()
+    }
+  }
+
+  private bookmarkError(): void {
+    this.getUIContext().getPromptAction().showToast({ message: AppStrings.get('page_bookmark_failed') })
+  }
+
+  private writableBookmarks(): boolean {
+    return this.request.productionSources === true && this.request.progressReadWrite && !this.bookmarkChanges.restoring &&
+      this.routeActive && this.labVisibility.foreground && !this.closeRequested && !this.hostClosing && !this.volumeDisposed
+  }
+
+  private fillBookmarkImages(position: ReaderObservedPosition): void {
+    if (!this.pageBookmarks.length || !this.writableBookmarks() || !position.anchor.unit.equals(this.unitKey)) return
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+    for (const index of position.displayedSourceIndexes) {
+      const mark = this.pageBookmarks.find((row: PageBookmark): boolean => row.pageIndex === index)
+      if (!mark) continue
+      const frame = this.translationWindowFrame(index) ?? this.translationFrame(index)
+      if (!frame || frame.asset.phase !== 'displayed' || frame.asset.kind !== 'original' ||
+        !frame.part.unit.equals(this.unitKey) || mark.pageKey !== frame.part.pageKey) continue
+      void PageBookmarkThumbnail.fill(context, mark, this.bookmarkSource(frame))
+    }
+  }
+
+  private bookmarkSource(frame: ReaderPagedFrame): string {
+    const source = frame.asset.saveUri
+    if (source.startsWith('file://') || source.startsWith('/')) return source
+    if (frame.asset.variant === 'default' || frame.asset.variant === 'original') return frame.asset.uri
+    return ''
+  }
+
+  private bookmarkLabel(index: number): string {
+    return AppStrings.get(this.pageBookmarks.some((mark: PageBookmark): boolean => mark.pageIndex === index) ?
+      'page_bookmark_remove' : 'page_bookmark_add')
+  }
+
+  // Keep the existing toolbar layout. Only compactMoreActions exposes reader-kit's image submenu.
+  private bookmarkAppearance(): ReaderChromeAppearance {
+    if (!this.request.productionSources || !this.request.progressReadWrite) return DEFAULT_READER_CHROME_APPEARANCE
+    return {
+      bottomHeight: DEFAULT_READER_CHROME_APPEARANCE.bottomHeight, sliderHeight: DEFAULT_READER_CHROME_APPEARANCE.sliderHeight,
+      controlsHeight: DEFAULT_READER_CHROME_APPEARANCE.controlsHeight,
+      controlsPadding: DEFAULT_READER_CHROME_APPEARANCE.controlsPadding,
+      columnSpacing: DEFAULT_READER_CHROME_APPEARANCE.columnSpacing,
+      topActionSpacing: DEFAULT_READER_CHROME_APPEARANCE.topActionSpacing,
+      fixedCounterSides: DEFAULT_READER_CHROME_APPEARANCE.fixedCounterSides,
+      mediaActionsInMenu: DEFAULT_READER_CHROME_APPEARANCE.mediaActionsInMenu,
+      spreadControlsLeading: DEFAULT_READER_CHROME_APPEARANCE.spreadControlsLeading, compactMoreActions: true,
+      resolveMenuOptions: (options: MenuOptions): MenuOptions => {
+        const session = this.session
+        if (session instanceof NextEBookmarkSession &&
+          (options.placement === Placement.BottomLeft || options.placement === Placement.BottomRight)) {
+          const state = session.snapshot()
+          const index = options.placement === Placement.BottomLeft && session.pressedPage >= 0 ?
+            session.pressedPage : state.anchor?.sourceIndexHint ?? this.currentSourceIndex
+          session.bindMenu(options, state.policy.layout === 'spread' ?
+            AppStrings.get('page_bookmark_action') : this.bookmarkLabel(index))
+        }
+        return appMenuOptions(options)
+      },
+    }
+  }
+
+  private async togglePageBookmark(source: ReaderUnitKey, navigation: number, index: number,
+    target?: ReaderImageMenuTarget): Promise<void> {
+    const session = this.session
+    if (!session || !this.writableBookmarks() || this.bookmarkBusy || !this.bookmarksLoaded) return
+    const snapshot = (): ReaderPagedSnapshot | null => target ? session.imageMenuSnapshot(target) : session.snapshot()
+    const state = snapshot()
+    if (!state || !state.unit?.key.equals(source) || state.navigationRevision !== navigation ||
+      state.anchor?.sourceIndexHint !== index || !source.equals(this.unitKey)) return
+    const revision = PageBookmarkRepository.restoreRevision
+    this.bookmarkBusy = true
+    try {
+      let pageIndex = index
+      if (state.policy.layout === 'spread' && state.frames.length === 2) {
+        const left = state.frames[0].part.sourceIndex
+        const right = state.frames[1].part.sourceIndex
+        try {
+          // An empty color is rejected as an invalid parameter on device before either side appears.
+          const result = await this.getUIContext().getPromptAction().showActionMenu({
+            title: AppStrings.get('page_bookmarks'),
+            buttons: [
+              { text: AppStrings.get('page_bookmark_left') + ' P' + (left + 1) + ' · ' + this.bookmarkLabel(left), color: $r('sys.color.font_primary') },
+              { text: AppStrings.get('page_bookmark_right') + ' P' + (right + 1) + ' · ' + this.bookmarkLabel(right), color: $r('sys.color.font_primary') },
+            ],
+          })
+          if (result.index !== 0 && result.index !== 1) return
+          pageIndex = result.index === 0 ? left : right
+        } catch (error) {
+          const code = (error as BusinessError).code
+          if (code === 401 || code === 100001) this.bookmarkError()
+          return
+        }
+      }
+      const current = snapshot()
+      if (!current || current.navigationRevision !== navigation || !current.unit?.key.equals(source) ||
+        current.topologyRevision !== state.topologyRevision || !this.writableBookmarks() ||
+        revision !== PageBookmarkRepository.restoreRevision) return
+      const frame = current.frames.find((f: ReaderPagedFrame): boolean => f.part.sourceIndex === pageIndex &&
+        f.part.unit.equals(source) && f.asset.kind === 'original' && f.asset.phase === 'displayed')
+      if (!frame || !frame.part.pageKey) return
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext
+      const old = this.pageBookmarks.find((mark: PageBookmark): boolean => mark.pageIndex === pageIndex)
+      if (old) await PageBookmarkRepository.remove(context, [old])
+      else {
+        // This validated frame can leave the viewport before the async list read completes.
+        const uri = this.bookmarkSource(frame)
+        await PageBookmarkRepository.add(context, source.work, pageIndex, frame.part.pageKey,
+          (mark: PageBookmark): void => { void PageBookmarkThumbnail.fill(context, mark, uri) })
+      }
+    } catch (_) {
+      this.bookmarkError()
+    } finally { this.bookmarkBusy = false }
+  }
+
+  @Builder
+  private BookmarkSheet() {
+    PageBookmarkGallery({
+      marks: this.pageBookmarks,
+      close: (): void => { this.bookmarkSheetShown = false },
+      openPage: (mark: PageBookmark): void => {
+        const state = this.session?.snapshot()
+        if (state && mark.gid === this.request.work && this.writableBookmarks() &&
+          this.session?.seekSource(mark.pageIndex, this.unitKey, state.navigationRevision)) {
+          this.bookmarkSheetShown = false
+        } else {
+          this.bookmarkError()
+        }
+      },
+    })
+  }
+
   private hostActions(): ReaderHostAction[] {
     const actions = this.translationActions()
+    if (this.request.productionSources && this.request.progressReadWrite) {
+      const enabled = this.bookmarksLoaded && !this.bookmarkBusy && !this.bookmarkChanges.restoring
+      actions.push(new ReaderHostAction('bookmark-page', this.bookmarkLabel(this.currentSourceIndex), enabled, false, false, 'page'))
+      const count = this.pageBookmarks.length
+      actions.push(new ReaderHostAction('page-bookmarks', AppStrings.get('page_bookmarks') +
+        ' (' + count + ')', enabled))
+    }
     const page = this.translationFrame(this.currentSourceIndex)?.asset.page ?? null
     if (this.imageBlockProvider?.canMark(page, this.imageBlockSettings.enabled) === true) {
       actions.push(new ReaderHostAction('mark-image-blocked', AppStrings.get('reader_image_block_mark'),
@@ -650,7 +876,18 @@ export struct NextEReaderLabPage {
     this.translationPreferenceRevision += 1
   }
 
-  private handleHostAction(id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number): void {
+  private handleHostAction(id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number,
+    target?: ReaderImageMenuTarget): void {
+    if (id === 'bookmark-page') {
+      void this.togglePageBookmark(source, navigation, sourceIndex, target)
+      return
+    }
+    if (id === 'page-bookmarks') {
+      if (this.writableBookmarks() && this.currentTranslationTarget(source, navigation, sourceIndex)) {
+        this.bookmarkSheetShown = true
+      }
+      return
+    }
     if (id === 'mark-image-blocked') {
       this.confirmMarkCurrentImageAsBlocked(source, navigation, sourceIndex)
       return
@@ -870,7 +1107,7 @@ export struct NextEReaderLabPage {
   }
 
   @Monitor('routeActive', 'labVisibility.foreground', 'hostClosing', 'closeRequested', 'entryPhase',
-    'readerThumbnailTransition.phase', 'readerSettingsSheetShown', 'safeArea.topAvoidHeight', 'session')
+    'readerThumbnailTransition.phase', 'readerSettingsSheetShown', 'bookmarkSheetShown', 'safeArea.topAvoidHeight', 'session')
   private updateStatusBarContrast(): void {
     if (this.canSampleStatusBar()) this.statusBarContrast.request(this.sampleStatusBar)
     else this.statusBarContrast.cancel()
@@ -883,7 +1120,7 @@ export struct NextEReaderLabPage {
       this.routeActive && this.labVisibility.foreground && this.session !== null &&
       this.entryPhase === 'finished' &&
       !this.trialWindow.statusBarVisible() && this.safeArea.systemTopAvoidHeight === 0 &&
-      !this.statusBarChromeVisible && !this.readerSettingsSheetShown &&
+      !this.statusBarChromeVisible && !this.readerSettingsSheetShown && !this.bookmarkSheetShown &&
       (this.readMode.showReaderClock || this.readMode.showReaderBattery)
   }
 
@@ -1235,22 +1472,22 @@ export struct NextEReaderLabPage {
   syncKeepScreenOn(): void {
     console.info(`[ReaderKeepScreenOn] host route=${this.routeActive} foreground=${this.labVisibility.foreground} phase=${this.entryPhase} closing=${this.closeRequested || this.hostClosing} setting=${this.readMode.keepScreenOn}`)
     this.keepScreenOn?.setActive(this.request.readingChrome && this.routeActive && this.labVisibility.foreground &&
-      !this.readerSettingsSheetShown &&
+      !this.readerSettingsSheetShown && !this.bookmarkSheetShown &&
       this.entryPhase !== 'layout' && !this.closeRequested && !this.hostClosing && this.readMode.keepScreenOn)
   }
 
-  @Monitor('readMode.keepScreenOn', 'closeRequested', 'hostClosing', 'readerSettingsSheetShown')
+  @Monitor('readMode.keepScreenOn', 'closeRequested', 'hostClosing', 'readerSettingsSheetShown', 'bookmarkSheetShown')
   syncKeepScreenOnPolicy(): void { this.syncKeepScreenOn() }
 
   @Monitor('routeActive', 'labVisibility.foreground', 'entryPhase', 'readMode.volumeKeyTurn',
-    'readMode.volumeKeyTurnReady', 'closeRequested', 'hostClosing', 'readerSettingsSheetShown', 'session')
+    'readMode.volumeKeyTurnReady', 'closeRequested', 'hostClosing', 'readerSettingsSheetShown', 'bookmarkSheetShown', 'session')
   syncReaderActivity(): void {
     this.syncKeepScreenOn()
     const enabled = this.labRequest?.volumeKeysOverride ??
       (this.readMode.volumeKeyTurnReady && this.readMode.volumeKeyTurn)
     this.volumeKeys.setActive(!this.volumeDisposed && !this.closeRequested && !this.hostClosing &&
       this.session !== null && this.request.readingChrome && enabled &&
-      this.routeActive && this.labVisibility.foreground && !this.readerSettingsSheetShown &&
+      this.routeActive && this.labVisibility.foreground && !this.readerSettingsSheetShown && !this.bookmarkSheetShown &&
       this.entryPhase !== 'layout')
   }
 
@@ -1317,9 +1554,11 @@ export struct NextEReaderLabPage {
                   this.cropSourceRevision()),
                 hostSettings: this.request.preferencesReadWrite
                   ? new ReaderHostSettings((): void => { this.openHostSettings() }) : null,
-                hostActions: new ReaderHostActions(this.hostActions(),
-                  (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number): void => {
-                    this.handleHostAction(id, source, navigation, sourceIndex)
+                chromeAppearance: this.bookmarkAppearance(),
+                hostActions: new NextEHostActions(this.session, this.hostActions(),
+                  (id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number,
+                    target?: ReaderImageMenuTarget): void => {
+                    this.handleHostAction(id, source, navigation, sourceIndex, target)
                   }),
                hostStatus: this.currentSourceIndex >= 0 &&
                  (this.translationBusyPage === this.currentSourceIndex || this.translationErrorPage === this.currentSourceIndex)
@@ -1328,7 +1567,10 @@ export struct NextEReaderLabPage {
                     : this.translationFailureText(),
                  this.translationBusyPage === this.currentSourceIndex) : null,
                 observation: new ReaderObservationSink(null,
-                  (position: ReaderObservedPosition): void => { this.observeReaderPosition(position) }),
+                  (position: ReaderObservedPosition): void => {
+                    this.observeReaderPosition(position)
+                    this.fillBookmarkImages(position)
+                  }),
                 preferenceSink: new ReaderPreferenceSink(
                   (policy: ReaderDisplayPolicy, intent: ReaderRuntimePolicyIntent): void => {
                     this.persistRuntimePolicy(policy, intent)
@@ -1350,7 +1592,7 @@ export struct NextEReaderLabPage {
                 contentOpacity: this.readerThumbnailTransition.readerImageOpacity(this.request.pageIndex + 1),
                 openingPreview: this.openingPreview(),
                 chromeRepublishToken: this.chromeRepublishToken,
-                active: this.routeActive && this.labVisibility.foreground && !this.readerSettingsSheetShown,
+                active: this.routeActive && this.labVisibility.foreground && !this.readerSettingsSheetShown && !this.bookmarkSheetShown,
                 temporaryVariantActive: this.routeActive && this.labVisibility.foreground &&
                   !this.closeRequested && !this.hostClosing,
                 closing: this.closeRequested || this.hostClosing,
@@ -1371,6 +1613,10 @@ export struct NextEReaderLabPage {
                     this.updateStatusBarContrast()
                     this.setEnhancementInteractionBusy(busy)
                   }) })
+                .bindSheet($$this.bookmarkSheetShown, this.BookmarkSheet(), appSheetOptions({
+                  detents: [SheetSize.LARGE], showClose: false,
+                  onDisappear: (): void => { this.bookmarkSheetShown = false },
+                }))
             } else {
             ReaderLabSurface({ session: this.session, initialUnit: this.unitKey, initialIndex: this.request.pageIndex,
               preloadDepth: this.readMode.preloadPages,

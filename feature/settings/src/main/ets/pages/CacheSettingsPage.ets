@@ -338,7 +338,7 @@ export struct CacheSettingsPage {
       return 0
     }
     return counts.readProgress + counts.viewedHistory + counts.localFavorites + counts.searchHistory +
-      counts.localBlockRules + counts.imageBlockRules + counts.customProfiles
+      counts.localBlockRules + counts.imageBlockRules + counts.customProfiles + (counts.pageBookmarks ?? 0)
   }
 
   private restorePreviewMessage(preview: BackupPreview): string {

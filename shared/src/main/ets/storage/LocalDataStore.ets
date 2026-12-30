@@ -3,7 +3,7 @@ import { relationalStore } from '@kit.ArkData'
 import { DiagnosticLogger } from '../diagnostics/DiagnosticLogger'
 
 const LOCAL_DATA_DB_NAME: string = 'NextE.db'
-export const LOCAL_DATA_SCHEMA_VERSION: number = 25
+export const LOCAL_DATA_SCHEMA_VERSION: number = 26
 
 const LOCAL_DATA_STORE_CONFIG: relationalStore.StoreConfig = {
   name: LOCAL_DATA_DB_NAME,
@@ -14,7 +14,7 @@ const LOCAL_DATA_STORE_CONFIG: relationalStore.StoreConfig = {
 const SQL_CREATE_SCHEMA_META_TABLE: string =
   'CREATE TABLE IF NOT EXISTS schema_meta (key TEXT PRIMARY KEY NOT NULL, value TEXT NOT NULL)'
 const SQL_UPSERT_SCHEMA_VERSION: string =
-  'INSERT OR REPLACE INTO schema_meta (key, value) VALUES (\'schema_version\', \'25\')'
+  'INSERT OR REPLACE INTO schema_meta (key, value) VALUES (\'schema_version\', \'26\')'
 const SQL_CREATE_TAG_TRANSLATIONS_TABLE: string =
   'CREATE TABLE IF NOT EXISTS tag_translations (' +
     'namespace TEXT NOT NULL, ' +
@@ -76,6 +76,13 @@ const SQL_CREATE_COMIC_TRANSLATION_DOCUMENT_CACHE_SCOPE_INDEX: string =
 const SQL_CREATE_COMIC_TRANSLATION_DOCUMENT_CACHE_ACCESS_INDEX: string =
   'CREATE INDEX IF NOT EXISTS idx_comic_translation_document_cache_access ' +
   'ON comic_translation_document_cache (accessed_at DESC)'
+// Device-local only. Backups carry page identities, never image paths.
+const SQL_CREATE_PAGE_BOOKMARKS: string =
+  "CREATE TABLE IF NOT EXISTS reader_page_bookmarks (scope_key TEXT NOT NULL, gid TEXT NOT NULL, " +
+  "page_index INTEGER NOT NULL, page_key TEXT NOT NULL DEFAULT '', thumb_path TEXT NOT NULL DEFAULT '', " +
+  "updated_at INTEGER NOT NULL, deleted_at INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(scope_key, gid, page_index))"
+const SQL_CREATE_PAGE_BOOKMARKS_INDEX: string =
+  'CREATE INDEX IF NOT EXISTS idx_page_bookmarks_gallery ON reader_page_bookmarks (scope_key, gid, deleted_at, page_index)'
 // Future cloud-syncable durable user data table. Columns intentionally omit NOT NULL, matching the
 // HarmonyOS cloud-sync constraint used by V2Next synced tables.
 const SQL_CREATE_GALLERY_READ_PROGRESS_TABLE: string =
@@ -653,7 +660,7 @@ export class LocalDataStore {
 
   /** @throws Database errors abort schema initialization so the next open can retry. */
   private static async initializeSchema(store: relationalStore.RdbStore): Promise<void> {
-    // v25 adds the bounded, regenerable comic-translation document cache. Only a current, intact store may skip the
+    // v26 adds local page bookmarks. Only a current, intact store may skip the
     // cold-start DDL sweep; every earlier install runs this complete idempotent migration once.
     if (store.version === LOCAL_DATA_SCHEMA_VERSION &&
       store.rebuilt === relationalStore.RebuildType.NONE) {
@@ -674,6 +681,8 @@ export class LocalDataStore {
     await store.executeSql(SQL_CREATE_COMIC_TRANSLATION_DOCUMENT_CACHE_TABLE)
     await store.executeSql(SQL_CREATE_COMIC_TRANSLATION_DOCUMENT_CACHE_SCOPE_INDEX)
     await store.executeSql(SQL_CREATE_COMIC_TRANSLATION_DOCUMENT_CACHE_ACCESS_INDEX)
+    await store.executeSql(SQL_CREATE_PAGE_BOOKMARKS)
+    await store.executeSql(SQL_CREATE_PAGE_BOOKMARKS_INDEX)
     await store.executeSql(SQL_CREATE_GALLERY_READ_PROGRESS_TABLE)
     await LocalDataStore.migrateGalleryReadProgressColumnMode(store)
     await store.executeSql(SQL_CREATE_GALLERY_READ_PROGRESS_UPDATED_INDEX)

@@ -5,6 +5,7 @@
   "eh_page_cache": "kind cache_key payload cached_at expires_at accessed_at",
   "comment_translation_cache": "text_hash target_lang translated cached_at expires_at",
   "comic_translation_document_cache": "cache_key scope_key project_id page_index payload cached_at accessed_at",
+  "reader_page_bookmarks": "scope_key gid page_index page_key thumb_path updated_at deleted_at",
   "gallery_read_progress": "scope_key gid page_index column_mode updated_at deleted_at",
   "viewed_history": "scope_key gid token title title_jp thumb_url category uploader rating file_count viewed_at deleted_at post_time rating_fallback color_rating translated expunged",
   "local_favorites": "scope_key gid token url thumb_url thumb_url_l img_width img_height english_title japanese_title category uploader post_time file_count rating rating_fallback color_rating fav_note fav_title expunged last_view_time deleted_at",

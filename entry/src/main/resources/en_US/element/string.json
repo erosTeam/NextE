@@ -1461,6 +1461,50 @@
       "value": "Wait for the current image to load"
     },
     {
+      "name": "page_bookmarks",
+      "value": "Page bookmarks"
+    },
+    {
+      "name": "page_bookmark_action",
+      "value": "Page bookmark"
+    },
+    {
+      "name": "page_bookmark_add",
+      "value": "Bookmark this page"
+    },
+    {
+      "name": "page_bookmark_remove",
+      "value": "Remove bookmark"
+    },
+    {
+      "name": "page_bookmark_jump",
+      "value": "Go to page"
+    },
+    {
+      "name": "page_bookmark_empty",
+      "value": "No page bookmarks"
+    },
+    {
+      "name": "page_bookmark_selected",
+      "value": "%s selected"
+    },
+    {
+      "name": "page_bookmark_done",
+      "value": "Done"
+    },
+    {
+      "name": "page_bookmark_failed",
+      "value": "Could not update page bookmarks"
+    },
+    {
+      "name": "page_bookmark_left",
+      "value": "Left page"
+    },
+    {
+      "name": "page_bookmark_right",
+      "value": "Right page"
+    },
+    {
       "name": "reader_image_block_mark",
       "value": "Block current image"
     },
@@ -5723,6 +5767,74 @@
     {
       "name": "reader_display_paper_strength",
       "value": "Strength"
+    },
+    {
+      "name": "reader_presets",
+      "value": "Reading presets"
+    },
+    {
+      "name": "reader_preset_apply",
+      "value": "Apply preset"
+    },
+    {
+      "name": "reader_preset_save",
+      "value": "Save current layout as a new preset…"
+    },
+    {
+      "name": "reader_preset_none",
+      "value": "No presets"
+    },
+    {
+      "name": "reader_preset_new",
+      "value": "New reading preset"
+    },
+    {
+      "name": "reader_preset_name",
+      "value": "Preset name"
+    },
+    {
+      "name": "reader_preset_rename",
+      "value": "Rename preset"
+    },
+    {
+      "name": "reader_preset_delete",
+      "value": "Delete preset?"
+    },
+    {
+      "name": "reader_preset_delete_hint",
+      "value": "Books using this layout will keep their settings."
+    },
+    {
+      "name": "reader_preset_empty",
+      "value": "Open a book and go to Settings › Layout to save your first preset."
+    },
+    {
+      "name": "reader_preset_limit",
+      "value": "Use up to %s characters"
+    },
+    {
+      "name": "reader_preset_saved",
+      "value": "Preset saved"
+    },
+    {
+      "name": "reader_preset_applied",
+      "value": "Preset applied"
+    },
+    {
+      "name": "reader_preset_failed",
+      "value": "Couldn’t update presets"
+    },
+    {
+      "name": "reader_preset_width",
+      "value": "Width %s%"
+    },
+    {
+      "name": "reader_preset_gap",
+      "value": "Spacing %s"
+    },
+    {
+      "name": "reader_preset_trim",
+      "value": "Trim margins"
     },
     {
       "name": "reader_settings_tab_mode",

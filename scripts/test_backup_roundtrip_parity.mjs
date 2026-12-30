@@ -66,6 +66,14 @@ function seed(d, id) {
     const scoped = 'reader.gallery.v1.42.' + key
     d.prefs.set(scoped, parts.plaintext[scoped] = id === 1 ? 'compact' : 'wide')
   }
+  const preset = { id: 'preset-' + id, name: '布局 ' + id, sortOrder: 0, createdAt: id, updatedAt: id,
+    layout: { mode: 'vertical', doublePageEnabled: false, spreadLayoutMode: 'joined',
+      pageGapPaged: 'none', pageGapContinuous: 'wide', webtoonWidth: 80,
+      cropBordersPaged: true, cropBordersContinuous: false, cropStrengthPaged: 'strong', cropStrengthContinuous: 'standard' } }
+  const presetKey = 'reader.layoutPresets.v1'
+  d.prefs.set(presetKey, parts.plaintext[presetKey] = 1)
+  const presetRow = presetKey + '.' + preset.id
+  d.prefs.set(presetRow, parts.plaintext[presetRow] = JSON.stringify(preset))
   const cache = keys.FAVORITES_FAVCATS + '.' + id
   d.prefs.set(cache, parts.excluded[cache] = String(id))
   // Populate every persistent column independently of the backup reader and writer.
@@ -85,6 +93,10 @@ function seed(d, id) {
       row[name] = fixed[name] ?? (type === 'TEXT' ? id + '-' + name :
         /enabled|filter|hidden|expunged|regex|require_torrent/.test(name) ? id % 2 : 1000 * id + cid)
     }
+    if (table === 'reader_page_bookmarks') {
+      row.page_key = row.gid + ':' + (row.page_index + 1)
+      row.thumb_path = d.bookmarkImageName(row.gid, row.page_index)
+    }
     d.store.batchInsert(table, [row])
     if (table === 'search_history') {
       d.store.batchInsert(table, [{ ...row, query_text: id + '-second', position_index: 1 }])
@@ -97,7 +109,9 @@ function snapshot(d) {
   // A physical rollback can allocate different implicit SQLite rowids. Search order is persisted
   // in position_index, which must still match along with every tombstone and clock.
   return Object.fromEntries(tables.map(t => {
-    const order = t === 'search_history' ? 'position_index, query_text' : 'rowid'
+    // A restored tombstone and an active row can exchange implicit rowids. Compare by the declared PK.
+    const order = t === 'reader_page_bookmarks' ? 'scope_key, gid, page_index' :
+      t === 'search_history' ? 'position_index, query_text' : 'rowid'
     return [t, d.db.prepare('SELECT * FROM ' + t + ' ORDER BY ' + order).all()]
   }))
 }
@@ -117,6 +131,10 @@ assert.ok(parsed.ok, parsed.code)
 const envelope = parsed.envelope
 checkNoOAuth(encrypted)
 checkNoOAuth(JSON.stringify(envelope))
+const portableMark = original.reader_page_bookmarks[0]
+assert.deepEqual(envelope.data.localData.pageBookmarks, [{ gid: portableMark.gid,
+  pageIndex: portableMark.page_index, pageKey: portableMark.page_key, updatedAt: portableMark.updated_at }])
+assert.ok(!JSON.stringify(envelope).includes(portableMark.thumb_path))
 equalMap(envelope.data.preferences, expected.plaintext, 'preferences')
 equalMap(envelope.data.secrets, expected['encrypted-only'], 'secrets')
 
@@ -156,7 +174,7 @@ function checkRows(d, before) {
           assert.equal(row[col], before[table][0].updated_at, where)
         } else if (['updated_at', 'last_edit_time', 'viewed_at', 'last_view_time'].includes(col)) {
           assert.ok(row[col] >= value && row[col] > (before[table][0]?.[col] ?? 0), where)
-        } else if (col === 'preview_path') {
+        } else if (col === 'preview_path' || col === 'thumb_path') {
           assert.ok(!row[col], where)
         } else {
           assert.equal(row[col], value, where)
@@ -181,6 +199,7 @@ for (const targetId of [0, 2]) {
 
 const plain = await service.serializeBackup({}, meta, { includeSecrets: false, password: '' })
 checkNoOAuth(plain)
+assert.ok(!plain.includes(portableMark.thumb_path) && !plain.includes('thumb_path') && !plain.includes('thumbPath'))
 const preview = await service.parseAndPreview(plain)
 assert.ok(preview.ok)
 assert.ok(!('secrets' in preview.envelope.data))
@@ -210,12 +229,38 @@ Object.assign(foreign.data.secrets, localLogins)
 await restore(local, await source.BackupChecksum.signEnvelope(foreign))
 console.log('B2 plaintext isolation passed')
 
+// A complete encrypted legacy import must not erase locally created templates.
+const legacy = structuredClone(envelope)
+const presetKey = 'reader.layoutPresets.v1'
+delete legacy.data.preferences[presetKey]
+delete legacy.data.preferences[presetKey + '.preset-1']
+legacy.counts.preferences -= 2
+await local.ReaderLayoutPresets.rename({}, 'preset-1', '本机')
+await restore(local, await source.BackupChecksum.signEnvelope(legacy))
+assert.equal((await local.ReaderLayoutPresets.list({}))[0].name, '本机')
+const corrupt = structuredClone(envelope)
+corrupt.data.preferences[presetKey + '.preset-1'] = '{}'
+assert.equal((await local.BackupService.restoreBackup({}, await source.BackupChecksum.signEnvelope(corrupt))).ok, false)
+assert.equal((await local.ReaderLayoutPresets.list({}))[0].name, '本机')
+const empty = structuredClone(legacy)
+empty.data.preferences[presetKey] = 0
+empty.counts.preferences++
+await restore(local, await source.BackupChecksum.signEnvelope(empty))
+assert.deepEqual(await local.ReaderLayoutPresets.list({}), [])
+const older = structuredClone(preview.envelope)
+delete older.data.localData.pageBookmarks
+delete older.counts.localData.pageBookmarks
+const retained = snapshot(local).reader_page_bookmarks
+await restore(local, await source.BackupChecksum.signEnvelope(older))
+assert.deepEqual(snapshot(local).reader_page_bookmarks, retained, 'Pre-v26 restore must preserve bookmarks')
+
 for (const [fault, section, phase] of [
   ['preferences', 'preferences', 'write'], ['localData', 'localData', 'write'],
   ['secrets', 'secrets', 'write'], ['webdav', 'secrets', 'webdav'], ['reapply', 'secrets', 'reapply'],
 ]) {
   const d = await device(true)
   seed(d, 4)
+  d.store.batchInsert('reader_page_bookmarks', [{ ...portableMark, deleted_at: 987654321, thumb_path: '' }])
   d.store.batchInsert('search_history', Array.from({ length: 129 }, (_, i) => ({
     scope_key: 'global', query_text: 'obsolete-' + i, position_index: i + 2, updated_at: i, deleted_at: 9999 + i,
   })))

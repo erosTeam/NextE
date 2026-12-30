@@ -1,7 +1,9 @@
+import { ReaderLayoutPresets } from '../settings/ReaderLayoutPresets'
 import { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
 import { BackupChecksum } from './BackupChecksum'
 import { BackupCrypto, BackupSealResult } from './BackupCrypto'
+import { PageBookmarkRepository } from '../storage/PageBookmarkRepository'
 import { BackupLocalDataAdapter, BackupLocalRollback } from './BackupLocalDataAdapter'
 import { BackupPreferencesAdapter } from './BackupPreferencesAdapter'
 import { HuaweiCloudSyncService } from '../sync/HuaweiCloudSyncService'
@@ -83,6 +85,7 @@ export class BackupService {
       counts: {
         preferences: BackupPreferencesAdapter.count(prefs),
         localData: {
+          pageBookmarks: localData.pageBookmarks?.length ?? 0,
           readProgress: localData.readProgress.length,
           viewedHistory: localData.viewedHistory.length,
           localFavorites: localData.localFavorites.length,
@@ -283,6 +286,11 @@ export class BackupService {
     // Local-data restore methods request provider-neutral sync after durable writes. Suppress and
     // cancel automatic provider work before even taking rollback snapshots, so a pre-existing timer
     // cannot start while the backup transaction is preparing or replacing credential state.
+    if (!await PageBookmarkRepository.beginRestore()) {
+      return { ok: false, restoredSections: [], failedSections: ['localData'], message: 'snapshot' }
+    }
+    await ReaderLayoutPresets.beginRestore()
+    let committed: boolean = false
     SyncScheduler.suspendAutomaticSync()
     let suspended: boolean = false
     let failedSection: BackupSectionName = 'localData'
@@ -366,6 +374,7 @@ export class BackupService {
           message: message,
         }
       }
+      committed = true
       return {
         ok: true,
         restoredSections: envelope.sections,
@@ -380,6 +389,8 @@ export class BackupService {
           await HuaweiCloudSyncService.resumeAutomaticSync(context)
         }
       } finally {
+        ReaderLayoutPresets.endRestore()
+        PageBookmarkRepository.endRestore(context, committed)
         SyncScheduler.resumeAutomaticSync()
       }
     }

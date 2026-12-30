@@ -1,3 +1,4 @@
+import { ReaderLayoutPresets, READER_PRESETS_KEY } from '../settings/ReaderLayoutPresets'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { StorageKeys } from '../constants/StorageKeys'
@@ -191,11 +192,15 @@ export class BackupPreferencesAdapter {
       context,
       StorageKeys.STORE_SETTINGS,
     )
+    // Treat the preset list as one setting even in a partial import. Legacy snapshots omit it.
+    const hasPresets = !allowSecret && map[READER_PRESETS_KEY] !== undefined
+    if (!allowSecret) ReaderLayoutPresets.decode(map)
     // Full encrypted snapshots replace portable keys, including old account-specific entries.
     // Partial backups merge as before. WebDAV always goes through the all-or-nothing group below.
-    if (fullSnapshot) {
+    if (fullSnapshot || hasPresets) {
       const existing: string[] = Object.keys(store.getAllSync())
       for (const key of existing) {
+        if (ReaderLayoutPresets.isPresetKey(key) ? !hasPresets : !fullSnapshot) continue
         if (!BackupSecretDenylist.isWebDavCredentialKey(key) &&
           BackupPreferencesAdapter.acceptsKey(key, allowSecret) && map[key] === undefined) {
           store.deleteSync(key)

@@ -1,3 +1,4 @@
+import { ReaderLayoutPresets, commitReaderValues } from './ReaderLayoutPresets'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { StorageKeys } from '../constants/StorageKeys'
@@ -43,13 +44,13 @@ export class ReaderGallerySettings {
   }
 
   async reset(context: common.UIAbilityContext): Promise<void> {
-    await this.display.finishWrites()
-    const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
-    for (const key of Object.keys(store.getAllSync())) {
-      if (key.startsWith(this.prefix)) store.deleteSync(key)
-    }
-    store.flushSync()
-    this.hasOverrides = false
+    await ReaderLayoutPresets.ordered(async (): Promise<void> => {
+      await this.display.finishWrites()
+      const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
+      const keys = Object.keys(store.getAllSync()).filter((key: string): boolean => key.startsWith(this.prefix))
+      commitReaderValues(store, {}, keys)
+      this.hasOverrides = false
+    })
   }
 
   async loadFavorites(context: common.UIAbilityContext): Promise<void> {

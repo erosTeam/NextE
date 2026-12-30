@@ -1,3 +1,4 @@
+import { PageBookmark, PageBookmarkChanges, pageBookmarkChanges, PageBookmarkRepository, PageBookmarkGallery } from 'shared'
 import { GalleryActionStripRail } from '../components/GalleryActionRail'
 import { GalleryDetailActionRail } from '../components/GalleryCenteredActionRail'
 import { appMenuOptions, ReaderTrialEntryRelay } from 'shared'
@@ -268,6 +269,7 @@ class GalleryTitleTranslationState {
 
 const DETAIL_SHEET_REMOTE_FAVORITE: string = 'remoteFavorite'
 const DETAIL_SHEET_FULL_TITLE: string = 'fullTitle'
+const DETAIL_SHEET_BOOKMARKS: string = 'pageBookmarks'
 const DETAIL_SHEET_TORRENTS: string = 'torrents'
 const DETAIL_SHEET_ARCHIVER: string = 'archiver'
 const DETAIL_SHEET_DOWNLOAD_UPGRADE: string = 'downloadUpgrade'
@@ -350,6 +352,9 @@ export struct GalleryDetailPage {
   @Local private readerTransition: ReaderThumbnailTransitionState = connectReaderThumbnailTransition();
   @Local themeDisplay: ThemeDisplayState = connectThemeDisplay();
   private followTouchState: ActionFollowTouchState = ActionFollowTouchTracker.initialState();
+  @Local private pageBookmarks: PageBookmark[] = []
+  @Local private bookmarkChanges: PageBookmarkChanges = pageBookmarkChanges
+  private pendingBookmark: PageBookmark | null = null
   @Local detailSheetShown: boolean = false;
   @Local detailSheetKind: string = '';
   @Local titleTranslation: GalleryTitleTranslationState = new GalleryTitleTranslationState();
@@ -722,6 +727,20 @@ export struct GalleryDetailPage {
       this.superResolutionPrepareTimer = -1
       ReaderSuperResolutionService.prepareSelectedModel(this.ctx())
     }, 600)
+  }
+
+  @Monitor('bookmarkChanges.revision')
+  private async refreshPageBookmarks(): Promise<void> {
+    if (this.detailDisposed || this.bookmarkChanges.restoring) return
+    const gid = this.params.gid
+    const revision = this.bookmarkChanges.revision
+    try {
+      const rows = await PageBookmarkRepository.list(this.ctx(), gid)
+      if (!this.detailDisposed && gid === this.params.gid && revision === this.bookmarkChanges.revision &&
+        !this.bookmarkChanges.restoring) this.pageBookmarks = rows
+    } catch (_) {
+      DiagnosticLogger.warn('gallery', 'page_bookmarks_unavailable', 'local read failed')
+    }
   }
 
   aboutToAppear(): void {
@@ -1536,6 +1555,11 @@ export struct GalleryDetailPage {
       onDisappear: () => {
         if (this.detailSheetKind === kind) {
           this.closeDetailSheet()
+          if (kind === DETAIL_SHEET_BOOKMARKS) {
+            const mark = this.pendingBookmark
+            this.pendingBookmark = null
+            if (mark && !this.detailDisposed && mark.gid === this.params.gid) this.openReader(mark.pageIndex)
+          }
         }
       },
     })
@@ -2822,7 +2846,17 @@ export struct GalleryDetailPage {
 
   @Builder
   private DetailSheet() {
-    if (this.detailSheetKind === DETAIL_SHEET_REMOTE_FAVORITE) {
+    if (this.detailSheetKind === DETAIL_SHEET_BOOKMARKS) {
+      PageBookmarkGallery({
+        marks: this.pageBookmarks,
+        close: (): void => { this.closeDetailSheet() },
+        openPage: (mark: PageBookmark): void => {
+          if (mark.gid !== this.params.gid || this.bookmarkChanges.restoring) return
+          this.pendingBookmark = mark
+          this.closeDetailSheet()
+        },
+      })
+    } else if (this.detailSheetKind === DETAIL_SHEET_REMOTE_FAVORITE) {
       this.RemoteFavoriteSheet()
     } else if (this.detailSheetKind === DETAIL_SHEET_FULL_TITLE) {
       this.FullTitleSheet()
@@ -3582,6 +3616,8 @@ export struct GalleryDetailPage {
       const p = context.pathInfo.param as GalleryDetailParams
       if (p !== undefined && p.gid.length > 0) {
         this.params = p
+        // The route supplies gid here, after the component's initial default parameters.
+        void this.refreshPageBookmarks()
         this.resetTitleTranslations()
         this.vm.setContext(this.ctx())
         const seed: EhGallery = p.seed !== undefined && p.seed.gid === p.gid
@@ -3748,6 +3784,12 @@ export struct GalleryDetailPage {
       surfaceColor: $r('app.color.gallery_detail_card_background'),
     }) {
       GalleryActionStripRail() {
+        // Keep the native sheet anchor alive until the empty state has been dismissed.
+        if (this.pageBookmarks.length > 0 || this.isDetailSheetActive(DETAIL_SHEET_BOOKMARKS)) {
+          this.DetailSheetActionChip($r('sys.symbol.bookmark'),
+            AppStrings.get('page_bookmarks') + ' (' + this.pageBookmarks.length + ')', true,
+            DETAIL_SHEET_BOOKMARKS, (): void => { this.openDetailSheet(DETAIL_SHEET_BOOKMARKS) })
+        }
         this.DetailActionChip($r('sys.symbol.magnifyingglass'), $r('app.string.detail_similar'), true, () => {
           this.openSimilar()
         })

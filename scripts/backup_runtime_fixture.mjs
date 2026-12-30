@@ -84,7 +84,7 @@ export async function device(withLegacyFavorites = false) {
     flushSync() {},
   }
   const modules = {
-    util, cryptoFramework,
+    util, cryptoFramework, fs: {},
     preferences: { getPreferences: () => settings },
     relationalStore: { getRdbStore: () => store, SecurityLevel: { S3: 3 }, RebuildType: { NONE: 0 } },
     DiagnosticLogger: { error() {}, warn() {}, info() {} },
@@ -94,7 +94,8 @@ export async function device(withLegacyFavorites = false) {
     publishImageBlockRulesChanged() {},
   }
   function load(path) { Object.assign(modules, loadShared(path, modules)) }
-  for (const path of ['constants/StorageKeys', 'storage/LocalDataStore', 'state/GalleryReadProgressState',
+  for (const path of ['constants/StorageKeys', 'storage/LocalDataStore',
+    'settings/ReaderLayoutPresets', 'storage/PageBookmarkFiles', 'storage/PageBookmarkRepository', 'state/GalleryReadProgressState',
     'state/LocalBlockState', 'model/EhGallery', 'model/ViewedGallery', 'model/CustomProfile',
     'model/ImageBlockRule', 'settings/CustomProfileNames', 'services/PHashService']) load(path)
   await modules.LocalDataStore.open({})
