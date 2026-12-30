@@ -119,11 +119,13 @@ export class LocalBlockSettings {
       a.enableRegex === b.enableRegex
   }
 
-  static async restore(context: common.UIAbilityContext): Promise<void> {
+  static async restore(context: common.UIAbilityContext,
+    strict: boolean = false, rollback: boolean = false): Promise<void> {
     try {
-      await LocalBlockSettings.migrateLegacyPreferences(context)
+      if (!rollback) await LocalBlockSettings.migrateLegacyPreferences(context)
       await LocalBlockSettings.refreshFromStorage(context)
     } catch (error) {
+      if (strict) throw new Error('local settings reload failed')
       DiagnosticLogger.warn('settings', 'local_block_restore_failed', (error as Error).message)
       LocalBlockSettings.apply(new LocalBlockSettingsSnapshot())
     }

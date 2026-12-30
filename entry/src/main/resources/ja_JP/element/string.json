@@ -2169,6 +2169,42 @@
       "value": "エクスポート時のパスワードを入力してください。"
     },
     {
+      "name": "backup_failure_title",
+      "value": "復元に失敗しました"
+    },
+    {
+      "name": "backup_failure_plaintext",
+      "value": "暗号化されていないバックアップに認証情報が含まれています。データは変更されていません。"
+    },
+    {
+      "name": "backup_failure_sync",
+      "value": "同期を一時停止できませんでした。データは変更されていません。"
+    },
+    {
+      "name": "backup_failure_snapshot",
+      "value": "復元前のデータを保存できませんでした。"
+    },
+    {
+      "name": "backup_failure_webdav",
+      "value": "WebDAV の認証情報を保存できませんでした。"
+    },
+    {
+      "name": "backup_failure_reapply",
+      "value": "復元した設定を適用できませんでした。"
+    },
+    {
+      "name": "backup_failure_write",
+      "value": "バックアップのデータを書き込めませんでした。"
+    },
+    {
+      "name": "backup_failure_rollback",
+      "value": "一部のデータを元に戻せませんでした。同期する前に端末のデータを確認してください。"
+    },
+    {
+      "name": "backup_failure_reverted",
+      "value": "復元前のデータに戻しました。"
+    },
+    {
       "name": "backup_restore_confirm_title",
       "value": "設定を復元しますか？"
     },

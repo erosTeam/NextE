@@ -6,6 +6,7 @@ import {
   BackupAppMetadata,
   BackupParseResult,
   BackupPreview,
+  BackupRestoreResult,
   BackupService,
   CacheStat,
   ComicTranslationRuntimeService,
@@ -423,7 +424,11 @@ export struct CacheSettingsPage {
           return
         }
         if (!result.ok || result.envelope === undefined) {
-          this.toast(this.importFailureText(result))
+          if (result.code === 'plaintext_secret') {
+            this.showRestoreFailure({ ok: false, restoredSections: [], failedSections: ['secrets'], message: result.code })
+          } else {
+            this.toast(this.importFailureText(result))
+          }
           return
         }
         this.confirmRestore(result)
@@ -483,6 +488,53 @@ export struct CacheSettingsPage {
     }
   }
 
+  private showRestoreFailure(result: BackupRestoreResult): void {
+    const lines: string[] = []
+    for (const section of result.failedSections) {
+      if (section === 'preferences') {
+        lines.push(AppStrings.get('backup_restore_preview_preferences'))
+      } else if (section === 'localData') {
+        lines.push(AppStrings.get('backup_restore_preview_local_data'))
+      } else if (section === 'secrets') {
+        lines.push(AppStrings.get('backup_restore_preview_secrets'))
+      }
+    }
+    // Only translated, allowlisted messages reach the dialog. Never interpolate file or error text.
+    const phase: string = result.message.split('_rollback_failed')[0]
+    switch (phase) {
+      case 'plaintext_secret':
+        lines.push(AppStrings.get('backup_failure_plaintext'))
+        break
+      case 'sync':
+        lines.push(AppStrings.get('backup_failure_sync'))
+        break
+      case 'snapshot':
+        lines.push(AppStrings.get('backup_failure_snapshot'))
+        break
+      case 'webdav':
+        lines.push(AppStrings.get('backup_failure_webdav'))
+        break
+      case 'reapply':
+        lines.push(AppStrings.get('backup_failure_reapply'))
+        break
+      case 'write':
+        lines.push(AppStrings.get('backup_failure_write'))
+        break
+      default:
+        lines.push(AppStrings.get('backup_import_invalid'))
+    }
+    if (result.message.endsWith('_rollback_failed')) {
+      lines.push(AppStrings.get('backup_failure_rollback'))
+    } else if (phase === 'write' || phase === 'webdav' || phase === 'reapply') {
+      lines.push(AppStrings.get('backup_failure_reverted'))
+    }
+    this.getUIContext().showAlertDialog({
+      title: $r('app.string.backup_failure_title'),
+      message: lines.join('\n'),
+      confirm: { value: $r('app.string.common_ok'), action: () => {} },
+    })
+  }
+
   // Restore overwrites the current settings, so confirm first.
   private confirmRestore(result: BackupParseResult): void {
     const envelope = result.envelope
@@ -499,11 +551,15 @@ export struct CacheSettingsPage {
         action: () => {
           this.busy = true
           BackupFilePickerCoordinator.restoreSelected(this.ctx(), envelope)
-            .then(() => {
-              this.toast($r('app.string.backup_import_done'))
+            .then((restore: BackupRestoreResult) => {
+              if (restore.ok) {
+                this.toast($r('app.string.backup_import_done'))
+              } else {
+                this.showRestoreFailure(restore)
+              }
             })
             .catch(() => {
-              this.toast($r('app.string.backup_import_invalid'))
+              this.showRestoreFailure({ ok: false, restoredSections: [], failedSections: [], message: '' })
             })
             .finally(() => {
               this.busy = false

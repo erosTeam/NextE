@@ -5,7 +5,10 @@
 ## 依赖与构建
 
 - 新 worktree 或缺少 `oh_modules`、依赖清单变化后先运行 `ohpm install --all`。
-- macOS 使用项目脚本安装本地签名配置并构建：
+- 单任务默认在主仓原位增量构建一次，复用 `.hvigor`、daemon 和既有本地签名。无并发冲突时不要新建
+  隔离 worktree 全量重编。禁止无理由 `clean`、`--no-daemon` 或重编未改基线。排查已定位的缓存污染、
+  构建进程故障或下文 API 兼容门禁明确要求非缓存日志时，记录原因并只采取必要措施。
+- macOS 使用项目脚本，已有签名配置时跳过 setup。签名 Release 验证给构建脚本传 `release`：
 
   ```bash
   bash scripts/setup-local-build-profile.sh

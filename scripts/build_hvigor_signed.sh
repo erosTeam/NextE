@@ -125,4 +125,4 @@ case "$build_mode" in
     ;;
 esac
 
-hvigorw assembleHap --mode module -p product="$product" -p buildMode="$build_mode" --no-daemon
+hvigorw assembleHap --mode module -p product="$product" -p buildMode="$build_mode"

@@ -157,14 +157,8 @@ ok('encrypted import validates byte size and fixed cipher metadata before decryp
     /private static isTooLarge\(raw: string\): boolean/.test(svc))
 ok('checksum is verified on parse',
   /BackupChecksum\.verifyEnvelope\(envelope\)/.test(svc) && /code: 'bad_checksum'/.test(svc))
-ok('restore snapshots durable stores and rolls back on section failure',
-  /const rollbackPreferences: SettingsMap = await BackupPreferencesAdapter\.exportPreferences\(context\)/.test(svc) &&
-    /const rollbackLocalData: BackupLocalDataSection = await BackupLocalDataAdapter\.exportSection\(context\)/.test(svc) &&
-    /const rollbackSecrets: SettingsMap = await BackupPreferencesAdapter\.exportSecrets\(context\)/.test(svc) &&
-    /await BackupPreferencesAdapter\.replace\(context, rollbackPreferences, false\)/.test(svc) &&
-    /await BackupLocalDataAdapter\.restoreSection\(context, rollbackLocalData\)/.test(svc) &&
-    /await BackupPreferencesAdapter\.replace\(context, rollbackSecrets, true\)/.test(svc) &&
-    /failedSections: \[failedSection\]/.test(svc))
+// B3 in test_backup_roundtrip_parity.mjs compares physical rows and preferences after each fault.
+// Replaying a portable export here rewrote LWW clocks and tombstones even on a failed restore.
 ok('backup restore suppresses native Huawei sync and all scheduled provider sync atomically',
   /import \{ SyncScheduler \} from '\.\.\/sync\/SyncScheduler'/.test(svc) &&
     /HuaweiCloudSyncService\.suspendAutomaticSync\(context\)[\s\S]*BackupPreferencesAdapter\.restoreWebDavCredentialGroup\([\s\S]*HuaweiCloudSyncService\.resumeAutomaticSync\(context\)/.test(svc) &&

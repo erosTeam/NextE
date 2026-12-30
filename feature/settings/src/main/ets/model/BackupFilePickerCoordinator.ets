@@ -7,6 +7,7 @@ import {
   BackupEnvelopeV1,
   BackupExportOptions,
   BackupParseResult,
+  BackupRestoreResult,
   BACKUP_FILE_SUFFIX,
   MAX_BACKUP_BYTES,
 } from 'shared'
@@ -56,11 +57,8 @@ export class BackupFilePickerCoordinator {
   static async restoreSelected(
     context: common.UIAbilityContext,
     envelope: BackupEnvelopeV1,
-  ): Promise<void> {
-    const result = await BackupService.restoreBackup(context, envelope)
-    if (!result.ok) {
-      throw new Error(result.message)
-    }
+  ): Promise<BackupRestoreResult> {
+    return BackupService.restoreBackup(context, envelope)
   }
 
   private static writeText(uri: string, raw: string): void {

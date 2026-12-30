@@ -37,11 +37,19 @@ export class LocalFavSettings {
   private static rdbWriteTail: Promise<void> = Promise.resolve()
   private static mutationRevision: number = 0
 
-  static async restore(context: common.UIAbilityContext): Promise<void> {
+  static async restore(context: common.UIAbilityContext,
+    strict: boolean = false, rollback: boolean = false): Promise<void> {
     try {
-      await LocalFavSettings.migrateLegacyPreferences(context)
+      if (rollback) {
+        // The physical rollback supersedes the failed write. Advance the rejected queue tail
+        // before reading it again, while preserving the order of any intervening work.
+        await LocalFavSettings.enqueueRdbWrite((): Promise<void> => Promise.resolve())
+      } else {
+        await LocalFavSettings.migrateLegacyPreferences(context)
+      }
       await LocalFavSettings.refreshFromStorage(context)
     } catch (error) {
+      if (strict) throw new Error('local settings reload failed')
       DiagnosticLogger.warn('settings', 'localfav_restore_failed', (error as Error).message)
     }
   }

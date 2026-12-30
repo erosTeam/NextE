@@ -2169,6 +2169,42 @@
       "value": "请输入导出时设置的密码"
     },
     {
+      "name": "backup_failure_title",
+      "value": "恢复失败"
+    },
+    {
+      "name": "backup_failure_plaintext",
+      "value": "明文备份包含凭据，已拒绝导入。未更改本机数据。"
+    },
+    {
+      "name": "backup_failure_sync",
+      "value": "无法暂停同步，未更改本机数据。"
+    },
+    {
+      "name": "backup_failure_snapshot",
+      "value": "无法在恢复前保存本机数据。"
+    },
+    {
+      "name": "backup_failure_webdav",
+      "value": "无法保存 WebDAV 凭据。"
+    },
+    {
+      "name": "backup_failure_reapply",
+      "value": "无法应用恢复后的设置。"
+    },
+    {
+      "name": "backup_failure_write",
+      "value": "无法写入备份数据。"
+    },
+    {
+      "name": "backup_failure_rollback",
+      "value": "未能完整回滚，请在同步前检查本机数据。"
+    },
+    {
+      "name": "backup_failure_reverted",
+      "value": "已还原恢复前的数据。"
+    },
+    {
       "name": "backup_restore_confirm_title",
       "value": "恢复设置?"
     },

@@ -1,3 +1,5 @@
+import { relationalStore } from '@kit.ArkData'
+import { LocalDataStore } from '../storage/LocalDataStore'
 import { common } from '@kit.AbilityKit'
 import { ReadProgressEntry } from '../state/GalleryReadProgressState'
 import { GalleryReadProgressSettings } from '../settings/GalleryReadProgressSettings'
@@ -28,6 +30,63 @@ import {
   BackupReadProgressEntry,
   BackupViewedHistoryEntry,
 } from './BackupTypes'
+
+// Private to this device and restore attempt. A portable backup omits tombstones and preview
+// paths, and restoring it advances sync clocks. It cannot undo a partially applied restore.
+export class BackupLocalRollback {
+  private readonly tables: string[] = [
+    'gallery_read_progress', 'viewed_history', 'local_favorites', 'search_history',
+    'local_block_settings', 'local_block_rules', 'image_block_user_rules',
+    'custom_profiles', 'custom_profile_selection',
+  ]
+  private readonly rows: relationalStore.ValuesBucket[][] = []
+
+  async capture(context: common.UIAbilityContext): Promise<void> {
+    await GalleryReadProgressSettings.flushForSync(context)
+    await ViewedHistorySettings.flushForSync(context)
+    await LocalFavSettings.flushForSync(context)
+    await SearchHistorySettings.flushForSync(context)
+    await LocalBlockSettings.flushForSync(context)
+    await CustomProfilesSettings.flushForSync(context, false)
+    const store = await LocalDataStore.open(context)
+    for (const table of this.tables) {
+      const rows: relationalStore.ValuesBucket[] = []
+      await LocalDataStore.readQuery<void>(store, `SELECT * FROM ${table} WHERE scope_key = ?`, ['global'],
+        (cursor: relationalStore.ResultSet): void => {
+          while (cursor.goToNextRow()) {
+            rows.push(cursor.getRow())
+          }
+          if (rows.length !== cursor.rowCount) {
+            throw new Error('incomplete local snapshot')
+          }
+        })
+      this.rows.push(rows)
+    }
+  }
+
+  async restore(context: common.UIAbilityContext): Promise<void> {
+    const store = await LocalDataStore.open(context)
+    store.beginTransaction()
+    try {
+      for (let i: number = 0; i < this.tables.length; i++) {
+        const table: string = this.tables[i]
+        const rows = this.rows[i]
+        await store.executeSql(`DELETE FROM ${table} WHERE scope_key = ?`, ['global'])
+        for (let offset: number = 0; offset < rows.length; offset += 128) {
+          const batch = rows.slice(offset, offset + 128)
+          if (await store.batchInsert(table, batch) !== batch.length) {
+            throw new Error('incomplete local rollback')
+          }
+        }
+      }
+      store.commit()
+    } catch (error) {
+      store.rollBack()
+      throw error as Error
+    }
+    publishImageBlockRulesChanged('backup-rollback')
+  }
+}
 
 export class BackupLocalDataAdapter {
   static async exportSection(context: common.UIAbilityContext): Promise<BackupLocalDataSection> {

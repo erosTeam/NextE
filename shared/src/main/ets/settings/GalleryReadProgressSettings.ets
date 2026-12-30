@@ -34,12 +34,16 @@ export class GalleryReadProgressSettings {
   private static immediatePersistRequested: boolean = false
   private static immediatePersistLoop: Promise<void> | null = null
 
-  static async restore(context: common.UIAbilityContext): Promise<void> {
+  static async restore(context: common.UIAbilityContext,
+    strict: boolean = false, rollback: boolean = false): Promise<void> {
     const state = connectGalleryReadProgress()
     const revision: number = state.revision
     state.restoreResult = 'pending'
     try {
-      const migrated: boolean = await GalleryReadProgressSettings.migrateLegacyPreferences(context)
+      if (rollback) {
+        await GalleryReadProgressSettings.enqueueRdbWrite((): Promise<void> => Promise.resolve())
+      }
+      const migrated: boolean = rollback || await GalleryReadProgressSettings.migrateLegacyPreferences(context)
       const entries: ReadProgressEntry[] = await ReadProgressRepository.load(context)
       // A reader mutation while hydration was awaiting RDB is newer than this load. Do not replace
       // it with the stale snapshot; the pending persistence path will carry it to disk.
@@ -51,6 +55,7 @@ export class GalleryReadProgressSettings {
         state.restoreResult = 'superseded'
       }
     } catch (error) {
+      if (strict) throw new Error('local settings reload failed')
       state.restoreResult = 'failed'
       DiagnosticLogger.warn('settings', 'readprogress_restore_failed', (error as Error).message)
     }

@@ -16,10 +16,17 @@ export class SearchHistorySettings {
   private static rdbWriteTail: Promise<void> = Promise.resolve()
   private static mutationRevision: number = 0
 
-  static async restore(context: common.UIAbilityContext): Promise<void> {
+  static async restore(context: common.UIAbilityContext,
+    strict: boolean = false, rollback: boolean = false): Promise<void> {
     if (TestLayoutIsolation.catalogEnabled()) return
     try {
-      await SearchHistorySettings.migrateLegacyPreferences(context)
+      if (rollback) {
+        // The physical rollback supersedes the failed write. Advance the rejected queue tail
+        // before reading it again, while preserving the order of any intervening work.
+        await SearchHistorySettings.enqueueRdbWrite((): Promise<void> => Promise.resolve())
+      } else {
+        await SearchHistorySettings.migrateLegacyPreferences(context)
+      }
       await SearchHistorySettings.refreshFromStorage(context)
       const store: preferences.Preferences = await preferences.getPreferences(
         context,
@@ -30,6 +37,7 @@ export class SearchHistorySettings {
         true,
       ) as boolean
     } catch (error) {
+      if (strict) throw new Error('local settings reload failed')
       DiagnosticLogger.warn('settings', 'searchhistory_restore_failed', (error as Error).message)
     }
   }

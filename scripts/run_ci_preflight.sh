@@ -7,6 +7,7 @@ run_module() {
 
 run_i18n() {
   python3 scripts/check_i18n_duplicates.py
+  node scripts/test_app_date_time.mjs
 }
 
 run_v2() {
@@ -23,6 +24,8 @@ run_severe() {
   node scripts/test_cookie_import_contract.mjs
   node scripts/test_remote_write_retry_contract.mjs
   node scripts/test_persistence_inventory_contract.mjs
+  node scripts/test_settings_backup_contract.mjs
+  node scripts/test_backup_roundtrip_parity.mjs
   node scripts/test_public_clipboard_build_contract.mjs
   node scripts/test_local_only_incident_boundary_contract.mjs
   node scripts/test_shared_reader_reverse_contract.mjs

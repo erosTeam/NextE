@@ -1,9 +1,8 @@
 import { batteryInfo, commonEventManager } from '@kit.BasicServicesKit'
 import { display, RectShape } from '@kit.ArkUI'
-import { i18n } from '@kit.LocalizationKit'
 import { ReaderStatusText, READER_PERSISTENT_STATUS_BOTTOM_MARGIN_VP, READER_STATUS_INK,
   READER_STATUS_OUTLINE } from '@reader-kit/ui'
-import { bottomRightCornerClearance, connectLayoutSafeArea, LayoutSafeAreaState, screenCornerRadii } from 'shared'
+import { appTime, bottomRightCornerClearance, connectLayoutSafeArea, LayoutSafeAreaState, screenCornerRadii } from 'shared'
 
 // The centered status and corner labels share the same text size and center line.
 export const NextEReaderStatusFontSize = 12
@@ -171,9 +170,7 @@ export struct ReaderCornerIndicators {
     clearTimeout(this.timer)
     if (!this.showClock) return
     const now = new Date()
-    this.timeText = new Intl.DateTimeFormat(undefined, {
-      hour: '2-digit', minute: '2-digit', hour12: !i18n.System.is24HourClock(),
-    }).format(now)
+    this.timeText = appTime(now.getTime())
     this.timer = setTimeout((): void => { this.refreshClock() }, MINUTE_MS - now.getTime() % MINUTE_MS)
   }
 

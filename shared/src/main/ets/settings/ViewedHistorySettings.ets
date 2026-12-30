@@ -22,11 +22,19 @@ export class ViewedHistorySettings {
   // Also protects a one-time legacy migration from racing a local RDB mutation.
   private static mutationRevision: number = 0
 
-  static async restore(context: common.UIAbilityContext): Promise<void> {
+  static async restore(context: common.UIAbilityContext,
+    strict: boolean = false, rollback: boolean = false): Promise<void> {
     try {
-      await ViewedHistorySettings.migrateLegacyPreferences(context)
+      if (rollback) {
+        // The physical rollback supersedes the failed write. Advance the rejected queue tail
+        // before reading it again, while preserving the order of any intervening work.
+        await ViewedHistorySettings.enqueueRdbWrite((): Promise<void> => Promise.resolve())
+      } else {
+        await ViewedHistorySettings.migrateLegacyPreferences(context)
+      }
       ViewedHistorySettings.publishChanged()
     } catch (error) {
+      if (strict) throw new Error('local settings reload failed')
       DiagnosticLogger.warn('settings', 'history_restore_failed', (error as Error).message)
     }
   }

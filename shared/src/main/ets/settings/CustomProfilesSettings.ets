@@ -97,8 +97,15 @@ export class CustomProfilesSettings {
     new CustomProfilesPersistScheduler()
   private static mutationRevision: number = 0
 
-  static async restore(context: common.UIAbilityContext): Promise<void> {
+  static async restore(context: common.UIAbilityContext,
+    strict: boolean = false, rollback: boolean = false): Promise<void> {
     try {
+      // Rollback has just reinstated physical rows. Seeding or normalizing would rewrite their clocks.
+      if (rollback) {
+        await CustomProfilesSettings.enqueueRdbWrite((): Promise<void> => Promise.resolve())
+        await CustomProfilesSettings.refreshFromStorage(context)
+        return
+      }
       await CustomProfilesSettings.migrateLegacyPreferences(context)
       await CustomProfilesSettings.repairResourceNames(context)
       for (let attempt: number = 0; attempt < 2; attempt++) {
@@ -134,6 +141,7 @@ export class CustomProfilesSettings {
         return
       }
     } catch (error) {
+      if (strict) throw new Error('local settings reload failed')
       DiagnosticLogger.warn('settings', 'custom_profiles_restore_failed', (error as Error).message)
     }
   }
@@ -345,9 +353,9 @@ export class CustomProfilesSettings {
   }
 
   /** Drain queued writes before backup and sync providers read the custom-profile tables. */
-  static async flushForSync(context: common.UIAbilityContext): Promise<void> {
+  static async flushForSync(context: common.UIAbilityContext, repair: boolean = true): Promise<void> {
     await CustomProfilesSettings.rdbWriteScheduler.flush()
-    await CustomProfilesSettings.repairResourceNames(context)
+    if (repair) await CustomProfilesSettings.repairResourceNames(context)
   }
 
   private static async repairResourceNames(context: common.UIAbilityContext): Promise<void> {

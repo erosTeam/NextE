@@ -11,6 +11,12 @@ Allowed `Backup` values:
 - `localData`: included through the backup local-data section.
 - `excluded`: never exported by app-data backup.
 
+A complete encrypted snapshot replaces portable keys. Plaintext and partial restores retain
+missing settings, and WebDAV is applied only as a complete encrypted group.
+Successful local-data restores rebase sync clocks and retain tombstones. Failure recovery
+must instead restore physical rows, including local preview paths, clocks and tombstones.
+See `scripts/test_backup_roundtrip_parity.mjs` for the executable checks against this inventory.
+
 Allowed `Sync` values:
 
 - `excluded`: never synced.
@@ -137,6 +143,8 @@ Allowed `Sync` values:
 | StorageKeys.COMMENT_TRANSLATION_DISPLAY_MODE | setting | plaintext | excluded | Comment translation setting |
 | StorageKeys.COMMENT_TRANSLATION_GOOGLE_ONLY | setting | plaintext | excluded | Comment translation setting |
 | StorageKeys.COMMENT_TRANSLATION_API_URL | setting | plaintext | excluded | Comment translation endpoint |
+| StorageKeys.COMMENT_TRANSLATION_LLM_REASONING_EFFORT | setting | plaintext | excluded | Comment reasoning effort |
+| StorageKeys.COMIC_TRANSLATION_LLM_REASONING_EFFORT | setting | plaintext | excluded | Comic reasoning effort |
 | StorageKeys.COMMENT_TRANSLATION_API_KEY | secret | encrypted-only | excluded | Comment translation credential |
 | StorageKeys.COMMENT_TRANSLATION_MODEL | setting | plaintext | excluded | Comment translation model |
 | StorageKeys.COMMENT_TRANSLATION_LLM_SOURCE_PROFILE | setting | plaintext | excluded | Shared LLM source selected by comment translation; a missing referenced profile remains explicitly unconfigured |

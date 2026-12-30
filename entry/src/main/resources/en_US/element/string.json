@@ -2169,6 +2169,42 @@
       "value": "Enter the password used when exporting."
     },
     {
+      "name": "backup_failure_title",
+      "value": "Restore failed"
+    },
+    {
+      "name": "backup_failure_plaintext",
+      "value": "A plaintext backup contains credentials. No changes were made."
+    },
+    {
+      "name": "backup_failure_sync",
+      "value": "Could not pause sync. No changes were made."
+    },
+    {
+      "name": "backup_failure_snapshot",
+      "value": "Could not save the current data before restoring."
+    },
+    {
+      "name": "backup_failure_webdav",
+      "value": "Could not save the WebDAV credentials."
+    },
+    {
+      "name": "backup_failure_reapply",
+      "value": "Could not apply the restored settings."
+    },
+    {
+      "name": "backup_failure_write",
+      "value": "Could not write the backup data."
+    },
+    {
+      "name": "backup_failure_rollback",
+      "value": "Rollback was incomplete. Check your local data before syncing."
+    },
+    {
+      "name": "backup_failure_reverted",
+      "value": "The previous data was restored."
+    },
+    {
       "name": "backup_restore_confirm_title",
       "value": "Restore settings?"
     },

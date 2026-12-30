@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Run the actual classifier and localized error formatter, including optional real fixtures.
 import { stripTypeScriptTypes } from 'node:module'
+import { stringEnums } from './load_shared_ets.mjs'
 import vm from 'node:vm'
 import assert from 'node:assert'
 import { readFileSync, existsSync } from 'node:fs'
@@ -15,7 +16,7 @@ const strings = new Map(JSON.parse(src('entry/src/main/resources/zh_CN/element/s
 const code = ['network/EhError', 'parser/HtmlSelectorUtils', 'network/EhErrorClassifier', 'i18n/EhErrorText']
   .map(file => src('shared/src/main/ets/' + file + '.ets').replace(/^import .*$/gm, '').replace(/^export /gm, ''))
   .join('\n')
-const { KIND, classifyResponse, forUser } = vm.runInNewContext(stripTypeScriptTypes(code, { mode: 'transform' }) +
+const { KIND, classifyResponse, forUser } = vm.runInNewContext(stripTypeScriptTypes(stringEnums(code)) +
   '\n;({ KIND: EhErrorKind, classifyResponse: EhErrorClassifier.classifyResponse, forUser: EhErrorText.forUser })',
   { AppStrings: { get: key => strings.get(key) } })
 const classify = (...args) => classifyResponse(...args)?.kind ?? null

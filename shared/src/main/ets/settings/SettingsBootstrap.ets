@@ -68,20 +68,34 @@ const MAX_PAGE_CACHE_PRELOAD_CONCURRENCY: number = 2
  * Restores persisted settings from storage into their AppStorageV2 mirrors. Settings that can affect
  * the first mounted route are restored by loadForFirstContent; service-only state and maintenance are
  * restored by loadDeferred after content mounting. loadAll retains the complete explicit reload used by
- * backup restore. Each phase is best-effort and must never reject.
+ * backup restore. Startup is best-effort. Explicit backup reloads must propagate failures to the rollback owner.
  *
  * M3: restores the persisted auth cookie bundle (CookieJarSettings) so a logged-in user
  * stays logged in across restarts. Later milestones wire SiteModeSettings / ListModeSettings /
  * ThemeSettings / ReadingSettings / DownloadSettings here too.
  */
 export class SettingsBootstrap {
+  private static async restoreGroup(jobs: Promise<void>[], strict: boolean): Promise<void> {
+    if (!strict) {
+      await Promise.all(jobs)
+      return
+    }
+    // A rejected read must not race its still-running siblings against rollback.
+    let failed: boolean = false
+    await Promise.all(jobs.map((job: Promise<void>): Promise<void> => job.catch((): void => {
+      failed = true
+    })))
+    if (failed) throw new Error('settings reload failed')
+  }
+
   /** Restore state that can affect the first mounted page. */
-  static async loadForFirstContent(context: common.UIAbilityContext): Promise<void> {
+  static async loadForFirstContent(context: common.UIAbilityContext,
+    strict: boolean = false, rollback: boolean = false): Promise<void> {
     const startedAt: number = Date.now()
     try {
       // These settings read independent keys from one Preferences store. Start the native reads together,
       // then keep the first mount behind the completed group so appearance never flashes through defaults.
-      await Promise.all([
+      await SettingsBootstrap.restoreGroup([
         ThemeSettings.restore(context),
         ThemeColorSettings.restore(context),
         ImmersiveMaterialSettings.restore(context),
@@ -91,7 +105,7 @@ export class SettingsBootstrap {
         ScreenOrientationSettings.restore(context),
         TabletLayoutSettings.restore(context),
         SafeModeSettings.restore(context),
-      ])
+      ], strict)
 
       // Auth must be ready before site mode, favorite slots, and persisted sub-tab selection are normalized.
       if (TestLayoutIsolation.catalogEnabled()) {
@@ -106,7 +120,7 @@ export class SettingsBootstrap {
       }
       await CookieJarSettings.restore(context)
 
-      await Promise.all([
+      await SettingsBootstrap.restoreGroup([
         SiteModeSettings.restore(context),
         ListModeSettings.restore(context),
         MotionSettings.restore(context),
@@ -136,7 +150,7 @@ export class SettingsBootstrap {
         DownloadSettings.restore(context),
         SecuritySettings.restore(context),
         BackGuardSettings.restore(context),
-      ])
+      ], strict)
 
       // Lists await selection independently, keeping remote network work off the first-paint gate.
       // Establish the tag request generation before the first list snapshots its scope.
@@ -145,33 +159,36 @@ export class SettingsBootstrap {
 
       // RDB-backed restores remain ordered: they share migrations/write schedulers and feed the initial
       // Home/Favorites/Watched state. Parallelizing those stores risks lock contention and stale snapshots.
-      await SearchHistorySettings.restore(context)
-      await LocalFavSettings.restore(context)
-      await ViewedHistorySettings.restore(context)
-      await GalleryReadProgressSettings.restore(context)
+      await SearchHistorySettings.restore(context, strict, rollback)
+      await LocalFavSettings.restore(context, strict, rollback)
+      await ViewedHistorySettings.restore(context, strict, rollback)
+      await GalleryReadProgressSettings.restore(context, strict, rollback)
       // Seed/restore the custom home sub-tab profiles (Phase 1: holder only; the bar still reads
       // HomeSourceState until Phase 2 wires it to profiles). Migrates the legacy HOME_SOURCE selection.
-      await CustomProfilesSettings.restore(context)
-      await LocalBlockSettings.restore(context)
+      await CustomProfilesSettings.restore(context, strict, rollback)
+      await LocalBlockSettings.restore(context, strict, rollback)
       DiagnosticLogger.info(
         'settings',
         'first_content_settings_loaded',
         `durationMs=${Date.now() - startedAt}`,
       )
     } catch (error) {
+      if (strict) throw new Error('settings reload failed')
       const e = error as Error
       DiagnosticLogger.warn('settings', 'first_content_settings_failed', e.message)
     }
   }
 
   /** Restore startup services that do not affect the already mounted first page. */
-  static async loadDeferred(context: common.UIAbilityContext): Promise<void> {
+  static async loadDeferred(context: common.UIAbilityContext,
+    strict: boolean = false, rollback: boolean = false): Promise<void> {
     const startedAt: number = Date.now()
     try {
-      await LlmSourceMigrationService.migrateIfNeeded(context)
+      if (!rollback) await LlmSourceMigrationService.migrateIfNeeded(context)
       await LlmSourceProfileRepository.restore(context)
       await SyncSettings.restore(context)
       await DiagnosticsSettings.restore(context)
+      if (rollback) return
       await DownloadQueueSettings.restore(context)
       ImagePipelineService.pruneReaderFileCache(context).catch((error: Error) => {
         DiagnosticLogger.warn('image-cache', 'reader_disk_startup_prune_failed', error.message)
@@ -195,15 +212,16 @@ export class SettingsBootstrap {
       // It is login-gated and never blocks the first paint.
       UserTagLoader.reconcileActiveContext()
     } catch (error) {
+      if (strict) throw new Error('settings reload failed')
       const e = error as Error
       DiagnosticLogger.warn('settings', 'bootstrap_failed', e.message)
     }
   }
 
   /** Full reload entrypoint retained for backup restore and other explicit in-process reapplication. */
-  static async loadAll(context: common.UIAbilityContext): Promise<void> {
-    await SettingsBootstrap.loadForFirstContent(context)
-    await SettingsBootstrap.loadDeferred(context)
+  static async loadAll(context: common.UIAbilityContext, rollback: boolean = false): Promise<void> {
+    await SettingsBootstrap.loadForFirstContent(context, true, rollback)
+    await SettingsBootstrap.loadDeferred(context, true, rollback)
   }
 
   private static schedulePageCachePreload(context: common.UIAbilityContext): void {

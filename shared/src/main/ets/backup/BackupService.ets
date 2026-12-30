@@ -2,7 +2,7 @@ import { common } from '@kit.AbilityKit'
 import { util } from '@kit.ArkTS'
 import { BackupChecksum } from './BackupChecksum'
 import { BackupCrypto, BackupSealResult } from './BackupCrypto'
-import { BackupLocalDataAdapter } from './BackupLocalDataAdapter'
+import { BackupLocalDataAdapter, BackupLocalRollback } from './BackupLocalDataAdapter'
 import { BackupPreferencesAdapter } from './BackupPreferencesAdapter'
 import { HuaweiCloudSyncService } from '../sync/HuaweiCloudSyncService'
 import { SyncScheduler } from '../sync/SyncScheduler'
@@ -191,7 +191,12 @@ export class BackupService {
     // The 'secrets' section is valid ONLY inside a decrypted container; reject it in plaintext so
     // credentials can never ride in cleartext.
     if (!fromEncrypted && envelope.sections.indexOf('secrets') >= 0) {
-      return { ok: false, code: 'malformed', message: 'unexpected encrypted section' }
+      return { ok: false, code: 'plaintext_secret', message: 'plaintext_secret' }
+    }
+    if (!fromEncrypted && (envelope.data.secrets !== undefined ||
+      (envelope.data.preferences !== undefined &&
+        BackupPreferencesAdapter.containsSecret(envelope.data.preferences)))) {
+      return { ok: false, code: 'plaintext_secret', message: 'plaintext_secret' }
     }
     const checksumOk: boolean = await BackupChecksum.verifyEnvelope(envelope)
     if (!checksumOk) {
@@ -221,6 +226,17 @@ export class BackupService {
   private static hasCompleteLocalDataTopology(envelope: BackupEnvelopeV1): boolean {
     const data: BackupData | undefined = envelope.data
     if (data === undefined || data === null || typeof data !== 'object' || Array.isArray(data)) {
+      return false
+    }
+    const prefs = data.preferences
+    if (prefs !== undefined && (prefs === null || typeof prefs !== 'object' || Array.isArray(prefs))) {
+      return false
+    }
+    const secrets = data.secrets
+    if (secrets !== undefined && (secrets === null || typeof secrets !== 'object' || Array.isArray(secrets))) {
+      return false
+    }
+    if (envelope.sections.indexOf('secrets') >= 0 && secrets === undefined) {
       return false
     }
     const declaresLocalData: boolean = envelope.sections.indexOf('localData') >= 0
@@ -254,34 +270,45 @@ export class BackupService {
         ok: false,
         restoredSections: [],
         failedSections: ['localData'],
-        message: 'backup local data is malformed',
+        message: 'malformed',
       }
     }
     const fromEncrypted: boolean = envelope.sections.indexOf('secrets') >= 0
+    if (!fromEncrypted && (envelope.data.secrets !== undefined ||
+      (envelope.data.preferences !== undefined && BackupPreferencesAdapter.containsSecret(envelope.data.preferences)))) {
+      return { ok: false, restoredSections: [], failedSections: ['secrets'], message: 'plaintext_secret' }
+    }
+    const fullSnapshot: boolean = fromEncrypted && envelope.data.localData !== undefined &&
+      envelope.data.preferences !== undefined && envelope.sections.indexOf('preferences') >= 0
     // Local-data restore methods request provider-neutral sync after durable writes. Suppress and
     // cancel automatic provider work before even taking rollback snapshots, so a pre-existing timer
     // cannot start while the backup transaction is preparing or replacing credential state.
     SyncScheduler.suspendAutomaticSync()
-    const huaweiCloudSuspended: boolean = await HuaweiCloudSyncService.suspendAutomaticSync(context)
-    if (!huaweiCloudSuspended) {
-      SyncScheduler.resumeAutomaticSync()
-      return {
-        ok: false,
-        restoredSections: [],
-        failedSections: ['localData'],
-        message: HuaweiCloudSyncService.lastRunDetailMessage(),
-      }
-    }
+    let suspended: boolean = false
+    let failedSection: BackupSectionName = 'localData'
+    let phase: string = 'sync'
     try {
+      suspended = await HuaweiCloudSyncService.suspendAutomaticSync(context)
+      if (!suspended) {
+        return { ok: false, restoredSections: [], failedSections: [failedSection], message: phase }
+      }
+      phase = 'snapshot'
+      failedSection = 'preferences'
+      const legacy = await BackupPreferencesAdapter.snapshotLegacy(context)
       const rollbackPreferences: SettingsMap = await BackupPreferencesAdapter.exportPreferences(context)
-      const rollbackLocalData: BackupLocalDataSection = await BackupLocalDataAdapter.exportSection(context)
+      failedSection = 'localData'
+      const rollbackLocalData = new BackupLocalRollback()
+      await rollbackLocalData.capture(context)
+      let localTouched: boolean = false
+      failedSection = 'secrets'
       const rollbackSecrets: SettingsMap = await BackupPreferencesAdapter.exportSecrets(context)
-      let failedSection: BackupSectionName = 'preferences'
+      phase = 'write'
       try {
         if (envelope.data.preferences !== undefined) {
           failedSection = 'preferences'
-          await BackupPreferencesAdapter.restore(context, envelope.data.preferences, false)
+          await BackupPreferencesAdapter.restore(context, envelope.data.preferences, false, fullSnapshot)
         }
+        localTouched = true
         if (envelope.data.localData !== undefined) {
           failedSection = 'localData'
           await BackupLocalDataAdapter.restoreSection(context, envelope.data.localData)
@@ -292,30 +319,50 @@ export class BackupService {
         }
         if (fromEncrypted && envelope.data.secrets !== undefined) {
           failedSection = 'secrets'
-          await BackupPreferencesAdapter.restore(context, envelope.data.secrets, true)
+          await BackupPreferencesAdapter.restore(context, envelope.data.secrets, true, fullSnapshot)
         }
+        phase = 'webdav'
+        failedSection = 'secrets'
         await BackupPreferencesAdapter.restoreWebDavCredentialGroup(
           context,
           envelope.data.preferences === undefined ? {} : envelope.data.preferences,
           envelope.data.secrets === undefined ? {} : envelope.data.secrets,
           fromEncrypted,
         )
+        phase = 'reapply'
         // Re-hydrate live state from the freshly written store.
         await BackupPreferencesAdapter.reapply(context)
-      } catch (error) {
-        let message: string = (error as Error).message
-        try {
-          await BackupPreferencesAdapter.replace(context, rollbackPreferences, false)
-          await BackupLocalDataAdapter.restoreSection(context, rollbackLocalData)
-          await BackupPreferencesAdapter.replace(context, rollbackSecrets, true)
-          await BackupPreferencesAdapter.reapply(context)
-        } catch (rollbackError) {
-          message = `${message}; rollback failed: ${(rollbackError as Error).message}`
+      } catch (_error) {
+        // Never propagate exception text, paths, provider URLs or credential values.
+        let message: string = phase
+        // A rollback failure in one store must not strand credentials in the others.
+        const undo: Array<() => Promise<void>> = [
+          () => BackupPreferencesAdapter.replace(context, rollbackPreferences, false),
+          () => localTouched ? rollbackLocalData.restore(context) : Promise.resolve(),
+          () => BackupPreferencesAdapter.replace(context, rollbackSecrets, true),
+          () => BackupPreferencesAdapter.reapply(context, true),
+          // Reapply can itself run migrations. Put pending legacy values back last.
+          () => BackupPreferencesAdapter.restoreLegacy(context, legacy),
+        ]
+        for (const step of undo) {
+          try {
+            await step()
+          } catch (_rollbackError) {
+            message = phase + '_rollback_failed'
+          }
+        }
+        const failed: BackupSectionName[] = []
+        if (phase === 'reapply') {
+          if (envelope.data.preferences !== undefined) failed.push('preferences')
+          if (envelope.data.localData !== undefined) failed.push('localData')
+          if (fromEncrypted) failed.push('secrets')
+        } else {
+          failed.push(failedSection)
         }
         return {
           ok: false,
           restoredSections: [],
-          failedSections: [failedSection],
+          failedSections: failed,
           message: message,
         }
       }
@@ -325,9 +372,16 @@ export class BackupService {
         failedSections: [],
         message: '',
       }
+    } catch (_error) {
+      return { ok: false, restoredSections: [], failedSections: [failedSection], message: phase }
     } finally {
-      await HuaweiCloudSyncService.resumeAutomaticSync(context)
-      SyncScheduler.resumeAutomaticSync()
+      try {
+        if (suspended) {
+          await HuaweiCloudSyncService.resumeAutomaticSync(context)
+        }
+      } finally {
+        SyncScheduler.resumeAutomaticSync()
+      }
     }
   }
 }

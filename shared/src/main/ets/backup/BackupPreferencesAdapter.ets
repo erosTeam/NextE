@@ -20,9 +20,8 @@ export class BackupWebDavCredentialGroup {
  * secret denylist: non-secret keys form the plaintext 'preferences' section; credential keys (cookie
  * bundle, saved accounts, complete WebDAV configuration, API keys) form the encrypted-only 'secrets'
  * section.
- * Runtime-only status keys never travel in either section. Restore is additive (overwrites present keys,
- * keeps absent ones) and re-applies the store into live state via SettingsBootstrap.loadAll so changes
- * take effect without a restart.
+ * Rotating Codex logins, usage caches and runtime status stay on this device, even when replacing
+ * the portable settings from a complete encrypted backup.
  */
 export class BackupPreferencesAdapter {
   private static readonly PLAINTEXT_EXCLUDED_KEYS: string[] = [
@@ -38,6 +37,11 @@ export class BackupPreferencesAdapter {
   ]
 
   private static readonly VOLATILE_EXCLUDED_KEYS: string[] = [
+    StorageKeys.APP_RELEASE_CACHE,
+    StorageKeys.COMIC_TRANSLATION_TORII_LEGACY_BILLING_MODE,
+    StorageKeys.COMIC_TRANSLATION_TORII_LEGACY_BYOK_PROVIDER,
+    StorageKeys.COMIC_TRANSLATION_TORII_LEGACY_BYOK_SOURCE_PROFILE,
+    StorageKeys.COMIC_TRANSLATION_TORII_LEGACY_BYOK_MODEL,
     StorageKeys.DOWNLOAD_ARCHIVE_BOT_BALANCE_GP,
     StorageKeys.DOWNLOAD_ARCHIVE_BOT_BALANCE_UPDATED_AT,
     StorageKeys.SECURITY_LAST_BACKGROUND_AT,
@@ -67,6 +71,36 @@ export class BackupPreferencesAdapter {
     StorageKeys.CLIPBOARD_LINK_ENABLED,
     StorageKeys.CLIPBOARD_LINK_CHANGE_COUNT,
   ]
+
+  // Local-data Settings remove legacy blobs during migration or replacement. They never enter
+  // a portable backup, but a failed import must not discard the last pre-migration copy.
+  static async snapshotLegacy(context: common.UIAbilityContext): Promise<SettingsMap> {
+    const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
+    const all = store.getAllSync() as Record<string, preferences.ValueType>
+    const snapshot: SettingsMap = {}
+    const keys: string[] = [StorageKeys.SEARCH_HISTORY, StorageKeys.LOCAL_FAVORITES,
+      StorageKeys.VIEWED_HISTORY, StorageKeys.READING_PROGRESS, StorageKeys.HOME_CUSTOM_PROFILES,
+      StorageKeys.HOME_CUSTOM_PROFILES_SELECTED, StorageKeys.LOCAL_BLOCK_RULES]
+    for (const key of keys) {
+      const value = all[key]
+      if (typeof value === 'string') {
+        snapshot[key] = value
+      }
+    }
+    return snapshot
+  }
+
+  static async restoreLegacy(context: common.UIAbilityContext, snapshot: SettingsMap): Promise<void> {
+    const keys = Object.keys(snapshot)
+    if (keys.length === 0) {
+      return
+    }
+    const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
+    for (const key of keys) {
+      store.putSync(key, snapshot[key])
+    }
+    store.flushSync()
+  }
 
   // Non-secret keys → plaintext section.
   static async exportPreferences(context: common.UIAbilityContext): Promise<SettingsMap> {
@@ -140,6 +174,10 @@ export class BackupPreferencesAdapter {
     return true
   }
 
+  static containsSecret(map: SettingsMap): boolean {
+    return Object.keys(map).some((key: string): boolean => BackupSecretDenylist.isSecret(key))
+  }
+
   // Write a backed-up map back into the store. `allowSecret=false` re-checks the denylist so a tampered
   // plaintext backup can never smuggle a credential key in; `allowSecret=true` is used only for the
   // section decrypted from the cipher container.
@@ -147,11 +185,23 @@ export class BackupPreferencesAdapter {
     context: common.UIAbilityContext,
     map: SettingsMap,
     allowSecret: boolean,
+    fullSnapshot: boolean = false,
   ): Promise<void> {
     const store: preferences.Preferences = await preferences.getPreferences(
       context,
       StorageKeys.STORE_SETTINGS,
     )
+    // Full encrypted snapshots replace portable keys, including old account-specific entries.
+    // Partial backups merge as before. WebDAV always goes through the all-or-nothing group below.
+    if (fullSnapshot) {
+      const existing: string[] = Object.keys(store.getAllSync())
+      for (const key of existing) {
+        if (!BackupSecretDenylist.isWebDavCredentialKey(key) &&
+          BackupPreferencesAdapter.acceptsKey(key, allowSecret) && map[key] === undefined) {
+          store.deleteSync(key)
+        }
+      }
+    }
     const keys: string[] = Object.keys(map)
     for (let i: number = 0; i < keys.length; i++) {
       const key: string = keys[i]
@@ -283,8 +333,12 @@ export class BackupPreferencesAdapter {
 
   // Re-run every *Settings.restore() so the freshly written store re-hydrates AppStorageV2/state holders
   // (theme, cookies, layout, …) immediately instead of only on next launch.
-  static async reapply(context: common.UIAbilityContext): Promise<void> {
-    await SettingsBootstrap.loadAll(context)
+  static async reapply(context: common.UIAbilityContext, rollback: boolean = false): Promise<void> {
+    if (rollback) {
+      await SettingsBootstrap.loadAll(context, true)
+    } else {
+      await SettingsBootstrap.loadAll(context)
+    }
   }
 
   static count(map: SettingsMap): number {
