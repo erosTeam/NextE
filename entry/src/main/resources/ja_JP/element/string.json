@@ -5825,6 +5825,38 @@
       "value": "メニューのみ"
     },
     {
+      "name": "settings_reader_page_gap",
+      "value": "ページめくりの間隔"
+    },
+    {
+      "name": "settings_reader_page_gap_hint",
+      "value": "ページめくり時と見開き分割表示時のページ間の余白"
+    },
+    {
+      "name": "settings_reader_continuous_page_gap",
+      "value": "縦スクロールの間隔"
+    },
+    {
+      "name": "settings_reader_continuous_page_gap_hint",
+      "value": "縦スクロール時の隣り合うページ間の余白"
+    },
+    {
+      "name": "settings_reader_page_gap_none",
+      "value": "なし"
+    },
+    {
+      "name": "settings_reader_page_gap_compact",
+      "value": "狭い"
+    },
+    {
+      "name": "settings_reader_page_gap_normal",
+      "value": "標準"
+    },
+    {
+      "name": "settings_reader_page_gap_wide",
+      "value": "広い"
+    },
+    {
       "name": "settings_reader_webtoon_width",
       "value": "縦スクロールの画像幅"
     },

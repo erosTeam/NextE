@@ -78,6 +78,8 @@ Allowed `Sync` values:
 | StorageKeys.READING_AUTO_PAGE_SEC | setting | plaintext | excluded | Reader auto page interval |
 | StorageKeys.READING_PRELOAD_PAGES | setting | plaintext | excluded | Reader preload preference |
 | StorageKeys.READER_CONTINUATION_ENABLED | setting | plaintext | excluded | Reader continuation switch; pending handoffs are held in memory |
+| StorageKeys.READING_PAGE_GAP_PAGED | setting | plaintext | excluded | Page turns and split spread spacing |
+| StorageKeys.READING_PAGE_GAP_CONTINUOUS | setting | plaintext | excluded | Vertical continuous page spacing |
 | StorageKeys.READING_WEBTOON_WIDTH | setting | plaintext | excluded | Vertical continuous reader width percentage |
 | StorageKeys.READING_WEBTOON_TURN_DISTANCE | setting | plaintext | excluded | Vertical continuous reader page-turn distance percentage |
 | StorageKeys.READING_TAP_ZONE_LAYOUT | setting | plaintext | excluded | Reader tap-zone layout |

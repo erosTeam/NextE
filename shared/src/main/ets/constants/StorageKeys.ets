@@ -57,6 +57,8 @@ export class StorageKeys {
   static readonly READING_AUTO_PAGE_SEC: string = 'reading.autoPageSeconds'
   static readonly READING_PRELOAD_PAGES: string = 'reading.preloadPages'
   static readonly READER_CONTINUATION_ENABLED: string = 'reading.continuationEnabled'
+  static readonly READING_PAGE_GAP_PAGED: string = 'reading.pageGapPaged'
+  static readonly READING_PAGE_GAP_CONTINUOUS: string = 'reading.pageGapContinuous'
   static readonly READING_WEBTOON_WIDTH: string = 'reading.webtoonWidth'
   static readonly READING_WEBTOON_TURN_DISTANCE: string = 'reading.webtoonTurnDistance'
   static readonly READING_TAP_ZONE_LAYOUT: string = 'reading.tapZoneLayout'

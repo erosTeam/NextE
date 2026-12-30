@@ -14,6 +14,7 @@ import { window } from '@kit.ArkUI'
 import { HdsNavDestination } from '@kit.UIDesignKit'
 import { connectSiteMode, connectReadMode, ReadModeState, connectLayoutSafeArea, LayoutSafeAreaState,
   connectThemeDisplay, connectReaderOverlayNavigation, ReaderBackgroundMode, ThemeDisplayState, ThemeConstants, immersiveTitleBar,
+  ReadMode, isHorizontalContinuousReadMode, continuousPageGapVp, pagedPageGapVp,
   GalleryReadProgressSettings, isContinuousReadMode, ReadSpreadLayout, readerSuperResolutionSetInteractionPaused, AppStrings,
   CommentTranslationService, ComicVisualProviderSettings, ImageBlockSettingsState,
   ReaderThumbnailTransitionCoordinator, connectReaderThumbnailTransition, ReaderThumbnailTransitionState,
@@ -969,6 +970,13 @@ export struct NextEReaderLabPage {
     )
   }
 
+  private pageGapVp(): number {
+    if (this.readMode.mode === ReadMode.VERTICAL) return continuousPageGapVp(this.readMode.pageGapContinuous)
+    if (isHorizontalContinuousReadMode(this.readMode.mode)) return 0
+    // ReaderSurface keeps joined spreads seamless even when turns and split columns have a gap.
+    return pagedPageGapVp(this.readMode.pageGapPaged)
+  }
+
   private initialCropBorders(): boolean {
     if (this.labRequest?.cropBorders === true) return true
     if (!this.request.preferencesReadWrite) return false
@@ -1295,6 +1303,7 @@ export struct NextEReaderLabPage {
                   (enabled: boolean): void => { this.showTemporarySuperResolutionToast(enabled) },
                   this.canToggleSessionSuperResolution() ? this.superResolutionAvailable() : null,
                   this.canToggleSessionSuperResolution() ? (): void => { this.toggleSessionSuperResolution() } : null),
+                pageGap: this.pageGapVp(),
                 webtoonWidthRatio: this.readMode.webtoonWidth / 100,
                 webtoonTurnDistanceRatio: this.readMode.webtoonTurnDistance / 100,
                 showPageNumber: this.readMode.showPageNumber,

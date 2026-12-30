@@ -1103,6 +1103,9 @@ export { GalleryTitleState, connectGalleryTitle } from './state/GalleryTitleStat
 export {
   ReadMode,
   ReadColumnMode,
+  ReaderPageGap,
+  pagedPageGapVp,
+  continuousPageGapVp,
   ReadSpreadLayout,
   ReaderBackgroundMode,
   ReaderImageScalingQuality,

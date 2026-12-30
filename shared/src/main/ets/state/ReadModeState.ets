@@ -32,6 +32,22 @@ export enum ReadSpreadLayout {
   SPLIT = 'split',
 }
 
+export type ReaderPageGap = 'none' | 'compact' | 'normal' | 'wide'
+
+// Both preferences keep NextE's seamless layout when upgrading or reading an older backup.
+export function normalizePageGap(value: string): ReaderPageGap {
+  if (value === 'compact' || value === 'normal' || value === 'wide') return value
+  return 'none'
+}
+
+export function pagedPageGapVp(gap: ReaderPageGap): number {
+  return gap === 'compact' ? 2 : gap === 'normal' ? 8 : gap === 'wide' ? 18 : 0
+}
+
+export function continuousPageGapVp(gap: ReaderPageGap): number {
+  return gap === 'compact' ? 4 : gap === 'normal' ? 10 : gap === 'wide' ? 18 : 0
+}
+
 export enum ReaderBackgroundMode {
   BLACK = 'black',
   GRAY = 'gray',
@@ -100,6 +116,8 @@ export class ReadModeState implements ReaderIndicatorValues {
   @Trace preloadPages: number = 2
   @Trace volumeKeyTurn: boolean = false
   @Trace volumeKeyTurnReady: boolean = false
+  @Trace pageGapPaged: ReaderPageGap = 'none'
+  @Trace pageGapContinuous: ReaderPageGap = 'none'
   @Trace webtoonWidth: number = 100
   @Trace webtoonTurnDistance: number = 75
   @Trace tapZoneLayoutPaged: string = ReaderTapZoneLayout.RIGHT_LEFT

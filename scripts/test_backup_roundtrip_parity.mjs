@@ -54,10 +54,17 @@ function seed(d, id) {
     const path = name === 'USER_PROFILE_PREFIX' ? key + id : key
     const scope = inventory.get('StorageKeys.' + name)
     const value = name === 'SYNC_WEBDAV_ENABLED' ? id === 1 :
+      name === 'READING_PAGE_GAP_PAGED' ? (id === 1 ? 'wide' : 'compact') :
+      name === 'READING_PAGE_GAP_CONTINUOUS' ? (id === 1 ? 'normal' : 'none') :
       name === 'SYNC_WEBDAV_URL' ? 'https://example.invalid/' + id :
       (scope === 'encrypted-only' || localOAuth.includes(key)) ? randomUUID() : id + '-' + name
     parts[scope][path] = value
     d.prefs.set(path, value)
+  }
+  // Include explicit per-gallery overrides in the same B0–B3 comparisons as the global settings.
+  for (const key of [keys.READING_PAGE_GAP_PAGED, keys.READING_PAGE_GAP_CONTINUOUS]) {
+    const scoped = 'reader.gallery.v1.42.' + key
+    d.prefs.set(scoped, parts.plaintext[scoped] = id === 1 ? 'compact' : 'wide')
   }
   const cache = keys.FAVORITES_FAVCATS + '.' + id
   d.prefs.set(cache, parts.excluded[cache] = String(id))
@@ -99,6 +106,8 @@ function equalMap(actual, expected, label) {
   for (const key in expected) assert.ok(actual[key] === expected[key], label + '.' + key)
 }
 const expected = seed(source, 1)
+assert.equal(expected.plaintext['reading.pageGapPaged'], 'wide')
+assert.equal(expected.plaintext['reading.pageGapContinuous'], 'normal')
 const original = snapshot(source)
 const encrypted = await service.serializeBackup({}, meta, { includeSecrets: true, password })
 assert.equal((await service.parseAndPreview(encrypted)).code, 'password_required')

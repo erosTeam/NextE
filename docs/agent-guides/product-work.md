@@ -30,6 +30,7 @@
 - 新建智谱 GLM 连接按模型使用通用 Responses 接口。已有智谱连接继续用保存的协议，目录和凭据检查继续使用预设原地址。仅对比新旧生成协议和地址均相同的模型试调记录才继续展示，凭据检查记录按原账号与连接校验。依据 [Koma 智谱路由](https://github.com/honjow/Koma/commit/15a276c6b) 和 [检查记录校验](https://github.com/honjow/Koma/commit/a7860313f)。
 - 模型连接在写入队列中核对编辑页最后保存的版本，避免旧草稿覆盖同一连接的后续改动。Codex 改名沿用当前凭据，显式登录或退出时同时写入凭据与连接资料，后台刷新仅在原刷新令牌仍有效时写回。依据 [Koma 连接保存与凭据合并](https://github.com/honjow/Koma/blob/402d11073/docs/plans/active/ai-capabilities.md#L106)。
 - 阅读器滤镜预览的初始高度最多为当前窗口的 55%，便于看见正文中的纸纹效果。滤镜列表可滚动，弹层仍可上拉展开。
+- 翻页与条漫间距独立保存，新装和升级都默认无缝，保留原有外观。翻页间距用于翻页切换和双页分栏，合并双页的接缝始终为零。条漫间距只用于纵向连续阅读，横向连续保持无缝。档位换算见 [ReadModeState](../../shared/src/main/ets/state/ReadModeState.ets)。
 - 条漫宽度和单次翻页距离只作用于共享阅读器的纵向连续模式，滑杆释放后才重排并保留阅读锚点。HD 点按沿用当前页行为，长按只覆盖本次阅读的超分。仅菜单点按预设的两侧保持无动作，正常滑动不受影响。非全屏正文停稳后沿用窗口所有者更新状态栏字色，打开工具栏和离开时使用原有交接。依据 [Koma 条漫设置](https://github.com/honjow/Koma/commit/e45819d5)、[HD 长按](https://github.com/honjow/Koma/commit/bc4af240)、[仅菜单](https://github.com/honjow/Koma/commit/3d8cf14c) 和 [状态栏对比度](https://github.com/honjow/Koma/commit/29be3f92)。
 - 跨设备接续以源端当前阅读位置为准，只通过系统传递画廊标识、站点和页码。目标端沿用本机凭据、下载和隐私锁定，从接续页实际打开后才由阅读器正常保存进度。网站选择只在该阅读路由内生效。依据 [HarmonyOS 应用接续](https://developer.huawei.com/consumer/en/doc/harmonyos-guides-V13/app-continuation-guide-V13/) 和 [Koma 接续](https://github.com/honjow/Koma/commit/d06709fe)。
 - 超分设置和模型管理沿用同一有序模型目录，回退优先级独立。下载校验后方可交原生库处理，模型文件归应用，画廊内管理文件不改全局选择。自动输入预缩放以未缩放的单页物理宽度为上限，较窄原图与 100% 档共用缓存，手动比例独立；超分失败继续显示原图。模型与比例依据见 [Koma 比较记录](https://github.com/honjow/Koma/blob/38bf0715/docs/research/reader-super-resolution-performance.md)。

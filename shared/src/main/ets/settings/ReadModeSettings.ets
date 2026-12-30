@@ -2,6 +2,7 @@ import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import {
   connectReadMode,
+  normalizePageGap,
   ReadColumnMode,
   ReadMode,
   isContinuousReadMode,
@@ -237,6 +238,8 @@ export class ReadModeSettings {
       state.preloadPages = ReadModeSettings.normalizePreloadPages(preloadPages)
       state.volumeKeyTurn = volumeKeyTurn
       state.volumeKeyTurnReady = true
+      state.pageGapPaged = normalizePageGap(read(StorageKeys.READING_PAGE_GAP_PAGED, 'none') as string)
+      state.pageGapContinuous = normalizePageGap(read(StorageKeys.READING_PAGE_GAP_CONTINUOUS, 'none') as string)
       state.webtoonWidth = ReadModeSettings.normalizeWebtoonPercent(
         read(StorageKeys.READING_WEBTOON_WIDTH, 100) as number, 20, 10, 100)
       state.webtoonTurnDistance = ReadModeSettings.normalizeWebtoonPercent(
@@ -408,6 +411,22 @@ export class ReadModeSettings {
     } catch (error) {
       DiagnosticLogger.warn('settings', 'read_preload_pages_save_failed', (error as Error).message)
     }
+  }
+
+  static async setPageGap(context: common.UIAbilityContext, continuous: boolean, value: string,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const normalized = normalizePageGap(value)
+    const key = continuous ? StorageKeys.READING_PAGE_GAP_CONTINUOUS : StorageKeys.READING_PAGE_GAP_PAGED
+    if (scope !== null) {
+      await scope.write(context, key, normalized)
+    } else {
+      const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
+      store.putSync(key, normalized)
+      store.flushSync()
+    }
+    const state = scope?.mode ?? connectReadMode()
+    if (continuous) state.pageGapContinuous = normalized
+    else state.pageGapPaged = normalized
   }
 
   private static normalizeWebtoonPercent(value: number, min: number, step: number, fallback: number): number {

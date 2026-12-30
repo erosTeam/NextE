@@ -5825,6 +5825,38 @@
       "value": "仅菜单"
     },
     {
+      "name": "settings_reader_page_gap",
+      "value": "翻页页间距"
+    },
+    {
+      "name": "settings_reader_page_gap_hint",
+      "value": "翻页切换及双页分栏时的页面间距"
+    },
+    {
+      "name": "settings_reader_continuous_page_gap",
+      "value": "条漫页间距"
+    },
+    {
+      "name": "settings_reader_continuous_page_gap_hint",
+      "value": "纵向连续阅读时相邻页面之间的间距"
+    },
+    {
+      "name": "settings_reader_page_gap_none",
+      "value": "无缝"
+    },
+    {
+      "name": "settings_reader_page_gap_compact",
+      "value": "紧凑"
+    },
+    {
+      "name": "settings_reader_page_gap_normal",
+      "value": "标准"
+    },
+    {
+      "name": "settings_reader_page_gap_wide",
+      "value": "宽间距"
+    },
+    {
       "name": "settings_reader_webtoon_width",
       "value": "条漫宽度"
     },

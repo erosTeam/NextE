@@ -15,6 +15,7 @@ import {
   readerModeSymbol,
   ReaderBackgroundMode,
   ReaderImageScalingQuality,
+  ReaderPageGap,
   ReaderPageCropStrength,
   READER_SUPER_RESOLUTION_MAX_SOURCE_HEIGHT,
   ReaderSuperResolutionModel,
@@ -39,6 +40,8 @@ import {
   SettingsCheckedMenuItem,
 } from 'shared'
 
+const PAGE_GAPS: ReaderPageGap[] = ['none', 'compact', 'normal', 'wide']
+
 const PAGED_MODE_SETTING_KEYS: string[] = [
   'paged-settings_reader_double_page',
   'paged-settings_reader_spread_layout',
@@ -47,6 +50,7 @@ const PAGED_MODE_SETTING_KEYS: string[] = [
   'paged-settings_reader_tap_zone_invert',
   'paged-reader_crop_borders',
   'paged-settings_reader_crop_strength',
+  'paged-settings_reader_page_gap',
 ]
 
 const CONTINUOUS_MODE_SETTING_KEYS: string[] = [
@@ -56,6 +60,7 @@ const CONTINUOUS_MODE_SETTING_KEYS: string[] = [
   'continuous-settings_reader_crop_strength',
   'settings_reader_webtoon_width',
   'settings_reader_webtoon_turn_distance',
+  'settings_reader_continuous_page_gap',
 ]
 
 const LAYOUT_SETTING_KEYS: string[] = [
@@ -690,6 +695,58 @@ export struct ReaderSettingsPage {
     }
   }
 
+  private pageGap(continuous: boolean): ReaderPageGap {
+    return continuous ? this.readMode.pageGapContinuous : this.readMode.pageGapPaged
+  }
+
+  private pageGapLabel(gap: ReaderPageGap): Resource {
+    if (gap === 'compact') return $r('app.string.settings_reader_page_gap_compact')
+    if (gap === 'normal') return $r('app.string.settings_reader_page_gap_normal')
+    if (gap === 'wide') return $r('app.string.settings_reader_page_gap_wide')
+    return $r('app.string.settings_reader_page_gap_none')
+  }
+
+  @Builder
+  private PageGapMenu(continuous: boolean, select: (action: () => void) => void) {
+    Menu() {
+      ForEach(PAGE_GAPS, (gap: ReaderPageGap) => {
+        SettingsCheckedMenuItem({
+          label: this.pageGapLabel(gap),
+          selected: this.pageGap(continuous) === gap,
+          selectAction: () => {
+            select((): void => {
+              void ReadModeSettings.setPageGap(this.context(), continuous, gap, this.gallerySettings)
+                .catch((): void => { this.settingsSaveFailed() })
+            })
+          },
+        })
+      })
+    }
+  }
+
+  @Builder
+  private PageGapOption(continuous: boolean, keys: string[], index: number, favoritesOnly: boolean) {
+    if (this.settingShown(keys[index], favoritesOnly)) {
+      if (!favoritesOnly || this.hasFavorite(keys.slice(0, index))) ListRowDivider()
+      ReaderSettingOption({ settingKey: keys[index], favoriteList: favoritesOnly,
+        longPressEnabled: this.gallerySettings !== null,
+        onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
+        ConciseListRow({
+          title: continuous ? $r('app.string.settings_reader_continuous_page_gap') :
+            $r('app.string.settings_reader_page_gap'),
+          subtitle: continuous ? $r('app.string.settings_reader_continuous_page_gap_hint') :
+            $r('app.string.settings_reader_page_gap_hint'),
+          trailingText: this.pageGapLabel(this.pageGap(continuous)),
+          trailingDropdown: true,
+          dropdownMenuEnabled: true,
+          dropdownMenuBuilder: (select: (action: () => void) => void) => {
+            this.PageGapMenu(continuous, select)
+          },
+        })
+      }
+    }
+  }
+
   @Builder
   private WebtoonOption(width: boolean, favoritesOnly: boolean) {
     if (this.settingShown(CONTINUOUS_MODE_SETTING_KEYS[width ? 4 : 5], favoritesOnly)) {
@@ -1034,6 +1091,7 @@ export struct ReaderSettingsPage {
                 })
               }
             }
+            this.PageGapOption(false, PAGED_MODE_SETTING_KEYS, 7, favoritesOnly)
           }
         }
       }
@@ -1116,6 +1174,7 @@ export struct ReaderSettingsPage {
             }
             this.WebtoonOption(true, favoritesOnly)
             this.WebtoonOption(false, favoritesOnly)
+            this.PageGapOption(true, CONTINUOUS_MODE_SETTING_KEYS, 6, favoritesOnly)
           }
         }
       }

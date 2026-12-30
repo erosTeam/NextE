@@ -5825,6 +5825,38 @@
       "value": "Menu only"
     },
     {
+      "name": "settings_reader_page_gap",
+      "value": "Page gap"
+    },
+    {
+      "name": "settings_reader_page_gap_hint",
+      "value": "Spacing during page turns and between separate pages in two-page view"
+    },
+    {
+      "name": "settings_reader_continuous_page_gap",
+      "value": "Vertical scroll page gap"
+    },
+    {
+      "name": "settings_reader_continuous_page_gap_hint",
+      "value": "Spacing between adjacent pages when scrolling vertically"
+    },
+    {
+      "name": "settings_reader_page_gap_none",
+      "value": "Seamless"
+    },
+    {
+      "name": "settings_reader_page_gap_compact",
+      "value": "Compact"
+    },
+    {
+      "name": "settings_reader_page_gap_normal",
+      "value": "Standard"
+    },
+    {
+      "name": "settings_reader_page_gap_wide",
+      "value": "Wide"
+    },
+    {
       "name": "settings_reader_webtoon_width",
       "value": "Vertical scroll image width"
     },
