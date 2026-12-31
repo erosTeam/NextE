@@ -5825,6 +5825,10 @@
       "value": "Preset applied"
     },
     {
+      "name": "settings_reader_preferences_save_failed",
+      "value": "Could not save reading preferences"
+    },
+    {
       "name": "reader_preset_failed",
       "value": "Couldn’t update presets"
     },
@@ -6613,6 +6617,10 @@
       "value": "Previous"
     },
     {
+      "name": "reader_manual_crop_frame_label",
+      "value": "Frame"
+    },
+    {
       "name": "reader_manual_crop_show_frame",
       "value": "Show frame"
     },
@@ -6701,6 +6709,22 @@
       "value": "Smart key page turn"
     },
     {
+      "name": "settings_reader_volume_key_reversed_hint",
+      "value": "Use volume down/up for previous/next page"
+    },
+    {
+      "name": "settings_row_reader_eye_gaze_page_turn_detail",
+      "value": "Look at the bottom of the page, then glance up to turn the page (front camera stays on)"
+    },
+    {
+      "name": "settings_row_reader_smart_key_detail",
+      "value": "Swipe up for the previous page or down for the next page on the side key"
+    },
+    {
+      "name": "reader_preload_wifi_detail",
+      "value": "Load ahead only over Wi-Fi; pages you open still load normally"
+    },
+    {
       "name": "settings_row_reader_volume_key_behavior_title",
       "value": "Invert volume keys"
     },
@@ -6715,6 +6739,10 @@
     {
       "name": "reader_manual_crop_gallery_staged",
       "value": "Gallery crop updated. Save to apply."
+    },
+    {
+      "name": "reader_manual_crop_gallery_label",
+      "value": "Gallery"
     },
     {
       "name": "reader_manual_crop_stage_gallery",

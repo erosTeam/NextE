@@ -78,6 +78,17 @@ import {
 } from './MangaTranslationGuideSheet'
 import { ToriiWholePageLiveEvaluationRouteParams } from './ToriiWholePageLiveEvaluationPage'
 
+// The active configuration shares one set of local stores across page instances.
+// A reopened page must wait for the previous page's exit save, and a switch
+// must keep its save, activation and reload together even when storage is slow.
+let visualOperations: Promise<void> = Promise.resolve()
+
+function orderedVisualOperation<T>(work: () => Promise<T>): Promise<T> {
+  const result = visualOperations.then(work)
+  visualOperations = result.then((): void => {}, (): void => {})
+  return result
+}
+
 @ComponentV2
 export struct ComicTranslationSettingsPage {
   @Local private llmSources: LlmSourceProfilesState = connectLlmSourceProfiles();
@@ -137,20 +148,26 @@ export struct ComicTranslationSettingsPage {
     return this.getUIContext().getHostContext() as common.UIAbilityContext
   }
 
-  private async loadVisualSettings(): Promise<void> {
+  private loadVisualSettings(): Promise<void> {
+    const context = this.ctx()
+    return orderedVisualOperation(() => this.readVisualSettings(context))
+  }
+
+  private async readVisualSettings(context: common.UIAbilityContext): Promise<void> {
+    this.visualSettingsLoaded = false
     try {
       const configs: ComicTranslationConfigurationsSnapshot =
-        await ComicTranslationConfigurations.load(this.ctx())
+        await ComicTranslationConfigurations.load(context)
       this.configSnapshot = configs
       const snapshot: ComicVisualProviderSettingsSnapshot =
-        await ComicVisualProviderSettings.load(this.ctx())
+        await ComicVisualProviderSettings.load(context)
       const credential: ToriiWholePageCredential =
-        await ToriiWholePageSecretStore.read(this.ctx())
+        await ToriiWholePageSecretStore.read(context)
       const selfHostedSettings: MangaRenderingServiceSettingsSnapshot =
-        await MangaRenderingServiceSettings.load(this.ctx())
+        await MangaRenderingServiceSettings.load(context)
       const selfHostedAccount: MangaTranslatorUiAccount =
-        await MangaTranslatorUiAccountStore.read(this.ctx())
-      const koharuToken: string = await ComicVisualProviderSettings.readKoharuToken(this.ctx())
+        await MangaTranslatorUiAccountStore.read(context)
+      const koharuToken: string = await ComicVisualProviderSettings.readKoharuToken(context)
       this.visualRoute = snapshot.route
       this.sourceLanguageDraft = snapshot.sourceLanguage
       this.targetLanguageDraft = snapshot.targetLanguage
@@ -171,7 +188,7 @@ export struct ComicTranslationSettingsPage {
       )
       this.toriiApiKeyDraft = credential.toriiApiKey
       this.toriiCredits = await ToriiCreditsService.cached(
-        this.ctx(),
+        context,
         credential.toriiApiKey,
       )
       this.liveEvaluationReport = null
@@ -190,7 +207,28 @@ export struct ComicTranslationSettingsPage {
     }
   }
 
-  private async persistVisualSettings(showFailureToast: boolean = true): Promise<boolean> {
+  private persistVisualSettings(showFailureToast: boolean = true): Promise<boolean> {
+    if (!this.visualSettingsLoaded) return Promise.resolve(false)
+    const context = this.ctx()
+    const owner = this.configSnapshot.activeId
+    return orderedVisualOperation(async (): Promise<boolean> => {
+      if (!this.visualSettingsLoaded || owner !== this.configSnapshot.activeId) return false
+      return this.saveVisualSettings(context, showFailureToast)
+    })
+  }
+
+  private async saveBeforeActivation(context: common.UIAbilityContext): Promise<boolean> {
+    if (!this.visualSettingsLoaded) return true
+    // Edits made while flushing the old configuration still belong to it.
+    let key: string
+    do {
+      key = this.toriiApiKeyDraft.trim()
+      if (!await this.saveVisualSettings(context, true)) return false
+    } while (this.toriiApiKeyDraft.trim() !== key)
+    return true
+  }
+
+  private async saveVisualSettings(context: common.UIAbilityContext, showFailureToast: boolean): Promise<boolean> {
     const snapshot: ComicVisualProviderSettingsSnapshot =
       new ComicVisualProviderSettingsSnapshot()
     snapshot.route = this.visualRoute
@@ -201,12 +239,15 @@ export struct ComicTranslationSettingsPage {
     snapshot.toriiFontId = this.toriiFontId
     snapshot.koharuUrl = this.koharuUrlDraft.trim()
     const credential: ToriiWholePageCredential = new ToriiWholePageCredential()
-    credential.toriiApiKey = this.toriiApiKeyDraft.trim()
+    const draft = this.toriiApiKeyDraft
+    credential.toriiApiKey = draft.trim()
+    const koharuToken = this.koharuTokenDraft
     try {
-      await ComicVisualProviderSettings.save(this.ctx(), snapshot)
-      await ComicVisualProviderSettings.saveKoharuToken(this.ctx(), this.koharuTokenDraft)
-      await ToriiWholePageSecretStore.save(this.ctx(), credential)
-      this.toriiApiKeyDraft = credential.toriiApiKey
+      await ComicVisualProviderSettings.save(context, snapshot)
+      await ComicVisualProviderSettings.saveKoharuToken(context, koharuToken)
+      await ToriiWholePageSecretStore.save(context, credential)
+      // Normalize only the draft that was saved. The field stays editable during I/O.
+      if (this.toriiApiKeyDraft === draft) this.toriiApiKeyDraft = credential.toriiApiKey
     } catch (error) {
       DiagnosticLogger.warn(
         'comic-translation',
@@ -218,12 +259,12 @@ export struct ComicTranslationSettingsPage {
       }
       return false
     }
-    if (!await this.persistSelfHostedDrafts(showFailureToast)) {
+    if (!await this.persistSelfHostedDrafts(context, showFailureToast)) {
       return false
     }
     try {
-      await ComicTranslationConfigurations.syncActive(this.ctx())
-      this.configSnapshot = await ComicTranslationConfigurations.load(this.ctx())
+      await ComicTranslationConfigurations.syncActive(context)
+      this.configSnapshot = await ComicTranslationConfigurations.load(context)
     } catch (error) {
       DiagnosticLogger.warn(
         'comic-translation',
@@ -238,7 +279,7 @@ export struct ComicTranslationSettingsPage {
     return true
   }
 
-  private async persistSelfHostedDrafts(showFailureToast: boolean): Promise<boolean> {
+  private async persistSelfHostedDrafts(context: common.UIAbilityContext, showFailureToast: boolean): Promise<boolean> {
     if (!this.visualSettingsLoaded ||
       (!this.selfHostedUrlDirty && !this.selfHostedCredentialDirty)) {
       return true
@@ -247,10 +288,10 @@ export struct ComicTranslationSettingsPage {
       const snapshot: MangaRenderingServiceSettingsSnapshot =
         new MangaRenderingServiceSettingsSnapshot()
       snapshot.baseUrl = this.selfHostedUrlDraft.trim()
-      await MangaRenderingServiceSettings.save(this.ctx(), snapshot)
+      await MangaRenderingServiceSettings.save(context, snapshot)
       if (this.selfHostedCredentialDirty) {
         const account: MangaTranslatorUiAccount = this.selfHostedDraftAccount()
-        await MangaTranslatorUiAccountStore.save(this.ctx(), account)
+        await MangaTranslatorUiAccountStore.save(context, account)
         MangaTranslatorUiSessionService.clearCachedSessions()
         this.selfHostedUsernameDraft = account.username
         this.selfHostedPasswordDraft = account.password
@@ -258,7 +299,7 @@ export struct ComicTranslationSettingsPage {
       this.selfHostedUrlDirty = false
       this.selfHostedCredentialDirty = false
       const stored: MangaRenderingServiceSettingsSnapshot =
-        await MangaRenderingServiceSettings.load(this.ctx())
+        await MangaRenderingServiceSettings.load(context)
       this.selfHostedUrlDraft = stored.baseUrl
       return true
     } catch (error) {
@@ -399,16 +440,19 @@ export struct ComicTranslationSettingsPage {
     if (this.configBusy || targetId === this.configSnapshot.activeId) {
       return
     }
+    const context = this.ctx()
     this.configBusy = true
     try {
-      if (this.visualSettingsLoaded && !(await this.persistVisualSettings(true))) {
-        return
-      }
-      this.configSnapshot = await ComicTranslationConfigurations.switchTo(this.ctx(), targetId)
-      this.liveEvaluationReport = null
-      this.toriiLiveEvaluationReport = null
-      this.koharuStatus = ''
-      await this.loadVisualSettings()
+      await orderedVisualOperation(async (): Promise<void> => {
+        if (!await this.saveBeforeActivation(context)) {
+          return
+        }
+        this.configSnapshot = await ComicTranslationConfigurations.switchTo(context, targetId)
+        this.liveEvaluationReport = null
+        this.toriiLiveEvaluationReport = null
+        this.koharuStatus = ''
+        await this.readVisualSettings(context)
+      })
     } catch (error) {
       this.toast((error as Error).message)
     } finally {
@@ -433,25 +477,28 @@ export struct ComicTranslationSettingsPage {
     if (name.length === 0 || this.configBusy) {
       return
     }
+    const context = this.ctx()
     this.configBusy = true
     try {
-      if (this.configNameCreating) {
-        if (this.visualSettingsLoaded && !(await this.persistVisualSettings(true))) {
-          return
+      await orderedVisualOperation(async (): Promise<void> => {
+        if (this.configNameCreating) {
+          if (!await this.saveBeforeActivation(context)) {
+            return
+          }
+          this.configSnapshot = await ComicTranslationConfigurations.create(context, name)
+          this.liveEvaluationReport = null
+          this.toriiLiveEvaluationReport = null
+          this.koharuStatus = ''
+          await this.readVisualSettings(context)
+        } else {
+          this.configSnapshot = await ComicTranslationConfigurations.rename(
+            context,
+            this.configSnapshot.activeId,
+            name,
+          )
         }
-        this.configSnapshot = await ComicTranslationConfigurations.create(this.ctx(), name)
-        this.liveEvaluationReport = null
-        this.toriiLiveEvaluationReport = null
-        this.koharuStatus = ''
-        await this.loadVisualSettings()
-      } else {
-        this.configSnapshot = await ComicTranslationConfigurations.rename(
-          this.ctx(),
-          this.configSnapshot.activeId,
-          name,
-        )
-      }
-      this.configNameSheetShown = false
+        this.configNameSheetShown = false
+      })
     } catch (error) {
       this.toast((error as Error).message)
     } finally {
@@ -484,13 +531,16 @@ export struct ComicTranslationSettingsPage {
     if (this.configBusy) {
       return
     }
+    const context = this.ctx()
     this.configBusy = true
     try {
-      this.configSnapshot = await ComicTranslationConfigurations.remove(this.ctx(), id)
-      this.liveEvaluationReport = null
-      this.toriiLiveEvaluationReport = null
-      this.koharuStatus = ''
-      await this.loadVisualSettings()
+      await orderedVisualOperation(async (): Promise<void> => {
+        this.configSnapshot = await ComicTranslationConfigurations.remove(context, id)
+        this.liveEvaluationReport = null
+        this.toriiLiveEvaluationReport = null
+        this.koharuStatus = ''
+        await this.readVisualSettings(context)
+      })
     } catch (error) {
       this.toast((error as Error).message)
     } finally {

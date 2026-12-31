@@ -7,7 +7,7 @@ import { LocalDataStore } from './LocalDataStore'
 import { PageBookmark, bookmarkImageName, bookmarkImage } from './PageBookmarkFiles'
 import { PageBookmarkRepository, pageBookmarkChanges } from './PageBookmarkRepository'
 
-const pending = new Set<string>()
+const pending = new Map<string, () => boolean>()
 
 // Preserve dialogue at both edges. A long strip opens at the top, so preview that landing.
 export function bookmarkRegion(width: number, height: number): image.Region {
@@ -63,16 +63,21 @@ export class PageBookmarkThumbnail {
     stillRequested: () => boolean = (): boolean => true): Promise<void> {
     const name = bookmarkImageName(mark.gid, mark.pageIndex)
     const revision = PageBookmarkRepository.restoreRevision
-    // The host accepted an actual displayed original. Leaving the page is not a revocation.
-    // A restore, deletion or replacement still invalidates the exact row before publication.
-    const current = (): boolean => !pageBookmarkChanges.restoring &&
-      revision === PageBookmarkRepository.restoreRevision && stillRequested()
-    const job = name + ':' + mark.updatedAt + ':' + revision
-    if (!name || !current() || pending.has(job) || bookmarkImage(context.filesDir, mark) ||
+    if (!name || pageBookmarkChanges.restoring || !stillRequested() || bookmarkImage(context.filesDir, mark) ||
       (!uri.startsWith('/') && !uri.startsWith('file://'))) return
+    const job = name + ':' + mark.pageKey + ':' + mark.updatedAt + ':' + mark.thumbPath + ':' + revision
+    // One encode per exact row. A reopened sheet can take over a departed tile's
+    // request. A displayed original remains valid independently of the sheet.
+    const owner = pending.get(job)
+    if (owner) {
+      if (!owner()) pending.set(job, stillRequested)
+      return
+    }
+    const current = (): boolean => !pageBookmarkChanges.restoring &&
+      revision === PageBookmarkRepository.restoreRevision && pending.get(job)?.() === true
     const path = context.filesDir + '/' + name
     const temp = path + '.' + util.generateRandomUUID(true) + '.tmp'
-    pending.add(job)
+    pending.set(job, stillRequested)
     let stage = 'encode'
     try {
       // NextE display URIs prepend file:// to the raw sandbox path, including literal % and #.

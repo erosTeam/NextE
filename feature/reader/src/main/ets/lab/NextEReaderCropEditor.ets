@@ -1,3 +1,4 @@
+import { ReaderSelectionToolbar, ReaderSelectionToolbarAction, SELECTION_TOOLBAR_CLEARANCE } from 'shared'
 import { ReaderCancellation, ReaderImageCropBounds } from '@reader-kit/core'
 import { AppIconButton, AppStrings, ThemeConstants } from 'shared'
 import { NextEReaderCropEdits, NextEReaderCropPreview, NextEReaderCropRule, NextEReaderManualCrop,
@@ -40,6 +41,7 @@ export struct NextEReaderCropEditor {
   @Param saving: boolean = false
   @Param topInset: number = 0
   @Param bottomInset: number = 0
+  @Param blurEnabled: boolean = true
   @Event loadPage: (index: number, cancellation: ReaderCancellation) => Promise<NextEReaderCropPreview> =
     async () => { throw new Error('reader_crop_preview_unavailable') }
   @Event onSave: (edits: NextEReaderCropEdits) => void = () => {}
@@ -288,39 +290,23 @@ export struct NextEReaderCropEditor {
     }.width(this.imageWidth + HANDLE_SIZE).height(this.imageHeight + HANDLE_SIZE)
   }
 
-  @Builder
-  private ToolbarAction(label: () => string, icon: () => Resource, enabled: () => boolean, action: () => void, id: string) {
-    Button({ type: ButtonType.Normal }) {
-      Column({ space: ThemeConstants.SPACE_XS }) {
-        SymbolGlyph(icon()).fontSize(21).fontColor([Color.White])
-        Text(label()).fontColor(Color.White).textAlign(TextAlign.Center)
-          .maxLines(2).minFontSize(9).maxFontSize(ThemeConstants.FONT_SIZE_CAPTION)
-          .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
-      }
-    }.layoutWeight(1).height(56).backgroundColor(Color.Transparent).borderRadius(24)
-      .accessibilityText(label()).enabled(enabled()).onClick((): void => { if (enabled()) action() }).id(id)
-  }
-
-  @Builder
-  private EditorActions() {
-    Row() {
-      this.ToolbarAction(
-        (): string => AppStrings.get(this.original ? 'reader_manual_crop_show_frame' : 'reader_manual_crop_show_original'),
-        (): Resource => this.original ? $r('sys.symbol.crop') : $r('sys.symbol.arrow_outward_and_rectangle'),
-        (): boolean => this.editable(), (): void => { this.original = !this.original }, 'reader-crop-original')
-      if (this.pageCount > 1) {
-        this.ToolbarAction((): string => AppStrings.get('reader_manual_crop_stage_gallery'), (): Resource => $r('sys.symbol.book'),
-          (): boolean => this.editable(), (): void => { this.stageGallery() }, 'reader-crop-stage-gallery')
-      }
-      this.ToolbarAction((): string => AppStrings.get('common_save'), (): Resource => $r('sys.symbol.checkmark'),
-        (): boolean => this.dirty && !this.saving && !this.loading,
-        (): void => { this.onSave(this.edits.copy()) }, 'reader-crop-save')
-    }.width(ThemeConstants.readerToolbarWidth(this.pageCount > 1 ? 3 : 2))
-      .constraintSize({ maxWidth: '100%' })
-      .padding({ left: ThemeConstants.READER_TOOLBAR_INSET, right: ThemeConstants.READER_TOOLBAR_INSET })
-      .borderRadius(28)
-      .backgroundColor(ThemeConstants.READER_BACKGROUND_GRAY)
-      .margin({ bottom: this.bottomInset + ThemeConstants.SPACE_SM })
+  private toolbarActions(): ReaderSelectionToolbarAction[] {
+    const originalLabel = AppStrings.get(this.original ? 'reader_manual_crop_show_frame' : 'reader_manual_crop_show_original')
+    const actions: ReaderSelectionToolbarAction[] = [{ id: 'reader-crop-original',
+      label: this.original ? AppStrings.get('reader_manual_crop_frame_label') : originalLabel,
+      accessibilityText: originalLabel, icon: this.original ? $r('sys.symbol.crop') : $r('sys.symbol.arrow_outward_and_rectangle'),
+      enabled: this.editable(), onClick: (): void => { this.original = !this.original } }]
+    if (this.pageCount > 1) {
+      // Match KomaReaderCropEditor’s short scope label within the native toolbar.
+      // NextE stages the whole gallery and keeps the full action for screen readers.
+      actions.push({ id: 'reader-crop-stage-gallery', label: AppStrings.get('reader_manual_crop_gallery_label'),
+        accessibilityText: AppStrings.get('reader_manual_crop_stage_gallery'),
+        icon: $r('sys.symbol.book'), enabled: this.editable(), onClick: (): void => { this.stageGallery() } })
+    }
+    const save = AppStrings.get('common_save')
+    actions.push({ id: 'reader-crop-save', label: save, accessibilityText: save, icon: $r('sys.symbol.checkmark'),
+      enabled: this.dirty && !this.saving && !this.loading, onClick: (): void => { this.onSave(this.edits.copy()) } })
+    return actions
   }
 
   @Builder private ReaderHeader() {
@@ -371,10 +357,12 @@ export struct NextEReaderCropEditor {
             this.areaWidth = Number(size.width)
             this.areaHeight = Number(size.height)
           })
-        Blank().height(72)
+        Blank().height(SELECTION_TOOLBAR_CLEARANCE)
       }.width('100%').height('100%').padding({ top: this.topInset, bottom: this.bottomInset })
         .backgroundColor(ThemeConstants.READER_BACKGROUND_BLACK)
-      this.EditorActions()
+      ReaderSelectionToolbar({ actions: this.toolbarActions(), bottomInset: this.bottomInset,
+        availableWidth: this.areaWidth, blurEnabled: this.blurEnabled, contentColor: Color.White,
+        disabledContentColor: ThemeConstants.READER_PAGE_NUMBER_TEXT, fallbackSurfaceColor: ThemeConstants.READER_BACKGROUND_GRAY })
     }.width('100%').height('100%').id('nexte-reader-manual-crop-editor')
   }
 }

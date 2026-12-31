@@ -28,7 +28,15 @@ vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {
 } }).outputText, context)
 
 let strength = 'strong'
-const crop = new context.exports.NextEReaderCropSource('/cache/page.webp', 'reader-test', () => strength)
+const content = fs.readFileSync(path.join(root, 'third_party/reader-kit/reader-core/src/main/ets/ReaderContent.ets'), 'utf8')
+const core = {}
+vm.runInNewContext(ts.transpileModule(content, { compilerOptions: {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+} }).outputText, { exports: core })
+const policy = new context.exports.NextEReaderCropPolicy()
+policy.strength = () => strength
+const readerPage = new core.ReaderPage(new core.ReaderUnitKey('test', 'gallery', 'unit'), 'page', 0)
+const crop = new context.exports.NextEReaderCropSource('/cache/page.webp', 'reader-test', policy, readerPage)
 assert.deepEqual({ ...(await crop.read()) }, { left: .1, top: .2, right: .3, bottom: .4 })
 strength = 'conservative'
 await crop.read()
@@ -47,13 +55,19 @@ vm.runInNewContext(ts.transpileModule(modeSource, { compilerOptions: {
 const { ReadMode, isContinuousReadMode } = modeContext.exports
 const pageTree = ts.createSourceFile('reader.ts', page.replace(/\bstruct /g, 'class '), ts.ScriptTarget.Latest, true)
 const pageClass = pageTree.statements.find(node => ts.isClassDeclaration(node) && node.name?.text === 'NextEReaderLabPage')
-const strengthMethod = pageClass.members.find(member => member.name?.text === 'cropStrength')
-const strengthContext = { exports: {}, isContinuousReadMode }
-vm.runInNewContext(ts.transpileModule(`export class Reader { ${strengthMethod.getText(pageTree)} }`, {
+const policySource = fs.readFileSync(path.join(root,
+  'third_party/reader-kit/reader-ui/src/main/ets/ReaderCropPolicy.ets'), 'utf8')
+const methods = ['cropStrength', 'initialCropBorders', 'manualCropMode', 'currentCropPolicy']
+  .map(name => pageClass.members.find(member => member.name?.text === name).getText(pageTree))
+const strengthContext = { exports: {}, isContinuousReadMode, ReadMode }
+vm.runInNewContext(ts.transpileModule(`${policySource}\nexport class Reader { ${methods.join('\n')} }`, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText, strengthContext)
 const reader = new strengthContext.exports.Reader()
-reader.readMode = { cropStrengthContinuous: 'strong', cropStrengthPaged: 'conservative' }
+reader.request = { preferencesReadWrite: true }
+reader.manualCropRevision = 0
+reader.readMode = { cropBordersPaged: true, cropBordersContinuous: true,
+  cropStrengthContinuous: 'strong', cropStrengthPaged: 'conservative' }
 // The two horizontal continuous choices share the established continuous crop settings.
 for (const mode of [ReadMode.VERTICAL, ReadMode.HORIZONTAL_CONTINUOUS_LTR, ReadMode.HORIZONTAL_CONTINUOUS_RTL]) {
   reader.readMode.mode = mode
@@ -61,24 +75,21 @@ for (const mode of [ReadMode.VERTICAL, ReadMode.HORIZONTAL_CONTINUOUS_LTR, ReadM
 }
 reader.readMode.mode = ReadMode.LTR
 assert.equal(reader.cropStrength(), 'conservative')
-assert.match(page, /new ReaderCropPolicy\([\s\S]*?this\.cropSourceRevision\(\)\)/)
-assert.match(page, /new NextEReaderLabAdapter\([\s\S]*?\(\): string => this\.cropStrength\(\)\)/)
-assert.match(page, /new NextEReaderSuperResolutionProvider\([\s\S]*?\(\): string => this\.cropStrength\(\)(?:\)|,)/)
-assert.match(page, /new NextEReaderTranslationProvider\([\s\S]*?\(\): string => this\.cropStrength\(\)(?:\)|,)/)
 
-for (const file of [
-  'NextEReaderLabAdapter.ets',
-  'NextEReaderSuperResolutionProvider.ets',
-  'NextEReaderTranslationProvider.ets',
-]) {
-  const text = fs.readFileSync(path.join(root, 'feature/reader/src/main/ets/lab', file), 'utf8')
-  assert.match(text, /new NextEReaderCropSource\(/)
-  assert.doesNotMatch(text, /ReaderPageCropService\.detect\(/)
+// Changing strength alone must refresh a retained page even when its mode does not change.
+for (const [mode, setting] of [[ReadMode.LTR, 'cropStrengthPaged'], [ReadMode.VERTICAL, 'cropStrengthContinuous']]) {
+  reader.readMode.mode = mode
+  const before = reader.currentCropPolicy().sourceRevision
+  reader.readMode[setting] = 'standard'
+  assert.notEqual(reader.currentCropPolicy().sourceRevision, before, setting)
 }
 
-console.log('NextE shared-reader crop strength bridge passed')
+// Exercise the actual host wiring for local, enhanced and translated assets, including manual overrides.
+await import('./test_reader_runtime_preferences.mjs')
 
 // Execute the shared owner rather than retaining a second host copy of its regression cases.
 const { execFileSync } = await import('node:child_process')
 execFileSync(process.execPath, ['--test', path.join(root,
   'third_party/reader-kit/tests/reader-file-crop-service.test.cjs')], { stdio: 'inherit' })
+
+console.log('NextE shared-reader crop strength bridge passed')

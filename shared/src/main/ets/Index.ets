@@ -15,6 +15,7 @@ export { InternalQaRoutes } from './constants/InternalQaRoutes'
 export { PageBookmark } from './storage/PageBookmarkFiles'
 export { PageBookmarkChanges, pageBookmarkChanges, PageBookmarkRepository } from './storage/PageBookmarkRepository'
 export { PageBookmarkThumbnail } from './storage/PageBookmarkThumbnail'
+export { ReaderSelectionToolbar, ReaderSelectionToolbarAction, SELECTION_TOOLBAR_CLEARANCE } from './components/ReaderSelectionToolbar'
 export { PageBookmarkGallery } from './components/PageBookmarkGallery'
 
 // model

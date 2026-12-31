@@ -572,6 +572,7 @@ function loadComicSettingsPage(configure) {
   vm.runInNewContext(transpiled, ctx)
   const page = new ctx.exports.ComicTranslationSettingsPage()
   page.getUIContext = () => ({
+    setKeyboardAvoidMode() {},
     getHostContext: () => ({}),
     getPromptAction: () => ({
       showToast: (options) => toasts.push(options.message),
@@ -587,6 +588,55 @@ function loadComicSettingsPage(configure) {
   page.selfHostedUsernameDraft = 'user-a'
   page.selfHostedPasswordDraft = 'pass-a'
   return { page, shared, calls, toasts, ConfigSnapshot }
+}
+
+for (const scenario of ['draft', 'reopen', 'switch']) {
+  test(`delayed Torii save preserves the second edit across ${scenario}`, async () => {
+    const { page, shared } = loadComicSettingsPage()
+    const pending = Promise.withResolvers()
+    const started = Promise.withResolvers()
+    let active = 'cfg-a'
+    const keys = new Map([['cfg-a', 'initial'], ['cfg-b', 'other']])
+    const switchTo = shared.ComicTranslationConfigurations.switchTo
+    shared.ComicTranslationConfigurations.switchTo = async (context, id) => {
+      active = id
+      return switchTo(context, id)
+    }
+    shared.ToriiWholePageSecretStore = {
+      read: async () => ({ toriiApiKey: keys.get(active) }),
+      save: async (_, credential) => {
+        if (credential.toriiApiKey === 'first') {
+          started.resolve()
+          await pending.promise
+        }
+        keys.set(active, credential.toriiApiKey)
+      },
+    }
+    page.toriiApiKeyDraft = 'first'
+    const old = page.persistVisualSettings()
+    await started.promise
+    page.toriiApiKeyDraft = 'second'
+    let next = page
+    let transition
+    if (scenario === 'reopen') {
+      page.aboutToDisappear()
+      next = new page.constructor()
+      next.getUIContext = page.getUIContext
+      transition = next.loadVisualSettings()
+    } else if (scenario === 'switch') {
+      transition = page.switchConfiguration('cfg-b')
+    }
+    await new Promise(resolve => setImmediate(resolve))
+    pending.resolve()
+    await Promise.all([old, transition])
+    assert.equal(next.toriiApiKeyDraft, scenario === 'switch' ? 'other' : 'second')
+    if (scenario !== 'draft') assert.equal(keys.get('cfg-a'), 'second')
+    assert.equal(keys.get('cfg-b'), 'other')
+    if (scenario === 'switch') {
+      await page.switchConfiguration('cfg-a')
+      assert.equal(page.toriiApiKeyDraft, 'second')
+    }
+  })
 }
 
 test('switchConfiguration aborts when visual settings save fails and retries after recovery', async () => {

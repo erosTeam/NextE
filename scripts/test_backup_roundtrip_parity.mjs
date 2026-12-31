@@ -289,8 +289,31 @@ for (const [fault, section, phase] of [
       if (/INSERT INTO local_favorites/i.test(sql)) failOnce()
     }
   }
-  if (fault === 'reapply') d.ThemeSettings.restore = async () => failOnce()
+  const bookmarks = d.PageBookmarkRepository
+  const originalMarks = await bookmarks.exportActive({})
+  let duringRestore, duringRollback
+  if (fault === 'reapply') {
+    d.ThemeSettings.restore = async () => {
+      if (fired) return
+      duringRestore = await bookmarks.exportActive({})
+      await assert.rejects(bookmarks.add({}, '42', 0, '42:1'))
+      failOnce()
+    }
+    const execute = d.store.executeSql
+    d.store.executeSql = (sql, args) => {
+      execute(sql, args)
+      if (fired && /DELETE FROM reader_page_bookmarks/i.test(sql)) {
+        // A reader can request a list while physical rollback is between delete and insert.
+        duringRollback = bookmarks.list({}, originalMarks[0].gid)
+      }
+    }
+  }
   const result = await d.BackupService.restoreBackup({}, envelope)
+  if (fault === 'reapply') {
+    assert.deepEqual(duringRestore, originalMarks)
+    assert.deepEqual(await duringRollback, await bookmarks.list({}, originalMarks[0].gid))
+    assert.deepEqual(await bookmarks.exportActive({}), originalMarks)
+  }
   checkOAuth(d, new Map(Object.entries(prefs)))
   assert.ok(fired, 'Injection missed ' + fault)
   assert.ok(!result.ok && !JSON.stringify(result).includes(marker), fault)

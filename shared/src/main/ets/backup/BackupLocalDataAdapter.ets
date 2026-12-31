@@ -66,6 +66,10 @@ export class BackupLocalRollback {
   }
 
   async restore(context: common.UIAbilityContext): Promise<void> {
+    await PageBookmarkRepository.rollbackLocalData((): Promise<void> => this.replaceTables(context))
+  }
+
+  private async replaceTables(context: common.UIAbilityContext): Promise<void> {
     const store = await LocalDataStore.open(context)
     store.beginTransaction()
     try {

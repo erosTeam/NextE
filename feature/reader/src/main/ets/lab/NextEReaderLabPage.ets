@@ -786,17 +786,20 @@ export struct NextEReaderLabPage {
     const session = this.session
     if (!session || !this.request.productionSources || !this.request.progressReadWrite ||
       this.bookmarkChanges.restoring) return
+    const gid = this.request.work
     const restore = PageBookmarkRepository.restoreRevision
+    const current = (): boolean => session === this.session && this.request.work === gid &&
+      !this.volumeDisposed && !this.hostClosing && !this.closeRequested &&
+      !this.bookmarkChanges.restoring && restore === PageBookmarkRepository.restoreRevision
     try {
-      const rows = await PageBookmarkRepository.list(this.getUIContext().getHostContext() as common.UIAbilityContext,
-        this.request.work)
-      if (session !== this.session || this.bookmarkChanges.restoring || restore !== PageBookmarkRepository.restoreRevision) return
+      const rows = await PageBookmarkRepository.list(this.getUIContext().getHostContext() as common.UIAbilityContext, gid)
+      if (!current()) return
       this.pageBookmarks = rows
       this.bookmarksLoaded = true
       const position = session.snapshot().observedPosition()
       if (position) this.fillBookmarkImages(position)
     } catch (_) {
-      this.bookmarkError()
+      if (current()) this.bookmarkError()
     }
   }
 
@@ -805,7 +808,8 @@ export struct NextEReaderLabPage {
   }
 
   private writableBookmarks(): boolean {
-    return this.request.productionSources === true && this.request.progressReadWrite && !this.bookmarkChanges.restoring &&
+    return this.readerUnlocked() && this.request.productionSources === true && this.request.progressReadWrite &&
+      !this.bookmarkChanges.restoring &&
       this.routeActive && this.labVisibility.foreground && !this.closeRequested && !this.hostClosing && !this.volumeDisposed
   }
 
@@ -984,12 +988,11 @@ export struct NextEReaderLabPage {
         const uri = this.bookmarkSource(frame)
         await PageBookmarkRepository.add(context, source.work, pageIndex, frame.part.pageKey,
           (mark: PageBookmark): void => { void PageBookmarkThumbnail.fill(context, mark, uri) })
-        // Wait for at most one queued read. Other galleries and thumbnail writes
-        // must not keep this reader busy while a global revision keeps changing.
-        if (session === this.session && !this.pageBookmarks.some((mark: PageBookmark): boolean =>
-          mark.pageIndex === pageIndex)) {
-          await this.loadPageBookmarks()
-        }
+      }
+      // The observer may have delivered an earlier snapshot. Read once behind
+      // the committed edit, including removal. Unrelated revisions cannot delay exit.
+      if (session === this.session && revision === PageBookmarkRepository.restoreRevision) {
+        await this.loadPageBookmarks()
       }
     } catch (_) {
       this.bookmarkError()
@@ -999,12 +1002,13 @@ export struct NextEReaderLabPage {
   @Builder
   private BookmarkSheet() {
     PageBookmarkGallery({
+      active: this.bookmarkSheetShown && this.writableBookmarks(),
       blurEnabled: this.readMode.controlBlur,
       marks: this.pageBookmarks,
-      missingImage: (mark: PageBookmark): void => {
+      missingImage: (mark: PageBookmark, visible: () => boolean): void => {
         const session = this.session
         const unit = this.unitKey
-        const active = (): boolean => this.bookmarkSheetShown && this.writableBookmarks() &&
+        const active = (): boolean => visible() && this.bookmarkSheetShown && this.writableBookmarks() &&
           session === this.session && mark.gid === this.request.work && session?.snapshot().unit?.key.equals(unit) === true
         if (!active()) return
         const uri = this.adapter?.bookmarkFile(unit, mark.pageIndex, mark.pageKey)
@@ -1014,7 +1018,7 @@ export struct NextEReaderLabPage {
       close: (): void => { this.bookmarkSheetShown = false },
       openPage: (mark: PageBookmark): void => {
         const state = this.session?.snapshot()
-        if (state && mark.gid === this.request.work && this.writableBookmarks() &&
+        if (state && this.bookmarkSheetShown && mark.gid === this.request.work && this.writableBookmarks() &&
           this.session?.seekSource(mark.pageIndex, this.unitKey, state.navigationRevision)) {
           this.bookmarkSheetShown = false
         } else {
@@ -1079,6 +1083,7 @@ export struct NextEReaderLabPage {
 
   private handleHostAction(id: string, source: ReaderUnitKey, navigation: number, sourceIndex: number,
     target?: ReaderImageMenuTarget): void {
+    if (!this.readerInputActive()) return
     if (id === 'copy-page') {
       void this.copyPage(source, navigation, sourceIndex, target)
       return
@@ -1088,7 +1093,7 @@ export struct NextEReaderLabPage {
       return
     }
     if (id === 'page-bookmarks') {
-      if (this.writableBookmarks() && this.currentTranslationTarget(source, navigation, sourceIndex)) {
+      if (!this.bookmarkBusy && this.writableBookmarks() && this.currentTranslationTarget(source, navigation, sourceIndex)) {
         this.bookmarkSheetShown = true
         void this.loadPageBookmarks()
       }
@@ -1521,7 +1526,7 @@ export struct NextEReaderLabPage {
     const scope = this.entryParams?.readerSettings
     if (!scope || this.manualCropTarget !== target || this.manualCropSaving || !edits.changed() ||
       !this.manualCropMode() || this.session !== target.session || !this.routeActive || !this.labVisibility.foreground ||
-      !this.unitKey.equals(target.page.unit)) return
+      !this.readerUnlocked() || !this.unitKey.equals(target.page.unit)) return
     this.manualCropSaving = true
     try {
       const next = NextEReaderManualCrop.parse(scope.manualCropData)
@@ -1560,6 +1565,7 @@ export struct NextEReaderLabPage {
   @Builder
   private ManualCropOverlay(target: CropTarget) {
     NextEReaderCropEditor({
+      blurEnabled: this.readMode.controlBlur,
       pageIndex: target.page.sourceIndex, pageCount: target.unit.pageCount, galleryId: target.page.unit.unit,
       saved: this.manualCrop, saving: this.manualCropSaving,
       canvasColor: this.readerCanvasBackground(), canvasInk: this.readerCanvasForeground(),
@@ -2070,7 +2076,6 @@ export struct NextEReaderLabPage {
                   }) })
                 .bindSheet($$this.bookmarkSheetShown, this.BookmarkSheet(), appSheetOptions({
                   detents: [SheetSize.LARGE], showClose: false,
-                  onDisappear: (): void => { this.bookmarkSheetShown = false },
                 }))
             } else {
             ReaderLabSurface({ session: this.session, initialUnit: this.unitKey, initialIndex: this.request.pageIndex,

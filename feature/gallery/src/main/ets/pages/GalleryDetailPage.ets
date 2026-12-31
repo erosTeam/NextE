@@ -1,4 +1,5 @@
-import { PageBookmark, PageBookmarkChanges, pageBookmarkChanges, PageBookmarkRepository, PageBookmarkGallery } from 'shared'
+import { connectReadMode, ReadModeState, connectSecuritySettings, SecuritySettingsState,
+  PageBookmark, PageBookmarkChanges, pageBookmarkChanges, PageBookmarkRepository, PageBookmarkGallery } from 'shared'
 import { GalleryActionStripRail } from '../components/GalleryActionRail'
 import { GalleryDetailActionRail } from '../components/GalleryCenteredActionRail'
 import { appMenuOptions, ReaderTrialEntryRelay } from 'shared'
@@ -353,6 +354,8 @@ export struct GalleryDetailPage {
   @Local themeDisplay: ThemeDisplayState = connectThemeDisplay();
   private followTouchState: ActionFollowTouchState = ActionFollowTouchTracker.initialState();
   @Local private pageBookmarks: PageBookmark[] = []
+  @Local private security: SecuritySettingsState = connectSecuritySettings()
+  @Local private readMode: ReadModeState = connectReadMode()
   @Local private bookmarkChanges: PageBookmarkChanges = pageBookmarkChanges
   private pendingBookmark: PageBookmark | null = null
   @Local detailSheetShown: boolean = false;
@@ -1558,7 +1561,9 @@ export struct GalleryDetailPage {
           if (kind === DETAIL_SHEET_BOOKMARKS) {
             const mark = this.pendingBookmark
             this.pendingBookmark = null
-            if (mark && !this.detailDisposed && mark.gid === this.params.gid) this.openReader(mark.pageIndex)
+            if (mark && this.bookmarkAccessible() && this.pageBookmarks.some((item: PageBookmark): boolean =>
+              item.gid === mark.gid && item.pageIndex === mark.pageIndex && item.pageKey === mark.pageKey &&
+              item.updatedAt === mark.updatedAt && item.gid === this.params.gid)) this.openReader(mark.pageIndex)
           }
         }
       },
@@ -2844,14 +2849,22 @@ export struct GalleryDetailPage {
     }
   }
 
+  private bookmarkAccessible(): boolean {
+    return !this.detailDisposed && !this.bookmarkChanges.restoring && !this.security.locked &&
+      !this.security.authenticating && !this.safeMode.restricted()
+  }
+
   @Builder
   private DetailSheet() {
     if (this.detailSheetKind === DETAIL_SHEET_BOOKMARKS) {
       PageBookmarkGallery({
+        active: this.isDetailSheetActive(DETAIL_SHEET_BOOKMARKS) && this.bookmarkAccessible(),
+        blurEnabled: this.readMode.controlBlur,
         marks: this.pageBookmarks,
         close: (): void => { this.closeDetailSheet() },
         openPage: (mark: PageBookmark): void => {
-          if (mark.gid !== this.params.gid || this.bookmarkChanges.restoring) return
+          if (mark.gid !== this.params.gid || !this.bookmarkAccessible() ||
+            !this.isDetailSheetActive(DETAIL_SHEET_BOOKMARKS)) return
           this.pendingBookmark = mark
           this.closeDetailSheet()
         },

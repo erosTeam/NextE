@@ -3,6 +3,7 @@ import { ThemeConstants } from '../theme/ThemeConstants'
 /** Standard full-width labeled text field used inside settings cards. */
 @ComponentV2
 export struct SettingsTextField {
+  @Param inputId: string | undefined = undefined;
   @Param label: ResourceStr = '';
   @Param value: string = '';
   @Param placeholder: ResourceStr = '';
@@ -36,6 +37,7 @@ export struct SettingsTextField {
           .width('100%')
       }
       TextInput({ text: this.fieldText, placeholder: this.placeholder })
+        .id(this.inputId)
         .type(this.inputType)
         .enableAutoFill(this.automaticInputFill)
         .width('100%')

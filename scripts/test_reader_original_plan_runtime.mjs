@@ -13,9 +13,11 @@ const copyable = values => ({ ...values, copy() { return copyable(this) } })
 const token = () => ({ cancelled: false, isCancelled() { return this.cancelled },
   check() { if (this.cancelled) throw new Error('cancelled') } })
 const deferred = () => { let resolve; const promise = new Promise(r => { resolve = r }); return { promise, resolve } }
-const cropModule = { NextEReaderCropSource: class {
-  constructor(path, identity, strength) { Object.assign(this, { path, identity, strength }) }
-} }
+const cropModule = {}
+const cropSource = fs.readFileSync(new URL('../feature/reader/src/main/ets/lab/NextEReaderCropSource.ets', import.meta.url), 'utf8')
+vm.runInNewContext(ts.transpileModule(cropSource, { compilerOptions: {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
+} }).outputText, { exports: cropModule, require: () => ({}) })
 function fixture(resolveOriginal) {
   const downloads = []
   const context = { exports: {}, EH_IMAGE_PRIORITY_HIGH: 0,
@@ -24,7 +26,7 @@ function fixture(resolveOriginal) {
       downloads.push({ url, key, force }); return { displayUri: url, filePath: 'local-file', bytes: 42 }
     } },
     ReaderImageInformation: class {}, ReaderFileInformation: class { constructor(path, facts) { this.facts = facts } },
-    NextEReaderCropSource: class { constructor(path) { this.path = path } },
+    ...cropModule,
     ReaderAsset: class { constructor(uri, release, information) { Object.assign(this, { uri, release, information }) } },
   }
   vm.runInNewContext(ts.transpileModule(source, { compilerOptions: {

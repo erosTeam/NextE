@@ -343,13 +343,14 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
 
 const { ReaderUnitKey } = require(path.join(root, 'third_party/reader-kit/tests/load-core.cjs'))('ReaderSession')
 const { ReaderInputPort } = require(path.join(root, 'third_party/reader-kit/tests/load-core.cjs'))('ReaderInputPort')
-function observationHost() {
+function observationHost(bindings = {}) {
   const writes = [], ready = [], geometry = [], flushed = []
   class Empty { close() {} }
   const exported = {}
   vm.runInNewContext(ts.transpileModule(`export class Host { ${[
     'resetObservedSessionTracking', 'observeReaderPosition', 'persistObserved', 'aboutToAppear', 'aboutToDisappear',
     'volumeAdmitted', 'smartKeyAdmitted', 'turnInputActive', 'readerInputActive', 'readerUnlocked', 'gazeAdmitted', 'gazeRequested',
+    'currentCropPolicy', 'manualCropMode', 'initialCropBorders', 'cropStrength', 'writableBookmarks',
   ].map(hostMethod).join('\n')} }`, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
   } }).outputText, {
@@ -365,7 +366,7 @@ function observationHost() {
       setIndex: (_context, work, index) => writes.push([work, index]),
       flush: () => flushed.push(true),
     },
-    console,
+    console, ...bindings,
   })
   const host = new exported.Host()
   Object.assign(host, {
@@ -390,9 +391,92 @@ function observationHost() {
   return { host, writes, ready, geometry, flushed, position }
 }
 {
+  // Use the host's live crop callbacks for all three assets. File headers
+  // and model outputs are supplied locally without a camera or service.
+  const load = require(path.join(root, 'third_party/reader-kit/tests/load-core.cjs'))
+  const kit = { ...load('ReaderContent'), ...load('ReaderSession'), ...load('ReaderImageCrop'),
+    ...load('ReaderImageInformation'), ...load('ReaderProcessingCoordinator') }
+  const detections = []
+  const deps = {
+    '@reader-kit/core': kit, '@reader-kit/ui': { ReaderFileInformation: class {} },
+    '@kit.CoreFileKit': {}, '@kit.ArkData': {}, '@kit.ShareKit': {}, '../viewmodel/ReaderViewModel': {},
+    './NextEReaderFailure': {}, '@kit.ImageKit': { image: { createImageSource: () => ({
+      async getImageInfo() { return { size: { width: 900, height: 1200 } } }, async release() {},
+    }) } },
+    './NextEReaderTranslationProbe': { connectNextEReaderTranslationProbe: () => ({
+      deliver() {}, result: () => '/cache/translated.png', async pauseBeforeResult() {}, unavailable: () => false,
+    }) },
+    shared: {
+      DiagnosticLogger: { info() {} },
+      ReaderPageCropService: { async detectFile(file, strength) {
+        detections.push([file, strength])
+        return new kit.ReaderImageCropBounds(.05)
+      } },
+      ReaderSuperResolutionTaskPriority: { CURRENT: 0 },
+      async readerSuperResolutionProcess() { return { applied: true, filePath: '/cache/enhanced.jpg' } },
+      readerSuperResolutionReleaseOwner() {},
+    },
+  }
+  const read = file => compile(fs.readFileSync(path.join(root, file + '.ets'), 'utf8'), deps)
+  const lab = name => read('feature/reader/src/main/ets/lab/' + name)
+  const manual = lab('../model/ReaderManualCrop')
+  deps['../model/ReaderManualCrop'] = manual
+  const crop = lab('NextEReaderCropSource')
+  deps['./NextEReaderCropSource'] = crop
+  const sr = lab('NextEReaderSuperResolutionProvider'), translation = lab('NextEReaderTranslationProvider')
+  const { host } = observationHost({ ...modes, ...read('third_party/reader-kit/reader-ui/src/main/ets/ReaderCropPolicy'),
+    ...crop, ...lab('NextEReaderLabAdapter'), ...sr, ...translation })
+  host.aboutToAppear()
+  host.request.preferencesReadWrite = true
+  host.entryParams = { readerSettings: {} }
+  host.manualCrop = new manual.NextEReaderManualCrop()
+  host.manualCropRevision = 0
+  host.readMode = { mode: modes.ReadMode.RTL, cropBordersPaged: true, cropBordersContinuous: true,
+    cropStrengthPaged: 'conservative', cropStrengthContinuous: 'strong' }
+  const page = new kit.ReaderPage(host.unitKey, 'page', 0)
+  const token = new kit.ReaderCancellation()
+  host.adapter.pages.set(page.key, { imageUrl: 'file:///cache/page.jpg', copy() { return this } })
+  host.adapter.localUnits.set('123', { archiveSource: null, source: { variant: 'original' } })
+  host.preloadProcessingSource = async () => new kit.ReaderAsset('file:///cache/page.jpg')
+  host.enhancementTargetWidth = () => 900
+  host.superResolutionConfiguration = () => new sr.NextEReaderSuperResolutionConfiguration(true, 'model', 'cpu', 1200)
+  host.translationConfiguration = () => new translation.NextEReaderTranslationConfiguration(true, 'local', 'zh-CN', 'auto', 1)
+  const assets = [await host.adapter.load(page, 'original', token, false)]
+  for (const [variant, config] of [['enhanced', host.superResolutionConfiguration()], ['translated', host.translationConfiguration()]]) {
+    const plan = await host.translationProviderRef.prepareVariant(page, variant, config.identity(), token)
+    assets.push(await plan.load(token, false))
+  }
+  const before = host.currentCropPolicy()
+  assert.ok(before.enabled && before.available)
+  for (const asset of assets) await asset.crop.read()
+  host.readMode.mode = modes.ReadMode.HORIZONTAL_CONTINUOUS_RTL
+  assert.notEqual(host.currentCropPolicy().sourceRevision, before.sourceRevision)
+  for (const asset of assets) await asset.crop.read()
+  assert.deepEqual(detections, ['conservative', 'strong'].flatMap(strength =>
+    ['/cache/page.jpg', '/cache/enhanced.jpg', '/cache/translated.png'].map(file => [file, strength])))
+  host.readMode.mode = modes.ReadMode.RTL
+  host.readMode.cropBordersPaged = false
+  assert.equal(host.currentCropPolicy().enabled, false)
+  for (const asset of assets) assert.equal((await asset.crop.read()).applied(), false)
+  const edits = new manual.NextEReaderCropEdits()
+  edits.pages.set(page.key, new manual.NextEReaderCropRule(new kit.ReaderImageCropBounds(.1), .75))
+  host.manualCrop.apply('123', edits)
+  host.manualCropRevision++
+  assert.equal(host.currentCropPolicy().enabled, true)
+  host.readMode.cropBordersPaged = true
+  assert.notEqual(host.currentCropPolicy().sourceRevision, before.sourceRevision)
+  for (const asset of assets) {
+    assert.equal((await asset.crop.read()).left, .1)
+    asset.release()
+  }
+  assert.equal(detections.length, 6)
+  console.log('PASS currentCropPolicy and local, enhanced, translated assets share live strength and manual override')
+}
+{
   const { host } = observationHost()
   host.aboutToAppear()
   Object.assign(host, { session: {}, entryPhase: 'ready', manualCropTarget: null,
+    bookmarkChanges: { restoring: false },
     securitySettings: { locked: false, authenticating: false }, safeMode: { restricted: () => false },
     readMode: { volumeKeyTurnReady: true, volumeKeyTurn: true, smartKeyPageTurnEnabled: true,
       restoreResult: 'applied', eyeGazePageTurnEnabled: true } })
@@ -401,6 +485,10 @@ function observationHost() {
   assert.equal(host.volumeInput.move('next'), true)
   assert.equal(host.smartKeyAdmitted(), true)
   assert.equal(host.gazeAdmitted(), true)
+  assert.equal(host.writableBookmarks(), true)
+  host.bookmarkChanges.restoring = true
+  assert.equal(host.writableBookmarks(), false)
+  host.bookmarkChanges.restoring = false
   for (const state of [{ readerSettingsSheetShown: true }, { bookmarkSheetShown: true }, { manualCropTarget: {} },
     { securitySettings: { authenticating: true } }, { securitySettings: { locked: true } },
     { safeMode: { restricted: () => true } }]) {
@@ -409,6 +497,7 @@ function observationHost() {
     assert.equal(host.volumeInput.move('next'), false)
     assert.equal(host.smartKeyAdmitted(), false)
     assert.equal(host.gazeAdmitted(), false)
+    if (state.securitySettings || state.safeMode) assert.equal(host.writableBookmarks(), false)
     host[key] = previous
   }
   host.turnAssistMenuShown = true

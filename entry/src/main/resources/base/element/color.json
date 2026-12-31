@@ -1,5 +1,6 @@
 {
   "color": [
+    { "name": "reader_floating_fill", "value": "#CCFFFFFF" },
     { "name": "page_bookmark_danger", "value": "#B3261E" },
     {
       "name": "start_window_background",

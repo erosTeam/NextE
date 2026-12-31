@@ -22,7 +22,12 @@ const output = ts.transpileModule(`export class Host { ${cropMethod.getText(tree
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText
 const exports = {}
-vm.runInNewContext(output, { exports, require, ReadMode: { VERTICAL: 'vertical' } })
+const modeSource = fs.readFileSync(path.join(root, 'shared/src/main/ets/state/ReadModeState.ets'), 'utf8')
+const modeContext = { exports: {}, require: () => ({}), ObservedV2: value => value, Trace() {} }
+vm.runInNewContext(ts.transpileModule(modeSource, { compilerOptions: {
+  module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020, experimentalDecorators: true,
+} }).outputText, modeContext)
+vm.runInNewContext(output, { exports, require, isContinuousReadMode: modeContext.exports.isContinuousReadMode })
 
 for (const [request, labRequest, readMode, expected] of [
   [{ preferencesReadWrite: true }, { cropBorders: true },

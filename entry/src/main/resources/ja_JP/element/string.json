@@ -5825,6 +5825,10 @@
       "value": "プリセットを適用しました"
     },
     {
+      "name": "settings_reader_preferences_save_failed",
+      "value": "読書設定を保存できませんでした"
+    },
+    {
       "name": "reader_preset_failed",
       "value": "プリセットを更新できませんでした"
     },
@@ -6613,6 +6617,10 @@
       "value": "前のページ"
     },
     {
+      "name": "reader_manual_crop_frame_label",
+      "value": "枠を表示"
+    },
+    {
       "name": "reader_manual_crop_show_frame",
       "value": "枠を表示"
     },
@@ -6701,6 +6709,22 @@
       "value": "スマートキーページフリップ"
     },
     {
+      "name": "settings_reader_volume_key_reversed_hint",
+      "value": "音量ダウン/アップで前/次のページへ移動"
+    },
+    {
+      "name": "settings_row_reader_eye_gaze_page_turn_detail",
+      "value": "ページの下部を眺め、その後上を向いてページを回転させましょう（前カメラは常にオン）"
+    },
+    {
+      "name": "settings_row_reader_smart_key_detail",
+      "value": "側キーで上をスワイプで前ページ、下をスワイプで後ページ"
+    },
+    {
+      "name": "reader_preload_wifi_detail",
+      "value": "Wi-Fiのみで事前ロード；開くページは通常のロード方法でロードされます"
+    },
+    {
       "name": "settings_row_reader_volume_key_behavior_title",
       "value": "ボリュームキーを逆転"
     },
@@ -6715,6 +6739,10 @@
     {
       "name": "reader_manual_crop_gallery_staged",
       "value": "ギャラリーのトリミングを仮設定しました。保存すると適用されます。"
+    },
+    {
+      "name": "reader_manual_crop_gallery_label",
+      "value": "全ページ"
     },
     {
       "name": "reader_manual_crop_stage_gallery",

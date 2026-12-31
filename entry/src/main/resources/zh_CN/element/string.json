@@ -5825,6 +5825,10 @@
       "value": "已套用预设"
     },
     {
+      "name": "settings_reader_preferences_save_failed",
+      "value": "无法保存阅读偏好"
+    },
+    {
       "name": "reader_preset_failed",
       "value": "预设读写失败"
     },
@@ -6613,6 +6617,10 @@
       "value": "上一页"
     },
     {
+      "name": "reader_manual_crop_frame_label",
+      "value": "显示裁框"
+    },
+    {
       "name": "reader_manual_crop_show_frame",
       "value": "显示裁框"
     },
@@ -6701,6 +6709,22 @@
       "value": "智控键翻页"
     },
     {
+      "name": "settings_reader_volume_key_reversed_hint",
+      "value": "音量减/加对应上一页/下一页"
+    },
+    {
+      "name": "settings_row_reader_eye_gaze_page_turn_detail",
+      "value": "看到页面底部后抬眼即可翻页（前置摄像头保持开启）"
+    },
+    {
+      "name": "settings_row_reader_smart_key_detail",
+      "value": "在侧边智控键上滑翻上一页，下滑翻下一页"
+    },
+    {
+      "name": "reader_preload_wifi_detail",
+      "value": "只在 Wi-Fi 下提前加载；当前阅读页面仍正常加载"
+    },
+    {
       "name": "settings_row_reader_volume_key_behavior_title",
       "value": "反转音量键"
     },
@@ -6715,6 +6739,10 @@
     {
       "name": "reader_manual_crop_gallery_staged",
       "value": "已暂存画廊裁边，保存后生效"
+    },
+    {
+      "name": "reader_manual_crop_gallery_label",
+      "value": "套用画廊"
     },
     {
       "name": "reader_manual_crop_stage_gallery",
