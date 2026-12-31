@@ -1964,6 +1964,8 @@ export struct NextEReaderLabPage {
               ReaderSurface({ session: this.session, initialUnit: this.unitKey, initialIndex: this.request.pageIndex,
                 imageScaleType: this.readMode.imageScaleType, zoomStart: this.readMode.zoomStart,
                 doubleTapEnabled: this.readMode.doubleTapZoomEnabled, doubleTapIntervalMs: this.readMode.doubleTapIntervalMs,
+                // Only the surface owns image holds and press feedback. More and HD stay available.
+                imageLongPressEnabled: this.readMode.imageLongPressEnabled,
                 imageEffects: readerImageEffects(this.readerDisplay.effective()),
                 chromeSuppressed: this.filterPreviewActive(),
                 modeControl: (params: ReaderModeControlParams): void => { this.HostModeControl(params) },

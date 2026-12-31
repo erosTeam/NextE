@@ -1110,6 +1110,7 @@ export struct ImageBlockSettingsPage {
   @Builder
   private RuleSheet() {
     AppModalScaffold({
+      expandable: true,
       title: $r('app.string.image_block_rule_settings'),
       showConfirmAction: false,
       showSecondaryAction: this.selectedRuleIsLocal(),

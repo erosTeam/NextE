@@ -198,6 +198,7 @@ export struct GalleryActionStripRail {
       .justifyContent(FlexAlign.Start)
     }
     .scrollable(ScrollDirection.Horizontal)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .nestedScroll({
       scrollForward: NestedScrollMode.SELF_ONLY,
       scrollBackward: NestedScrollMode.SELF_ONLY,

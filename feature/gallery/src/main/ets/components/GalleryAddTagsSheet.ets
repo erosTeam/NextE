@@ -367,9 +367,10 @@ export struct GalleryAddTagsSheet {
         .contentEndOffset(this.layout.keyboardHeight)
         .clip(true)
         .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.None)
+        .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
         .nestedScroll({
-          scrollForward: NestedScrollMode.SELF_FIRST,
+          // Bounce the list under the HDS title. Downward drags still reach the sheet.
+          scrollForward: NestedScrollMode.SELF_ONLY,
           scrollBackward: NestedScrollMode.SELF_FIRST,
         })
       }

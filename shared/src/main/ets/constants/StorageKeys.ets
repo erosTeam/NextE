@@ -59,6 +59,7 @@ export class StorageKeys {
   static readonly READING_ZOOM_START: string = 'reading.zoomStart'
   static readonly READING_DOUBLE_TAP_ZOOM_ENABLED: string = 'reading.doubleTapZoomEnabled'
   static readonly READING_DOUBLE_TAP_INTERVAL_MS: string = 'reading.doubleTapIntervalMs'
+  static readonly READING_IMAGE_LONG_PRESS_ENABLED: string = 'reading.imageLongPressEnabled'
   static readonly READING_VOLUME_KEY_REVERSE: string = 'reading.volumeKeyReverse'
   static readonly READING_SMART_KEY_PAGE_TURN_ENABLED: string = 'reading.smartKeyPageTurnEnabled'
   static readonly READING_EYE_GAZE_PAGE_TURN_ENABLED: string = 'reading.eyeGazePageTurnEnabled'

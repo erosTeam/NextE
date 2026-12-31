@@ -136,6 +136,7 @@ export struct SystemSymbolBrowserPage {
             )
           }
           .columnsTemplate(`repeat(auto-fit, ${ThemeConstants.SYSTEM_SYMBOL_GRID_MIN_WIDTH}vp)`)
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .columnsGap(ThemeConstants.SPACE_SM)
           .rowsGap(ThemeConstants.SPACE_SM)
           .scrollBar(BarState.Off)

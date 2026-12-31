@@ -83,6 +83,7 @@ export struct EhPasswordLoginPage {
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .padding({
         top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT,
         left: this.layout.sidePadding(0, this.formViewport).left,

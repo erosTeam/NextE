@@ -6573,6 +6573,14 @@
       "value": "Copy page image"
     },
     {
+      "name": "reader_image_long_press_menu_title",
+      "value": "Long press for image actions"
+    },
+    {
+      "name": "reader_image_long_press_menu_detail",
+      "value": "When off, long presses are ignored. Use More at the top right for image actions."
+    },
+    {
       "name": "reader_double_tap_interval_title",
       "value": "Double-tap interval"
     },

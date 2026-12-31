@@ -208,6 +208,12 @@ export class BackupPreferencesAdapter {
       }
     }
     const keys: string[] = Object.keys(map)
+    // A legacy reading import carried the always-on menu implicitly. Other partial imports
+    // must leave the local choice alone. Full snapshots already remove absent keys above.
+    if (!allowSecret && !fullSnapshot && map[StorageKeys.READING_IMAGE_LONG_PRESS_ENABLED] === undefined &&
+      keys.some((key: string): boolean => key.startsWith('reading.') && BackupPreferencesAdapter.acceptsKey(key, false))) {
+      keys.push(StorageKeys.READING_IMAGE_LONG_PRESS_ENABLED)
+    }
     for (let i: number = 0; i < keys.length; i++) {
       const key: string = keys[i]
       if (!BackupPreferencesAdapter.acceptsKey(key, allowSecret)) {
@@ -218,7 +224,7 @@ export class BackupPreferencesAdapter {
       if (BackupSecretDenylist.isWebDavCredentialKey(key)) {
         continue
       }
-      store.putSync(key, map[key])
+      store.putSync(key, key === StorageKeys.READING_IMAGE_LONG_PRESS_ENABLED ? (map[key] ?? true) : map[key])
     }
     store.flushSync()
   }

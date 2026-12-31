@@ -293,6 +293,7 @@ export class ReadModeSettings {
       state.zoomStart = ReadModeSettings.normalizeZoomStart(read(StorageKeys.READING_ZOOM_START, 1) as number)
       state.doubleTapZoomEnabled = read(StorageKeys.READING_DOUBLE_TAP_ZOOM_ENABLED, true) !== false
       state.doubleTapIntervalMs = ReadModeSettings.normalizeDoubleTapIntervalMs(read(StorageKeys.READING_DOUBLE_TAP_INTERVAL_MS, 300) as number)
+      state.imageLongPressEnabled = read(StorageKeys.READING_IMAGE_LONG_PRESS_ENABLED, true) !== false
       state.volumeKeyReverse = read(StorageKeys.READING_VOLUME_KEY_REVERSE, false) === true
       state.smartKeyPageTurnEnabled = read(StorageKeys.READING_SMART_KEY_PAGE_TURN_ENABLED, true) !== false
       state.eyeGazePageTurnEnabled = read(StorageKeys.READING_EYE_GAZE_PAGE_TURN_ENABLED, false) === true
@@ -515,6 +516,12 @@ export class ReadModeSettings {
     const next = ReadModeSettings.normalizeDoubleTapIntervalMs(value)
     const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_DOUBLE_TAP_INTERVAL_MS, next)
     state.doubleTapIntervalMs = next
+  }
+
+  static async setImageLongPressEnabled(context: common.UIAbilityContext, value: boolean,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_IMAGE_LONG_PRESS_ENABLED, value)
+    state.imageLongPressEnabled = value
   }
 
   static async setVolumeKeyReverse(context: common.UIAbilityContext, value: boolean,

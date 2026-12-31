@@ -12,7 +12,8 @@ Allowed `Backup` values:
 - `excluded`: never exported by app-data backup.
 
 A complete encrypted snapshot replaces portable keys. Plaintext and partial restores retain
-missing settings, and WebDAV is applied only as a complete encrypted group.
+missing settings except that importing legacy `reading.*` preferences without the image hold
+menu setting restores its original enabled behavior. WebDAV is applied only as a complete encrypted group.
 Successful local-data restores rebase sync clocks and retain tombstones. Failure recovery
 must instead restore physical rows, including local preview paths, clocks and tombstones.
 See `scripts/test_backup_roundtrip_parity.mjs` for the executable checks against this inventory.
@@ -79,6 +80,7 @@ Allowed `Sync` values:
 | StorageKeys.READING_ZOOM_START | setting | plaintext | excluded | Initial paged zoom anchor |
 | StorageKeys.READING_DOUBLE_TAP_ZOOM_ENABLED | setting | plaintext | excluded | Double tap zoom |
 | StorageKeys.READING_DOUBLE_TAP_INTERVAL_MS | setting | plaintext | excluded | Double tap interval (ms) |
+| StorageKeys.READING_IMAGE_LONG_PRESS_ENABLED | setting | plaintext | excluded | Image hold menu, including gallery overrides. Defaults to enabled. |
 | StorageKeys.READING_VOLUME_KEY_REVERSE | setting | plaintext | excluded | Reverse volume key mapping |
 | StorageKeys.READING_SMART_KEY_PAGE_TURN_ENABLED | setting | plaintext | excluded | Smart key page turning |
 | StorageKeys.READING_EYE_GAZE_PAGE_TURN_ENABLED | setting | plaintext | excluded | Gaze page turning preference only, never camera permission or frames |

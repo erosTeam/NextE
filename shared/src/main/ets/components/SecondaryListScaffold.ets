@@ -23,8 +23,8 @@ export struct SecondaryListScaffold {
   @Param bottomPadding: number = ThemeConstants.SPACE_XL
   // Opt-in only for pages that emit native ListItemGroup section headers.
   @Param stickyHeaders: boolean = false
-  // Local opt-in for short, non-refresh pages such as Settings. PullRefresh scaffolds keep this off.
-  @Param alwaysEnableEdgeSpring: boolean = false
+  // Secondary lists own both edges, including short content. PullRefresh has separate scaffolds.
+  @Param alwaysEnableEdgeSpring: boolean = true
   // Defaults to ArkUI's API 18+ vertical behavior. Wide gallery detail passes an explicit owner gate.
   @Param backToTop: boolean = true
   @Event onReachEnd?: () => void

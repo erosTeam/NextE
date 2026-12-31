@@ -258,6 +258,7 @@ export struct GalleryTorrentsContent {
   build() {
     if (this.modal) {
       AppModalScaffold({
+        expandable: true,
         title: this.title(),
         showConfirmAction: false,
         closeAction: () => {

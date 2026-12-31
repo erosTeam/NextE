@@ -415,6 +415,7 @@ export struct GalleryPreviewGrid {
       )
     }
     .listDirection(Axis.Horizontal)
+    .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     .height(PREVIEW_H + 22)
     .width('100%')
     .scrollBar(BarState.Off)

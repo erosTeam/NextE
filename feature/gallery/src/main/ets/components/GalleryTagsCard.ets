@@ -1477,6 +1477,7 @@ export struct GalleryTagsCard {
   private TagInfoSheet(closeAction: () => void) {
     Column() {
       AppModalScaffold({
+        expandable: true,
         title: $r('app.string.tag_info_title'),
         showConfirmAction: false,
         closeInMenu: true,

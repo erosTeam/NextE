@@ -228,13 +228,13 @@ export struct SubTabBar {
 
   private currentScrollOffsetX(): number {
     const offset: number = this.scroller.currentOffset().xOffset
-    return offset > 0 && !Number.isNaN(offset) ? offset : 0
+    // Use the signed spring offset for both content measurements and the overlaid indicator.
+    return Number.isFinite(offset) ? offset : 0
   }
 
   private setScrollOffsetX(offset: number): void {
-    const next: number = offset > 0 && !Number.isNaN(offset) ? offset : 0
-    if (this.scrollOffsetX !== next) {
-      this.scrollOffsetX = next
+    if (this.scrollOffsetX !== offset) {
+      this.scrollOffsetX = offset
     }
   }
 
@@ -417,6 +417,7 @@ export struct SubTabBar {
         )
       }
       .listDirection(Axis.Horizontal)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .alignListItem(this.isCapsule() ? ListItemAlign.Center : ListItemAlign.Start)
       .contentStartOffset(this.isCapsule() ? ThemeConstants.SPACE_MD : 0)
       // Keep the end gutter in scrollable content so the final capsule can clear the fade.
@@ -425,6 +426,7 @@ export struct SubTabBar {
       .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
         this.setScrollOffsetX(this.currentScrollOffsetX())
       })
+      .onScrollStop((): void => { this.setScrollOffsetX(this.currentScrollOffsetX()) })
       .onScrollIndex((_start: number, _end: number) => {
         this.setScrollOffsetX(this.currentScrollOffsetX())
       })

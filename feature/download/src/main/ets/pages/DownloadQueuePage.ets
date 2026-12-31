@@ -2404,6 +2404,7 @@ export struct DownloadQueuePage {
   @Builder
   private BatchExportSheet() {
     AppModalScaffold({
+      expandable: true,
       title: $r('app.string.download_export_selected'),
       showConfirmAction: false,
       closeAction: () => { this.batchExportSheetShown = false },
@@ -2503,8 +2504,10 @@ export struct DownloadQueuePage {
         floatingBottomClearance: ThemeConstants.FLOAT_BAR_HEIGHT + ThemeConstants.SPACE_LG,
         onDidScroll: (offset: number, state: ScrollState) => {
           this.onQueueDidScroll(viewType, offset, state)
-          if (viewType === this.downloadView.viewType && this.onDidScroll) {
-            this.onDidScroll(offset, state)
+          // Keep tracking pinned headers during rebound without toggling the home tab bar.
+          if (viewType === this.downloadView.viewType && this.onDidScroll &&
+            (state === ScrollState.Idle || !scroller.isAtEnd())) {
+            this.onDidScroll(Math.max(0, offset), state)
           }
         },
         onListAreaChange: (area: Area) => {

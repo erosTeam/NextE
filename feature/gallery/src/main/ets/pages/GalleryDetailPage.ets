@@ -2635,6 +2635,7 @@ export struct GalleryDetailPage {
   @Builder
   private DownloadUpgradeSheet() {
     AppModalScaffold({
+      expandable: true,
       title: $r('app.string.download_upgrade_choose'),
       showConfirmAction: false,
       closeAction: () => {

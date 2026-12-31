@@ -71,6 +71,7 @@ allowlist、临时桥接或时间戳/随机 key 强制重渲染的 workaround。
   可见数据；terminal empty 只在请求完成且结果确认为空时出现。
 - 有 seed/cache 时先展示，再后台补全。分页或刷新失败保留旧内容并给出 inline error/toast/retry。
 - 输入、键盘、滚动、弹层和手势必须有单一所有者；不要叠加多套命中层、滚动容器或键盘避让。
+- 可拖动的横纵列表、网格和滚动区（含胶囊、筛选、标签与缩略图）统一使用 `.edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })`，短内容也可回弹。浮层定位保留带符号的实际位移，越界和回弹不改变选择或触发操作。瀑布流标签沿用 SELF_FIRST，滑到边缘后继续拖动可交给外层分页切分类。松手回弹本身不得改选。半模态列表上拉时仅在可展开的中档向外层交接，满档在原生渐变标题下回弹，下拉仍可交给弹窗。保留半模态与次级网格、瀑布流的渐变模糊。连续阅读正文由跨章边界接管，紧凑弹窗内仅为防键盘溢出而自适应高度的表单除外。
 - 使用 `PullRefresh` 的列表保留下拉刷新及有动作的上拉。手指拉动和刷新指示器收回期间，同一边缘由刷新容器移动内容。普通甩动和没有上拉动作的末尾由列表原生弹簧回弹，短列表也适用。依据 [ArkUI 滚动组件的边缘效果](https://developer.huawei.com/consumer/cn/doc/harmonyOS-references/ts-container-scrollable-common/)。
 - 滚动末尾为系统安全区、悬浮控件或视觉间距保留的空间属于滚动内容。更换滚动所有者时，不得把
   末尾 `Blank`、spacer 或 content inset 机械改成父容器固定 padding，从而永久缩小可视区域。

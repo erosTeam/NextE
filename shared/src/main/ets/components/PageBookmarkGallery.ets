@@ -251,6 +251,7 @@ export struct PageBookmarkGallery {
             }, (row: PageBookmark[]): string => JSON.stringify(row) +
               row.map((item: PageBookmark): string => bookmarkImage(this.filesDir, item) ? '1' : '0').join(''))
           }.width('100%').height('100%').scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
             .contentEndOffset(ThemeConstants.SPACE_XL + this.layout.bottomAvoidHeight +
               (this.selecting ? SELECTION_TOOLBAR_CLEARANCE : 0))
             .onAreaChange((_old: Area, area: Area): void => {

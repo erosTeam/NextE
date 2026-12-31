@@ -6573,6 +6573,14 @@
       "value": "复制当前页图片"
     },
     {
+      "name": "reader_image_long_press_menu_title",
+      "value": "长按图片显示操作菜单"
+    },
+    {
+      "name": "reader_image_long_press_menu_detail",
+      "value": "关闭后将忽略图片长按，仍可从右上角「更多」进入「图片操作」。"
+    },
+    {
       "name": "reader_double_tap_interval_title",
       "value": "双击检测间隔"
     },

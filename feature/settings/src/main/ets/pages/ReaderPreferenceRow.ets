@@ -45,6 +45,7 @@ export struct ReaderPreferenceRow {
       case 'reader_control_blur': return this.preferences.controlBlur
       case 'settings_row_reader_volume_key_behavior_title': return this.preferences.volumeKeyReverse
       case 'reader_double_tap_zoom_title': return this.preferences.doubleTapZoomEnabled
+      case 'reader_image_long_press_menu_title': return this.preferences.imageLongPressEnabled
       case 'settings_row_reader_eye_gaze_page_turn_title': return this.preferences.eyeGazePageTurnEnabled
       case 'settings_row_reader_smart_key_title': return this.preferences.smartKeyPageTurnEnabled
       case 'reader_preload_wifi_title': return this.preferences.preloadWifiOnly
@@ -54,6 +55,8 @@ export struct ReaderPreferenceRow {
 
   private detail(): string {
     switch (this.setting) {
+      case 'reader_image_long_press_menu_title':
+        return AppStrings.get('reader_image_long_press_menu_detail')
       case 'settings_row_reader_eye_gaze_page_turn_title':
         return AppStrings.get('settings_row_reader_eye_gaze_page_turn_detail')
       case 'settings_row_reader_smart_key_title':
@@ -97,6 +100,9 @@ export struct ReaderPreferenceRow {
           break
         case 'reader_double_tap_zoom_title':
           await ReadModeSettings.setDoubleTapZoomEnabled(context, value, this.gallery)
+          break
+        case 'reader_image_long_press_menu_title':
+          await ReadModeSettings.setImageLongPressEnabled(context, value, this.gallery)
           break
         case 'settings_row_reader_eye_gaze_page_turn_title':
           await ReadModeSettings.setEyeGazePageTurnEnabled(context, value, this.gallery)

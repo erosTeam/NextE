@@ -144,7 +144,8 @@ struct ReleaseNotesVersionTrack {
 
   private currentScrollOffsetX(): number {
     const offset: number = this.scroller.currentOffset().xOffset
-    return offset > 0 && !Number.isNaN(offset) ? offset : 0
+    // Use the signed spring offset for both content measurements and the overlaid indicator.
+    return Number.isFinite(offset) ? offset : 0
   }
 
   private updateScrollOffset(): void {
@@ -299,9 +300,11 @@ struct ReleaseNotesVersionTrack {
         }
       }
       .listDirection(Axis.Horizontal)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .onDidScroll((_scrollOffset: number, _scrollState: ScrollState) => {
         this.updateScrollOffset()
       })
+      .onScrollStop((): void => { this.updateScrollOffset() })
       .onScrollIndex((_start: number, _end: number) => {
         this.updateScrollOffset()
       })
@@ -471,6 +474,7 @@ export struct ReleaseNotesPager {
       .width('100%')
       .height('100%')
       .align(Alignment.TopStart)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       .scrollBar(BarState.Off)
       .nestedScroll({
         scrollForward: NestedScrollMode.PARALLEL,

@@ -325,6 +325,7 @@ export struct GalleryArchiverContent {
               `quote_${index}_${item.dltype}_${item.resolution}`.replace(/[^A-Za-z0-9_]/g, '_'))
           }
           .columnsTemplate('1fr 1fr')
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .columnsGap(ThemeConstants.SPACE_SM)
           .rowsGap(ThemeConstants.SPACE_SM)
           .width('100%')
@@ -347,6 +348,7 @@ export struct GalleryArchiverContent {
             }
           }
           .columnsTemplate('1fr 1fr')
+          .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
           .columnsGap(ThemeConstants.SPACE_SM)
           .rowsGap(ThemeConstants.SPACE_SM)
           .width('100%')
@@ -676,6 +678,7 @@ export struct GalleryArchiverContent {
   build() {
     if (this.modal) {
       AppModalScaffold({
+        expandable: true,
         title: $r('app.string.gallery_archiver'),
         showConfirmAction: false,
         closeAction: () => {

@@ -117,6 +117,7 @@ export class ReadModeState implements ReaderIndicatorValues {
   @Trace zoomStart: number = 1
   @Trace doubleTapZoomEnabled: boolean = true
   @Trace doubleTapIntervalMs: number = 300
+  @Trace imageLongPressEnabled: boolean = true
   @Trace volumeKeyReverse: boolean = false
   @Trace smartKeyPageTurnEnabled: boolean = true
   @Trace eyeGazePageTurnEnabled: boolean = false

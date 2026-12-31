@@ -6573,6 +6573,14 @@
       "value": "ページ画像をコピー"
     },
     {
+      "name": "reader_image_long_press_menu_title",
+      "value": "画像の長押しで操作メニューを表示"
+    },
+    {
+      "name": "reader_image_long_press_menu_detail",
+      "value": "オフにすると画像の長押しを無視します。右上の「その他」から「画像操作」を開けます。"
+    },
+    {
       "name": "reader_double_tap_interval_title",
       "value": "ダブルタップ間隔"
     },

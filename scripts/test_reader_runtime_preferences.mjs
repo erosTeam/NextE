@@ -288,6 +288,10 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   await ReadModeSettings.restore({}, same)
   assert.equal(same.hasOverrides, false)
   assert.deepEqual(gaps(same.mode), gaps(globalMode))
+  assert.equal(same.mode.imageLongPressEnabled, true)
+  await ReadModeSettings.setImageLongPressEnabled({}, false)
+  await ReadModeSettings.restore({}, same)
+  assert.equal(same.mode.imageLongPressEnabled, false)
   // Koma ReaderPreferenceColumns.PRESET_LAYOUT_KEYS adds both fields to new snapshots.
   // A preset explicitly pins even equal values. Later global changes must not leak through.
   const layout = new ReaderLayout(same.mode)
@@ -306,6 +310,7 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   const pinnedBook = new ReaderGallerySettings('42')
   await ReadModeSettings.restore({}, pinnedBook)
   assert.deepEqual(new ReaderLayout(pinnedBook.mode), layout)
+  await ReadModeSettings.setImageLongPressEnabled({}, true, pinnedBook)
   await ReadModeSettings.applyPreset({}, pinnedBook, b.id)
   assert.deepEqual([pinnedBook.mode.imageScaleType, pinnedBook.mode.zoomStart], [3, 2])
   await ReadModeSettings.setPreloadPages({}, 13, pinnedBook)
@@ -324,6 +329,7 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   const changed = new ReaderGallerySettings('42')
   await ReadModeSettings.restore({}, changed)
   assert.deepEqual(inputOptions(changed.mode), [false, true, false, true])
+  assert.equal(changed.mode.imageLongPressEnabled, true)
   assert.deepEqual([changed.mode.preloadPages, changed.mode.preloadWifiOnly, changed.mode.doubleTapIntervalMs,
     changed.mode.controlBlur, changed.manualCropData], [10, true, 150, false, cropData])
   store.flushSync = fail
@@ -336,6 +342,7 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   assert.equal(changed.manualCropData, '')
   assert.deepEqual(new ReaderLayout(changed.mode), new ReaderLayout(globalMode))
   assert.deepEqual(inputOptions(changed.mode), [true, false, true, false])
+  assert.equal(changed.mode.imageLongPressEnabled, false)
   assert.deepEqual([changed.mode.preloadPages, changed.mode.preloadWifiOnly, changed.mode.doubleTapIntervalMs,
     changed.mode.controlBlur], [2, false, 300, true])
   console.log('PASS named presets: save, order, rename, explicit overrides, isolated reopen, reset and failure rollback')

@@ -53,7 +53,7 @@ function seed(d, id) {
     if (name === 'STORE_SETTINGS') continue
     const path = name === 'USER_PROFILE_PREFIX' ? key + id : key
     const scope = inventory.get('StorageKeys.' + name)
-    const value = name === 'SYNC_WEBDAV_ENABLED' ? id === 1 :
+    const value = name === 'SYNC_WEBDAV_ENABLED' || name === 'READING_IMAGE_LONG_PRESS_ENABLED' ? id === 1 :
       name === 'READING_PAGE_GAP_PAGED' ? (id === 1 ? 'wide' : 'compact') :
       name === 'READING_PAGE_GAP_CONTINUOUS' ? (id === 1 ? 'normal' : 'none') :
       name === 'SYNC_WEBDAV_URL' ? 'https://example.invalid/' + id :
@@ -66,6 +66,8 @@ function seed(d, id) {
     const scoped = 'reader.gallery.v1.42.' + key
     d.prefs.set(scoped, parts.plaintext[scoped] = id === 1 ? 'compact' : 'wide')
   }
+  const imageHold = 'reader.gallery.v1.42.' + keys.READING_IMAGE_LONG_PRESS_ENABLED
+  d.prefs.set(imageHold, parts.plaintext[imageHold] = id !== 1)
   const preset = { id: 'preset-' + id, name: '布局 ' + id, sortOrder: 0, createdAt: id, updatedAt: id,
     layout: { mode: 'vertical', doublePageEnabled: false, spreadLayoutMode: 'joined',
       pageGapPaged: 'none', pageGapContinuous: 'wide', webtoonWidth: 80,
@@ -204,6 +206,15 @@ const preview = await service.parseAndPreview(plain)
 assert.ok(preview.ok)
 assert.ok(!('secrets' in preview.envelope.data))
 equalMap(preview.envelope.data.preferences, expected.plaintext, 'B2 plaintext')
+const partial = await device()
+const holdKey = keys.READING_IMAGE_LONG_PRESS_ENABLED
+partial.prefs.set(holdKey, false)
+await partial.BackupPreferencesAdapter.restore({}, { [keys.THEME_MODE]: 'dark' }, false)
+assert.equal(partial.prefs.get(holdKey), false)
+await partial.BackupPreferencesAdapter.restore({}, { [keys.READING_DIRECTION]: 'vertical' }, false)
+assert.equal(partial.prefs.get(holdKey), true)
+await partial.BackupPreferencesAdapter.restore({}, { [keys.READING_DIRECTION]: 'vertical', [holdKey]: false }, false)
+assert.equal(partial.prefs.get(holdKey), false)
 const local = await device()
 const keep = seed(local, 3)
 const before = snapshot(local)

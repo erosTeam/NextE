@@ -58,6 +58,7 @@ export struct CoverFallbackProbePage {
       }
       .width('100%')
       .height('100%')
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
     }
     .titleBar(immersiveTitleBar('Cover fallback probe'))
     .backgroundColor(ThemeConstants.BG_PRIMARY)

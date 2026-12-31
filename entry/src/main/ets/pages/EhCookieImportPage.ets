@@ -88,6 +88,7 @@ export struct EhCookieImportPage {
       .width('100%')
       .height('100%')
       .align(Alignment.Top)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
       // Content sits below the immersive HDS title bar (which scrolls over content otherwise).
       .padding({
         top: this.layout.topAvoidHeight + ThemeConstants.TITLE_BAR_HEIGHT,

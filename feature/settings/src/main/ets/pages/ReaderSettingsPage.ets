@@ -99,6 +99,7 @@ const CONTROLS_SETTING_KEYS: string[] = [
   'settings_row_reader_volume_key_behavior_title',
   'reader_double_tap_zoom_title',
   'reader_double_tap_interval_title',
+  'reader_image_long_press_menu_title',
   'settings_row_reader_eye_gaze_page_turn_title',
   'settings_row_reader_smart_key_title',
 ]

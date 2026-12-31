@@ -334,6 +334,8 @@ export struct GalleryWaterfallCard {
         .alignItems(HorizontalAlign.Start)
       }
       .scrollable(ScrollDirection.Horizontal)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+      // Keep handing continued drags to the pager at either edge. Spring motion alone must never select a tab.
       .nestedScroll({
         scrollForward: NestedScrollMode.SELF_FIRST,
         scrollBackward: NestedScrollMode.SELF_FIRST,
@@ -366,6 +368,8 @@ export struct GalleryWaterfallCard {
         .alignItems(VerticalAlign.Center)
       }
       .scrollable(ScrollDirection.Horizontal)
+      .edgeEffect(EdgeEffect.Spring, { alwaysEnabled: true })
+      // Keep handing continued drags to the pager at either edge. Spring motion alone must never select a tab.
       .nestedScroll({
         scrollForward: NestedScrollMode.SELF_FIRST,
         scrollBackward: NestedScrollMode.SELF_FIRST,

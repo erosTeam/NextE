@@ -1642,7 +1642,8 @@ export struct GalleryFeedCanvas {
         this.window(undefined, this.viewportHeight, false, false, PREFETCH_MOUNT_BATCH)
       } else this.window()
     }
-    this.onDidScroll(y, state)
+    // The canvas follows the spring. Home tab visibility follows only in-range movement.
+    this.onDidScroll(Math.max(0, Math.min(y, this.extent - this.viewportHeight)), state)
   }
 
   private renderCells(): FeedCell[] {
