@@ -14,6 +14,43 @@ export class ReaderGallerySettings {
   readonly mode: ReadModeState = new ReadModeState()
   readonly display: ReaderDisplayState
   readonly prefix: string
+  // Geometry belongs to this gallery only. Individual preference strings are bounded.
+  @Trace manualCropData: string = ''
+
+  loadManualCrop(store: preferences.Preferences): void {
+    const key = this.prefix + 'manualCrop.'
+    const count = store.getSync(key + 'count', 0) as number
+    let data = ''
+    if (Number.isSafeInteger(count) && count > 0) {
+      for (let i = 0; i < count; i++) {
+        const piece = store.getSync(key + i, '')
+        if (typeof piece !== 'string' || !piece.length) {
+          data = ''
+          break
+        }
+        data += piece
+      }
+    }
+    this.manualCropData = data
+  }
+
+  async saveManualCrop(context: common.UIAbilityContext, data: string): Promise<void> {
+    await ReaderLayoutPresets.ordered(async (): Promise<void> => {
+      const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
+      const key = this.prefix + 'manualCrop.'
+      const remove = Object.keys(store.getAllSync()).filter((name: string): boolean => name.startsWith(key))
+      const values: Record<string, preferences.ValueType> = {}
+      if (data.length > 0) {
+        const count = Math.ceil(data.length / 2000)
+        values[key + 'count'] = count
+        for (let i = 0; i < count; i++) values[key + i] = data.slice(i * 2000, (i + 1) * 2000)
+      }
+      commitReaderValues(store, values, remove)
+      this.manualCropData = data
+      this.inspectOverrides(store)
+    })
+  }
+
   @Trace hasOverrides: boolean = false
   @Trace favoriteKeys: string[] = []
   private loadTask: Promise<void> | null = null
@@ -49,6 +86,7 @@ export class ReaderGallerySettings {
       const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
       const keys = Object.keys(store.getAllSync()).filter((key: string): boolean => key.startsWith(this.prefix))
       commitReaderValues(store, {}, keys)
+      this.manualCropData = ''
       this.hasOverrides = false
     })
   }

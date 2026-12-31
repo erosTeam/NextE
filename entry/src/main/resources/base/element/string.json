@@ -6531,6 +6531,194 @@
     {
       "name": "llm_pick_connection_first",
       "value": "Select a connection first"
+    },
+    {
+      "name": "common_reset",
+      "value": "Reset"
+    },
+    {
+      "name": "reader_auto_scroll_fast",
+      "value": "Fast"
+    },
+    {
+      "name": "reader_auto_scroll_normal",
+      "value": "Normal"
+    },
+    {
+      "name": "reader_auto_scroll_pause",
+      "value": "Pause auto-scroll"
+    },
+    {
+      "name": "reader_auto_scroll_slow",
+      "value": "Slow"
+    },
+    {
+      "name": "reader_auto_scroll_speed",
+      "value": "Auto-scroll speed"
+    },
+    {
+      "name": "reader_auto_scroll_start",
+      "value": "Start auto-scroll"
+    },
+    {
+      "name": "reader_copy_page_image",
+      "value": "Copy page image"
+    },
+    {
+      "name": "reader_double_tap_interval_title",
+      "value": "Double-tap interval"
+    },
+    {
+      "name": "reader_double_tap_zoom_title",
+      "value": "Double-tap to zoom"
+    },
+    {
+      "name": "reader_eye_gaze_armed_hint",
+      "value": "Glance up to turn the page"
+    },
+    {
+      "name": "reader_eye_gaze_calibrating",
+      "value": "Hold your normal reading posture"
+    },
+    {
+      "name": "reader_eye_gaze_camera_unavailable",
+      "value": "Eye gaze page turn unavailable: camera is occupied or no permission"
+    },
+    {
+      "name": "reader_image_scale_type",
+      "value": "Image scale type"
+    },
+    {
+      "name": "reader_manual_crop",
+      "value": "Custom crop"
+    },
+    {
+      "name": "reader_manual_crop_discard",
+      "value": "Discard"
+    },
+    {
+      "name": "reader_manual_crop_discard_title",
+      "value": "Discard unsaved crop changes?"
+    },
+    {
+      "name": "reader_manual_crop_next",
+      "value": "Next"
+    },
+    {
+      "name": "reader_manual_crop_previous",
+      "value": "Previous"
+    },
+    {
+      "name": "reader_manual_crop_show_frame",
+      "value": "Show frame"
+    },
+    {
+      "name": "reader_manual_crop_show_original",
+      "value": "Original"
+    },
+    {
+      "name": "reader_manual_crop_unavailable",
+      "value": "Open a complete page in single-page mode to set a crop"
+    },
+    {
+      "name": "reader_page_image_action_failed",
+      "value": "Could not use this page image"
+    },
+    {
+      "name": "reader_page_image_copied",
+      "value": "Page image copied"
+    },
+    {
+      "name": "reader_page_load_failed",
+      "value": "Unable to load page"
+    },
+    {
+      "name": "reader_preload_wifi_title",
+      "value": "Preload only on Wi-Fi"
+    },
+    {
+      "name": "reader_scale_fill",
+      "value": "Fill screen"
+    },
+    {
+      "name": "reader_scale_fit",
+      "value": "Fit screen"
+    },
+    {
+      "name": "reader_scale_height",
+      "value": "Fit height"
+    },
+    {
+      "name": "reader_scale_original",
+      "value": "Original size"
+    },
+    {
+      "name": "reader_scale_smart",
+      "value": "Smart fit"
+    },
+    {
+      "name": "reader_scale_width",
+      "value": "Fit width"
+    },
+    {
+      "name": "reader_turn_assist",
+      "value": "Page turn assistance"
+    },
+    {
+      "name": "reader_turn_assist_auto",
+      "value": "Auto page turn"
+    },
+    {
+      "name": "reader_zoom_auto",
+      "value": "Automatic"
+    },
+    {
+      "name": "reader_zoom_center",
+      "value": "Center"
+    },
+    {
+      "name": "reader_zoom_left",
+      "value": "Left"
+    },
+    {
+      "name": "reader_zoom_right",
+      "value": "Right"
+    },
+    {
+      "name": "reader_zoom_start",
+      "value": "Zoom start position"
+    },
+    {
+      "name": "settings_row_reader_eye_gaze_page_turn_title",
+      "value": "Eye gaze page turn"
+    },
+    {
+      "name": "settings_row_reader_smart_key_title",
+      "value": "Smart key page turn"
+    },
+    {
+      "name": "settings_row_reader_volume_key_behavior_title",
+      "value": "Invert volume keys"
+    },
+    {
+      "name": "reader_control_blur",
+      "value": "Reader control blur"
+    },
+    {
+      "name": "reader_gaze_camera_reason",
+      "value": "Use the front camera for gaze page turning only when enabled."
+    },
+    {
+      "name": "reader_manual_crop_gallery_staged",
+      "value": "Gallery crop updated. Save to apply."
+    },
+    {
+      "name": "reader_manual_crop_stage_gallery",
+      "value": "Apply to gallery"
+    },
+    {
+      "name": "reader_manual_crop_save_failed",
+      "value": "Could not save crop"
     }
   ]
 }

@@ -14,6 +14,8 @@ export class ReaderLayout {
   mode: string
   doublePageEnabled: boolean
   spreadLayoutMode: string
+  imageScaleType?: number
+  zoomStart?: number
   pageGapPaged: ReaderPageGap
   pageGapContinuous: ReaderPageGap
   webtoonWidth: number
@@ -26,6 +28,8 @@ export class ReaderLayout {
     this.mode = state.mode
     this.doublePageEnabled = state.doublePageEnabled
     this.spreadLayoutMode = state.spreadLayoutMode
+    this.imageScaleType = state.imageScaleType
+    this.zoomStart = state.zoomStart
     this.pageGapPaged = state.pageGapPaged
     this.pageGapContinuous = state.pageGapContinuous
     this.webtoonWidth = state.webtoonWidth
@@ -56,6 +60,8 @@ function validLayout(value: ReaderLayout): boolean {
   return !!value && modes.includes(value.mode) && ['joined', 'split'].includes(value.spreadLayoutMode) &&
     typeof value.doublePageEnabled === 'boolean' && typeof value.cropBordersPaged === 'boolean' &&
     typeof value.cropBordersContinuous === 'boolean' && gaps.includes(value.pageGapPaged) &&
+    (value.imageScaleType === undefined || [1, 2, 3, 4, 5, 6].includes(value.imageScaleType)) &&
+    (value.zoomStart === undefined || [1, 2, 3, 4].includes(value.zoomStart)) &&
     gaps.includes(value.pageGapContinuous) && strengths.includes(value.cropStrengthPaged) &&
     strengths.includes(value.cropStrengthContinuous) && Number.isInteger(value.webtoonWidth) &&
     value.webtoonWidth >= 20 && value.webtoonWidth <= 100 && value.webtoonWidth % 10 === 0

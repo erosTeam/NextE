@@ -1448,3 +1448,5 @@ export {
   modeThumbRadius,
   modeDetailSourceRadius,
 } from './state/GalleryFeedPlane'
+
+export { ReaderSmartKeyNavigation, supportsReaderSmartKeyNavigation } from './model/ReaderSmartKeyNavigation'

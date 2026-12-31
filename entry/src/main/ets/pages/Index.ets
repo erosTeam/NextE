@@ -2485,8 +2485,8 @@ struct Index {
         rootOwnedEntryTarget: this.productionReaderEntryMatches(param as ReaderOverlayRoute),
         entryPhase: this.productionReaderEntryMatches(param as ReaderOverlayRoute)
           ? this.productionReaderEntryTransition?.phase ?? 'finished' : 'finished',
-        settingsSheetContent: () => {
-          this.ReaderSettingsSheet((param as ReaderOverlayRoute).params.readerSettings)
+        settingsSheetContent: (openCrop: () => void) => {
+          this.ReaderSettingsSheet((param as ReaderOverlayRoute).params.readerSettings, openCrop)
         },
         onEntrySettled: (): void => { this.finishProductionReaderEntry() },
         onTryReverseOpening: (context: ReaderCloseContext | null, _image: EhGalleryImage | null): boolean => {
@@ -2525,9 +2525,9 @@ struct Index {
   }
 
   @Builder
-  private ReaderSettingsSheet(scope: ReaderGallerySettings | null = null) {
+  private ReaderSettingsSheet(scope: ReaderGallerySettings | null = null, openCrop?: () => void) {
     ReaderSettingsPage({
-      sheetPresentation: true, gallerySettings: scope,
+      sheetPresentation: true, gallerySettings: scope, onOpenManualCrop: openCrop,
     })
   }
 

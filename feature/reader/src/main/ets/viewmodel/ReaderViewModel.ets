@@ -1,3 +1,4 @@
+import { readerRemotePreloadAllowed } from '../model/ReaderPreloadNetwork'
 import { ReadModeState } from 'shared'
 import {
   BasicDataSource,
@@ -15,7 +16,7 @@ import { ReaderSessionRequest, ReaderSessionRequestGate } from '../model/ReaderS
 
 const MAX_READER_SESSION_CACHE: number = 8
 const DEFAULT_PRELOAD_PAGES: number = 2
-const MAX_PRELOAD_PAGES: number = 5
+const MAX_PRELOAD_PAGES: number = 10
 
 class ReaderSessionSnapshot {
   key: string = ''
@@ -86,6 +87,12 @@ class ReaderSessionSnapshot {
 @ObservedV2
 export class ReaderViewModel {
   private readerMode: ReadModeState = connectReadMode()
+
+  private readonly ownsPreload: boolean
+
+  constructor(ownsPreload: boolean = true) {
+    this.ownsPreload = ownsPreload
+  }
 
   setReaderMode(mode: ReadModeState): void {
     this.readerMode = mode
@@ -788,6 +795,7 @@ export class ReaderViewModel {
   }
 
   warmPreviewForIndex(index: number, reason: string = 'manual-warm'): void {
+    if (!this.localSource && !readerRemotePreloadAllowed(this.readerMode.preloadWifiOnly)) return
     const request: ReaderSessionRequest = this.currentSessionRequest()
     if (!this.isSessionCurrent(request)) {
       return
@@ -1011,6 +1019,7 @@ export class ReaderViewModel {
   }
 
   private preloadPages(): number {
+    if (!this.ownsPreload || !readerRemotePreloadAllowed(this.readerMode.preloadWifiOnly)) return 0
     const value: number = this.readerMode.preloadPages
     if (!Number.isFinite(value)) {
       return DEFAULT_PRELOAD_PAGES

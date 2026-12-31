@@ -9,7 +9,7 @@ import {
   ComicTranslationErrorClassifier, ComicTranslationReaderPageInput, ComicTranslationRuntimeService,
   ComicVisualTranslationRunResult,
 } from 'shared'
-import { NextEReaderCropSource } from './NextEReaderCropSource'
+import { NextEReaderCropPolicy, NextEReaderCropSource } from './NextEReaderCropSource'
 import { connectNextEReaderTranslationProbe } from './NextEReaderTranslationProbe'
 
 export class NextEReaderTranslationConfiguration {
@@ -47,16 +47,16 @@ class NextEReaderTranslationPlan implements ReaderVariantAssetPlan {
   identity: string
   private path: string
   private originalAvailable: boolean
-  private cropStrength: () => string
+  private cropConfig: NextEReaderCropPolicy
   private saveUri: string
 
   constructor(page: ReaderPage, identity: string, path: string, originalAvailable: boolean,
-    cropStrength: () => string = (): string => '', saveUri: string = '') {
+    cropConfig: NextEReaderCropPolicy = new NextEReaderCropPolicy(), saveUri: string = '') {
     this.page = page.copy()
     this.identity = identity
     this.path = path
     this.originalAvailable = originalAvailable
-    this.cropStrength = cropStrength
+    this.cropConfig = cropConfig
     this.saveUri = saveUri
   }
 
@@ -67,7 +67,7 @@ class NextEReaderTranslationPlan implements ReaderVariantAssetPlan {
     facts.originalAvailable = this.originalAvailable
     const asset = new ReaderAsset(`file://${this.path}`, () => {}, new ReaderFileInformation(this.path, facts))
     asset.saveUri = this.saveUri
-    asset.crop = new NextEReaderCropSource(this.path, 'reader-shared-translation', this.cropStrength)
+    asset.crop = new NextEReaderCropSource(this.path, 'reader-shared-translation', this.cropConfig, this.page)
     asset.originalAvailable = this.originalAvailable
     return asset
   }
@@ -102,7 +102,7 @@ export class NextEReaderTranslationProvider implements ReaderAssetProvider {
   private sourcePaths: Map<string, string> = new Map<string, string>()
   private sourceRevisions: Map<string, number> = new Map<string, number>()
   private failureCodes: Map<number, string> = new Map<number, string>()
-  private cropStrength: () => string
+  private cropConfig: NextEReaderCropPolicy
   private saveUriForPage: (page: ReaderPage) => string
   private preloadSource: ((page: ReaderPage, cancellation: ReaderCancellation) => Promise<ReaderAsset>) | null
   private tasks: Map<string, NextEReaderTranslationTask> = new Map()
@@ -110,13 +110,13 @@ export class NextEReaderTranslationProvider implements ReaderAssetProvider {
 
   constructor(context: common.UIAbilityContext, provider: ReaderAssetProvider,
     configuration: (page: ReaderPage) => NextEReaderTranslationConfiguration,
-    cropStrength: () => string = (): string => '',
+    cropConfig: NextEReaderCropPolicy = new NextEReaderCropPolicy(),
     saveUriForPage: (page: ReaderPage) => string = (_page: ReaderPage): string => '',
     preloadSource: ((page: ReaderPage, cancellation: ReaderCancellation) => Promise<ReaderAsset>) | null = null) {
     this.context = context
     this.provider = provider
     this.configuration = configuration
-    this.cropStrength = cropStrength
+    this.cropConfig = cropConfig
     this.saveUriForPage = saveUriForPage
     this.preloadSource = preloadSource
     this.cancellationMode = provider.cancellationMode
@@ -238,7 +238,7 @@ export class NextEReaderTranslationProvider implements ReaderAssetProvider {
         this.failureCodes.delete(page.sourceIndex)
         probe.deliver(this.context, work, page.sourceIndex, 'applied', identity)
         return new NextEReaderTranslationPlan(page, identity, probePath,
-          this.provider.prepareOriginal !== undefined, this.cropStrength, saveUri)
+          this.provider.prepareOriginal !== undefined, this.cropConfig, saveUri)
       }
       const input = new ComicTranslationReaderPageInput()
       input.projectId = configuration.projectId
@@ -263,7 +263,7 @@ export class NextEReaderTranslationProvider implements ReaderAssetProvider {
         result.renderedPage.localFilePath.length === 0) throw new Error('reader_translation_result_stale')
       probe.deliver(this.context, work, page.sourceIndex, 'applied', identity)
       return new NextEReaderTranslationPlan(page, identity, result.renderedPage.localFilePath,
-        this.provider.prepareOriginal !== undefined, this.cropStrength, saveUri)
+        this.provider.prepareOriginal !== undefined, this.cropConfig, saveUri)
     } catch (error) {
       probe.deliver(this.context, work, page.sourceIndex, 'unavailable', identity)
       throw error as Error

@@ -4,6 +4,7 @@
   "description": "NextE reader module - image viewer",
   "main": "src/main/ets/Index.ets",
   "dependencies": {
+    "libnexte_gaze_ar.so": "file:./src/main/cpp/types/libnexte_gaze_ar",
     "@reader-kit/core": "file:../../third_party/reader-kit/reader-core",
     "@reader-kit/ui": "file:../../third_party/reader-kit/reader-ui",
     "shared": "file:../../shared"

@@ -1,4 +1,5 @@
 import { ReaderPresetPanel } from './ReaderPresetPanel'
+import { supportsReaderSmartKeyNavigation } from 'shared'
 import { ReaderLayoutPresets, ReaderLayoutPreset, ReaderSettingOption, ReaderSettingsTabs, ReaderDisplaySettingsContent,
   ReaderGallerySettings, READER_SUPER_RESOLUTION_INPUT_OPTIONS, connectReaderDisplay } from 'shared'
 import { HdsNavDestination, IconStyleMode } from '@kit.UIDesignKit'
@@ -41,6 +42,10 @@ import {
   SettingsCheckedMenuItem,
 } from 'shared'
 
+const SCALE_OPTIONS: string[] = ['reader_scale_fit', 'reader_scale_fill', 'reader_scale_width',
+  'reader_scale_height', 'reader_scale_original', 'reader_scale_smart']
+const START_OPTIONS: string[] = ['reader_zoom_auto', 'reader_zoom_left', 'reader_zoom_right', 'reader_zoom_center']
+const DOUBLE_TAP_INTERVALS: number[] = [150, 200, 250, 300, 400, 500]
 const PAGE_GAPS: ReaderPageGap[] = ['none', 'compact', 'normal', 'wide']
 
 const PAGED_MODE_SETTING_KEYS: string[] = [
@@ -52,6 +57,8 @@ const PAGED_MODE_SETTING_KEYS: string[] = [
   'paged-reader_crop_borders',
   'paged-settings_reader_crop_strength',
   'paged-settings_reader_page_gap',
+  'reader_image_scale_type',
+  'reader_zoom_start',
 ]
 
 const CONTINUOUS_MODE_SETTING_KEYS: string[] = [
@@ -73,6 +80,7 @@ const DISPLAY_SETTING_KEYS: string[] = [
   'settings_reader_image_scaling_quality',
   'settings_reader_fullscreen',
   'settings_reader_keep_screen_on',
+  'reader_control_blur',
 ]
 
 // Koma groups the page number with the clock and battery under one reading-indicator section.
@@ -90,10 +98,16 @@ const IMAGE_ENHANCEMENT_SETTING_KEYS: string[] = [
 const CONTROLS_SETTING_KEYS: string[] = [
   'settings_reader_auto_page_interval',
   'settings_reader_volume_key',
+  'settings_row_reader_volume_key_behavior_title',
+  'reader_double_tap_zoom_title',
+  'reader_double_tap_interval_title',
+  'settings_row_reader_eye_gaze_page_turn_title',
+  'settings_row_reader_smart_key_title',
 ]
 
 const LOADING_SETTING_KEYS: string[] = [
   'settings_reader_preload_pages',
+  'reader_preload_wifi_title',
 ]
 
 /**
@@ -105,6 +119,7 @@ const LOADING_SETTING_KEYS: string[] = [
  */
 @ComponentV2
 export struct ReaderSettingsPage {
+  @Event onOpenManualCrop?: () => void
   @Param sheetPresentation: boolean = false;
   @Param gallerySettings: ReaderGallerySettings | null = null
   @Local private resettingGallery: boolean = false
@@ -118,7 +133,10 @@ export struct ReaderSettingsPage {
   private stack: NavPathStack = connectNavStack().stack;
   private scroller: Scroller = new Scroller();
 
+  @Local private smartKeyAvailable: boolean = false
+
   aboutToAppear(): void {
+    void supportsReaderSmartKeyNavigation().then((available: boolean): void => { this.smartKeyAvailable = available })
     if (this.gallerySettings !== null) {
       this.readMode = this.gallerySettings.mode
       void this.gallerySettings.loadFavorites(this.context()).catch((): void => {})
@@ -590,63 +608,71 @@ export struct ReaderSettingsPage {
     }
   }
 
+  // A value passed to a nested builder is a snapshot. Read the traced mode inside
+  // each row and callback so a second tap or a reset sees the same value as the menu.
+  @Builder
+  private ReaderToggle(keys: string[], index: number, favoritesOnly: boolean, checked: () => boolean,
+    change: (value: boolean) => void, enabled: () => boolean = (): boolean => true) {
+    if (this.settingShown(keys[index], favoritesOnly)) {
+      if (!favoritesOnly || this.hasFavorite(keys.slice(0, index))) ListRowDivider()
+      ReaderSettingOption({ settingKey: keys[index], favoriteList: favoritesOnly,
+        longPressEnabled: this.gallerySettings !== null,
+        onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
+        ConciseListRow({
+          title: AppStrings.get(keys[index]), hasSwitch: true, checked: checked(), isEnabled: enabled(),
+          showChevron: false, action: () => { if (enabled()) change(!checked()) },
+          switchAction: (value: boolean) => { if (enabled() && checked() !== value) change(value) },
+        })
+      }
+    }
+  }
+
+  private choiceLabel(options: string[], value: number): string {
+    return options.length ? AppStrings.get(options[value - 1]) : value.toString() + ' ms'
+  }
+
+  @Builder
+  private ReaderChoiceMenu(options: string[], current: () => number, change: (value: number) => void,
+    select: (action: () => void) => void) {
+    Menu() {
+      ForEach(options.length ? options.map((_label: string, index: number): number => index + 1) :
+        DOUBLE_TAP_INTERVALS, (value: number) => {
+        SettingsCheckedMenuItem({
+          label: this.choiceLabel(options, value), selected: current() === value,
+          selectAction: () => { select(() => { if (current() !== value) change(value) }) },
+        })
+      }, (value: number) => value.toString())
+    }
+  }
+
+  @Builder
+  private ReaderChoice(keys: string[], index: number, favoritesOnly: boolean, options: string[],
+    current: () => number, change: (value: number) => void) {
+    if (this.settingShown(keys[index], favoritesOnly)) {
+      if (!favoritesOnly || this.hasFavorite(keys.slice(0, index))) ListRowDivider()
+      ReaderSettingOption({ settingKey: keys[index], favoriteList: favoritesOnly,
+        longPressEnabled: this.gallerySettings !== null,
+        onFavorite: (value: string): void => { this.toggleFavorite(value) } }) {
+        ConciseListRow({
+          title: AppStrings.get(keys[index]), trailingText: this.choiceLabel(options, current()),
+          trailingDropdown: true, dropdownMenuEnabled: true,
+          dropdownMenuBuilder: (select: (action: () => void) => void) => {
+            this.ReaderChoiceMenu(options, current, change, select)
+          },
+        })
+      }
+    }
+  }
+
   @Builder
   PreloadPageMenu(select: (action: () => void) => void) {
     Menu() {
-      SettingsCheckedMenuItem({
-        label: '0',
-        selected: this.readMode.preloadPages === 0,
-        selectAction: () => {
-          select(() => {
-            this.setPreloadPages(0)
-          })
-        },
-      })
-      SettingsCheckedMenuItem({
-        label: '1',
-        selected: this.readMode.preloadPages === 1,
-        selectAction: () => {
-          select(() => {
-            this.setPreloadPages(1)
-          })
-        },
-      })
-      SettingsCheckedMenuItem({
-        label: '2',
-        selected: this.readMode.preloadPages === 2,
-        selectAction: () => {
-          select(() => {
-            this.setPreloadPages(2)
-          })
-        },
-      })
-      SettingsCheckedMenuItem({
-        label: '3',
-        selected: this.readMode.preloadPages === 3,
-        selectAction: () => {
-          select(() => {
-            this.setPreloadPages(3)
-          })
-        },
-      })
-      SettingsCheckedMenuItem({
-        label: '4',
-        selected: this.readMode.preloadPages === 4,
-        selectAction: () => {
-          select(() => {
-            this.setPreloadPages(4)
-          })
-        },
-      })
-      SettingsCheckedMenuItem({
-        label: '5',
-        selected: this.readMode.preloadPages === 5,
-        selectAction: () => {
-          select(() => {
-            this.setPreloadPages(5)
-          })
-        },
-      })
+      ForEach([0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10], (pages: number) => {
+        SettingsCheckedMenuItem({
+          label: pages.toString(), selected: this.readMode.preloadPages === pages,
+          selectAction: () => { select(() => { this.setPreloadPages(pages) }) },
+        })
+      }, (pages: number) => pages.toString())
     }
   }
 
@@ -1099,7 +1125,23 @@ export struct ReaderSettingsPage {
                 })
               }
             }
+            if (!favoritesOnly && this.gallerySettings !== null && this.onOpenManualCrop !== undefined &&
+              !isContinuousReadMode(this.readMode.mode) &&
+              (!this.readMode.doublePageEnabled || this.readMode.mode === ReadMode.TOP_TO_BOTTOM)) {
+              ListRowDivider()
+              ConciseListRow({ title: AppStrings.get('reader_manual_crop'), action: () => { this.onOpenManualCrop?.() } })
+            }
             this.PageGapOption(false, PAGED_MODE_SETTING_KEYS, 7, favoritesOnly)
+            this.ReaderChoice(PAGED_MODE_SETTING_KEYS, 8, favoritesOnly, SCALE_OPTIONS, (): number => this.readMode.imageScaleType,
+              (value: number): void => {
+                void ReadModeSettings.setImageScaleType(this.context(), value, this.gallerySettings)
+                  .catch((): void => { this.settingsSaveFailed() })
+              })
+            this.ReaderChoice(PAGED_MODE_SETTING_KEYS, 9, favoritesOnly, START_OPTIONS, (): number => this.readMode.zoomStart,
+              (value: number): void => {
+                void ReadModeSettings.setZoomStart(this.context(), value, this.gallerySettings)
+                  .catch((): void => { this.settingsSaveFailed() })
+              })
           }
         }
       }
@@ -1326,6 +1368,11 @@ export struct ReaderSettingsPage {
                 })
               }
             }
+            this.ReaderToggle(DISPLAY_SETTING_KEYS, 4, favoritesOnly, (): boolean => this.readMode.controlBlur,
+              (value: boolean): void => {
+                void ReadModeSettings.setControlBlur(this.context(), value, this.gallerySettings)
+                  .catch((): void => { this.settingsSaveFailed() })
+              })
           }
         }
       }
@@ -1514,6 +1561,33 @@ export struct ReaderSettingsPage {
                 })
               }
             }
+            this.ReaderToggle(CONTROLS_SETTING_KEYS, 2, favoritesOnly, (): boolean => this.readMode.volumeKeyReverse,
+              (value: boolean): void => {
+                void ReadModeSettings.setVolumeKeyReverse(this.context(), value, this.gallerySettings)
+                  .catch((): void => { this.settingsSaveFailed() })
+              }, (): boolean => this.readMode.volumeKeyTurn)
+            this.ReaderToggle(CONTROLS_SETTING_KEYS, 3, favoritesOnly, (): boolean => this.readMode.doubleTapZoomEnabled,
+              (value: boolean): void => {
+                void ReadModeSettings.setDoubleTapZoomEnabled(this.context(), value, this.gallerySettings)
+                  .catch((): void => { this.settingsSaveFailed() })
+              })
+            this.ReaderChoice(CONTROLS_SETTING_KEYS, 4, favoritesOnly, [], (): number => this.readMode.doubleTapIntervalMs,
+              (value: number): void => {
+                void ReadModeSettings.setDoubleTapIntervalMs(this.context(), value, this.gallerySettings)
+                  .catch((): void => { this.settingsSaveFailed() })
+              })
+            this.ReaderToggle(CONTROLS_SETTING_KEYS, 5, favoritesOnly, (): boolean => this.readMode.eyeGazePageTurnEnabled,
+              (value: boolean): void => {
+                void ReadModeSettings.setEyeGazePageTurnEnabled(this.context(), value, this.gallerySettings)
+                  .catch((): void => { this.settingsSaveFailed() })
+              })
+            if (this.smartKeyAvailable) {
+              this.ReaderToggle(CONTROLS_SETTING_KEYS, 6, favoritesOnly, (): boolean => this.readMode.smartKeyPageTurnEnabled,
+                (value: boolean): void => {
+                  void ReadModeSettings.setSmartKeyPageTurnEnabled(this.context(), value, this.gallerySettings)
+                    .catch((): void => { this.settingsSaveFailed() })
+                })
+            }
           }
         }
       }
@@ -1539,6 +1613,11 @@ export struct ReaderSettingsPage {
                 })
               }
             }
+            this.ReaderToggle(LOADING_SETTING_KEYS, 1, favoritesOnly, (): boolean => this.readMode.preloadWifiOnly,
+              (value: boolean): void => {
+                void ReadModeSettings.setPreloadWifiOnly(this.context(), value, this.gallerySettings)
+                  .catch((): void => { this.settingsSaveFailed() })
+              })
           }
         }
       }

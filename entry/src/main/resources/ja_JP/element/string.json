@@ -6531,6 +6531,194 @@
     {
       "name": "llm_pick_connection_first",
       "value": "先に接続を選択"
+    },
+    {
+      "name": "common_reset",
+      "value": "リセット"
+    },
+    {
+      "name": "reader_auto_scroll_fast",
+      "value": "速い"
+    },
+    {
+      "name": "reader_auto_scroll_normal",
+      "value": "標準"
+    },
+    {
+      "name": "reader_auto_scroll_pause",
+      "value": "自動スクロールを一時停止"
+    },
+    {
+      "name": "reader_auto_scroll_slow",
+      "value": "遅い"
+    },
+    {
+      "name": "reader_auto_scroll_speed",
+      "value": "自動スクロール速度"
+    },
+    {
+      "name": "reader_auto_scroll_start",
+      "value": "自動スクロールを開始"
+    },
+    {
+      "name": "reader_copy_page_image",
+      "value": "ページ画像をコピー"
+    },
+    {
+      "name": "reader_double_tap_interval_title",
+      "value": "ダブルタップ間隔"
+    },
+    {
+      "name": "reader_double_tap_zoom_title",
+      "value": "ダブルタップでズーム"
+    },
+    {
+      "name": "reader_eye_gaze_armed_hint",
+      "value": "上を向いてページを回転させます"
+    },
+    {
+      "name": "reader_eye_gaze_calibrating",
+      "value": "通常の読書ポーズを保ちます"
+    },
+    {
+      "name": "reader_eye_gaze_camera_unavailable",
+      "value": "視線によるページ送りを利用できません。カメラが使用中か、権限がありません"
+    },
+    {
+      "name": "reader_image_scale_type",
+      "value": "画像の拡大縮小方式"
+    },
+    {
+      "name": "reader_manual_crop",
+      "value": "手動トリミング"
+    },
+    {
+      "name": "reader_manual_crop_discard",
+      "value": "破棄"
+    },
+    {
+      "name": "reader_manual_crop_discard_title",
+      "value": "保存していないトリミングを破棄しますか？"
+    },
+    {
+      "name": "reader_manual_crop_next",
+      "value": "次のページ"
+    },
+    {
+      "name": "reader_manual_crop_previous",
+      "value": "前のページ"
+    },
+    {
+      "name": "reader_manual_crop_show_frame",
+      "value": "枠を表示"
+    },
+    {
+      "name": "reader_manual_crop_show_original",
+      "value": "原画像"
+    },
+    {
+      "name": "reader_manual_crop_unavailable",
+      "value": "単ページモードでページ全体を開いてからトリミングしてください"
+    },
+    {
+      "name": "reader_page_image_action_failed",
+      "value": "ページ画像を使用できませんでした"
+    },
+    {
+      "name": "reader_page_image_copied",
+      "value": "ページ画像をコピーしました"
+    },
+    {
+      "name": "reader_page_load_failed",
+      "value": "ページを読み込めません"
+    },
+    {
+      "name": "reader_preload_wifi_title",
+      "value": "Wi-Fiのみの事前ロード"
+    },
+    {
+      "name": "reader_scale_fill",
+      "value": "画面を埋める"
+    },
+    {
+      "name": "reader_scale_fit",
+      "value": "画面に合わせる"
+    },
+    {
+      "name": "reader_scale_height",
+      "value": "高さに合わせる"
+    },
+    {
+      "name": "reader_scale_original",
+      "value": "原寸"
+    },
+    {
+      "name": "reader_scale_smart",
+      "value": "スマートフィット"
+    },
+    {
+      "name": "reader_scale_width",
+      "value": "幅に合わせる"
+    },
+    {
+      "name": "reader_turn_assist",
+      "value": "ページ切り替え補助"
+    },
+    {
+      "name": "reader_turn_assist_auto",
+      "value": "自動ページフリップ"
+    },
+    {
+      "name": "reader_zoom_auto",
+      "value": "自動"
+    },
+    {
+      "name": "reader_zoom_center",
+      "value": "中央"
+    },
+    {
+      "name": "reader_zoom_left",
+      "value": "左"
+    },
+    {
+      "name": "reader_zoom_right",
+      "value": "右"
+    },
+    {
+      "name": "reader_zoom_start",
+      "value": "ズーム開始位置"
+    },
+    {
+      "name": "settings_row_reader_eye_gaze_page_turn_title",
+      "value": "視線によるページ送り"
+    },
+    {
+      "name": "settings_row_reader_smart_key_title",
+      "value": "スマートキーページフリップ"
+    },
+    {
+      "name": "settings_row_reader_volume_key_behavior_title",
+      "value": "ボリュームキーを逆転"
+    },
+    {
+      "name": "reader_control_blur",
+      "value": "リーダーの操作部をぼかす"
+    },
+    {
+      "name": "reader_gaze_camera_reason",
+      "value": "視線によるページ送りを有効にしたときだけフロントカメラを使用します。"
+    },
+    {
+      "name": "reader_manual_crop_gallery_staged",
+      "value": "ギャラリーのトリミングを仮設定しました。保存すると適用されます。"
+    },
+    {
+      "name": "reader_manual_crop_stage_gallery",
+      "value": "ギャラリーに適用"
+    },
+    {
+      "name": "reader_manual_crop_save_failed",
+      "value": "トリミングを保存できませんでした"
     }
   ]
 }

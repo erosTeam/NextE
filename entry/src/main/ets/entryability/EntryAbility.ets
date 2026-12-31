@@ -193,6 +193,9 @@ export default class EntryAbility extends UIAbility {
   }
 
   onForeground(): void {
+    // lockIfNeeded publishes locked/authenticating before its first await. Reader
+    // input and camera observers must never see a foreground gap before that check.
+    const securityCheck = SecuritySettings.lockIfNeeded(this.context, 'foreground')
     updateReaderLabForeground(true, this.context.applicationInfo.debug)
     this.abilityForeground = true
     this.continuationSecurityReady = false
@@ -201,7 +204,7 @@ export default class EntryAbility extends UIAbility {
     SyncScheduler.rememberContext(this.context)
     SyncScheduler.requestAfterForeground(this.context, 'foreground')
     ImagePipelineService.reloadOnForeground()
-    SecuritySettings.lockIfNeeded(this.context, 'foreground').finally(() => {
+    securityCheck.finally(() => {
       this.continuationSecurityReady = true
       this.syncContinuationReady()
       this.probeClipboardLinkIfReady()

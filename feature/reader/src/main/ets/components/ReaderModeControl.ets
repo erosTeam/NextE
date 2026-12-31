@@ -1,9 +1,11 @@
+import { readerMenuOptions } from './ReaderMenuOptions'
 import { SymbolGlyphModifier } from '@kit.ArkUI'
-import { ReadMode, appMenuOptions, readerModeLabel, readerModeSymbol } from 'shared'
+import { ReadMode, readerModeLabel, readerModeSymbol } from 'shared'
 
 /** The native NextE direction control is reused by both reader backends. */
 @ComponentV2
 export struct ReaderModeControl {
+  @Param blurEnabled: boolean = true
   @Param readerMode: string = ReadMode.LTR
   @Param controlEnabled: boolean = true
   @Param supportsHorizontalContinuous: boolean = false
@@ -95,13 +97,13 @@ export struct ReaderModeControl {
           .onClick(() => {
             this.modeShown = true
           })
-          .bindMenu(this.modeShown, this.ModeMenu, appMenuOptions({
+          .bindMenu(this.modeShown, this.ModeMenu, readerMenuOptions({
             placement: Placement.TopRight,
             aboutToAppear: (): void => { this.onMenuVisible(true) },
             onDisappear: () => {
               this.modeShown = false
               this.onMenuVisible(false)
             },
-          }))
+          }, this.blurEnabled))
   }
 }

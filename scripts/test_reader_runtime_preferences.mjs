@@ -244,8 +244,11 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   const { ReaderLayoutPresets: presets, ReaderLayout } = dependencies
   const initial = new Map(values)
   const saved = new ReaderLayout(reopened.mode)
-  const [a] = await presets.create({}, '  单页  ', saved)
-  const [, b] = await presets.create({}, '双页', { ...saved, doublePageEnabled: true, pageGapPaged: 'none' })
+  // The v1 snapshots shipped before scale and start had exactly ten overrides.
+  // Exercise that format separately so an old backup cannot reset either new preference.
+  const { imageScaleType, zoomStart, ...legacy } = saved
+  const [a] = await presets.create({}, '  单页  ', legacy)
+  const [, b] = await presets.create({}, '双页', { ...legacy, doublePageEnabled: true, pageGapPaged: 'none' })
   await assert.rejects(presets.rename({}, a.id, ' '.repeat(4)))
   await assert.rejects(presets.rename({}, a.id, 'x'.repeat(33)))
   await presets.rename({}, a.id, 'x'.repeat(32))
@@ -285,21 +288,73 @@ const hostMethod = name => hostOwner.members.find(node => node.name?.text === na
   await ReadModeSettings.restore({}, same)
   assert.equal(same.hasOverrides, false)
   assert.deepEqual(gaps(same.mode), gaps(globalMode))
+  // Koma ReaderPreferenceColumns.PRESET_LAYOUT_KEYS adds both fields to new snapshots.
+  // A preset explicitly pins even equal values. Later global changes must not leak through.
+  const layout = new ReaderLayout(same.mode)
+  layout.imageScaleType = 3
+  layout.zoomStart = 2
+  const named = (await presets.create({}, '放大', layout)).find(item => item.name === '放大')
+  await ReadModeSettings.setImageScaleType({}, 3)
+  await ReadModeSettings.setZoomStart({}, 2)
+  await ReadModeSettings.applyPreset({}, same, named.id)
+  const pinned = new Map([...values].filter(([key]) => key.startsWith(same.prefix)))
+  assert.equal(pinned.size, 12)
+  assert.equal(pinned.get(same.prefix + 'reading.imageScaleType'), 3)
+  assert.equal(pinned.get(same.prefix + 'reading.zoomStart'), 2)
+  await ReadModeSettings.setImageScaleType({}, 6)
+  await ReadModeSettings.setZoomStart({}, 4)
+  const pinnedBook = new ReaderGallerySettings('42')
+  await ReadModeSettings.restore({}, pinnedBook)
+  assert.deepEqual(new ReaderLayout(pinnedBook.mode), layout)
+  await ReadModeSettings.applyPreset({}, pinnedBook, b.id)
+  assert.deepEqual([pinnedBook.mode.imageScaleType, pinnedBook.mode.zoomStart], [3, 2])
+  await ReadModeSettings.setPreloadPages({}, 13, pinnedBook)
+  await ReadModeSettings.setPreloadWifiOnly({}, true, pinnedBook)
+  await ReadModeSettings.setDoubleTapIntervalMs({}, 150, pinnedBook)
+  await ReadModeSettings.setControlBlur({}, false, pinnedBook)
+  await ReadModeSettings.setDoubleTapZoomEnabled({}, false, pinnedBook)
+  await ReadModeSettings.setVolumeKeyReverse({}, true, pinnedBook)
+  await ReadModeSettings.setSmartKeyPageTurnEnabled({}, false, pinnedBook)
+  await ReadModeSettings.setEyeGazePageTurnEnabled({}, true, pinnedBook)
+  const inputOptions = mode => [mode.doubleTapZoomEnabled, mode.volumeKeyReverse,
+    mode.smartKeyPageTurnEnabled, mode.eyeGazePageTurnEnabled]
+  assert.deepEqual(inputOptions(pinnedBook.mode), [false, true, false, true])
+  const cropData = JSON.stringify(Array.from({ length: 120 }, (_, i) => ({ id: i, left: 0.1 })))
+  await pinnedBook.saveManualCrop({}, cropData)
+  const changed = new ReaderGallerySettings('42')
+  await ReadModeSettings.restore({}, changed)
+  assert.deepEqual(inputOptions(changed.mode), [false, true, false, true])
+  assert.deepEqual([changed.mode.preloadPages, changed.mode.preloadWifiOnly, changed.mode.doubleTapIntervalMs,
+    changed.mode.controlBlur, changed.manualCropData], [10, true, 150, false, cropData])
+  store.flushSync = fail
+  await assert.rejects(changed.saveManualCrop({}, ''), /disk full/)
+  await ReadModeSettings.restore({}, changed)
+  assert.equal(changed.manualCropData, cropData)
+  await changed.reset({})
+  assert.equal(changed.manualCropData, '')
+  await ReadModeSettings.restore({}, changed)
+  assert.equal(changed.manualCropData, '')
+  assert.deepEqual(new ReaderLayout(changed.mode), new ReaderLayout(globalMode))
+  assert.deepEqual(inputOptions(changed.mode), [true, false, true, false])
+  assert.deepEqual([changed.mode.preloadPages, changed.mode.preloadWifiOnly, changed.mode.doubleTapIntervalMs,
+    changed.mode.controlBlur], [2, false, 300, true])
   console.log('PASS named presets: save, order, rename, explicit overrides, isolated reopen, reset and failure rollback')
 }
 
 const { ReaderUnitKey } = require(path.join(root, 'third_party/reader-kit/tests/load-core.cjs'))('ReaderSession')
+const { ReaderInputPort } = require(path.join(root, 'third_party/reader-kit/tests/load-core.cjs'))('ReaderInputPort')
 function observationHost() {
   const writes = [], ready = [], geometry = [], flushed = []
   class Empty { close() {} }
   const exported = {}
   vm.runInNewContext(ts.transpileModule(`export class Host { ${[
     'resetObservedSessionTracking', 'observeReaderPosition', 'persistObserved', 'aboutToAppear', 'aboutToDisappear',
+    'volumeAdmitted', 'smartKeyAdmitted', 'turnInputActive', 'readerInputActive', 'readerUnlocked', 'gazeAdmitted', 'gazeRequested',
   ].map(hostMethod).join('\n')} }`, { compilerOptions: {
     module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020,
   } }).outputText, {
     exports: exported, ReaderUnitKey,
-    ReaderKeepScreenOn: Empty, NextEReaderLabAdapter: Empty, ReaderSystemImageSaveHost: Empty,
+    NextEReaderCropPolicy: Empty, ReaderKeepScreenOn: Empty, NextEReaderLabAdapter: Empty, ReaderSystemImageSaveHost: Empty,
     ReaderMediaActions: Empty, NextEReaderImageBlockProvider: Empty, NextEReaderSuperResolutionProvider: Empty,
     NextEReaderTranslationProvider: Empty, NextEReaderSourcePreloadHost: Empty, NextEBookmarkSession: Empty,
     connectNextEReaderTranslationProbe: () => ({ bindAction() {} }),
@@ -322,7 +377,9 @@ function observationHost() {
     readerDisplay: { async load() {} }, statusBarContrast: { cancel() {} },
     currentSourceIndex: -1, translationAutoEnabled: false, translationPreferenceRevision: 0,
     normalEntryGeometryLogged: false, persistedObservedUnit: null, persistedObservedSourceIndex: -1,
+    gazePageTurn: { onStateChange() {}, dispose() {} }, smartKey: new Empty(), syncPreloadNetwork() {},
     managesTrialWindow: false, enhancementInteractionTimer: -1, volumeKeys: { close() {} },
+    volumeInput: new ReaderInputPort(), input: new ReaderInputPort(),
     getUIContext: () => ({ getHostContext: () => ({ applicationInfo: { debug: false } }) }),
     logNormalEntryGeometry: stage => geometry.push(stage), initializeSession() {}, clearSystemEntryWindowPresentation() {},
     updateStatusBarContrast() {}, restoreReaderBrightness() {},
@@ -331,6 +388,33 @@ function observationHost() {
     unit: new ReaderUnitKey('eh', work, work), sourceIndexHint: index, y,
   } })
   return { host, writes, ready, geometry, flushed, position }
+}
+{
+  const { host } = observationHost()
+  host.aboutToAppear()
+  Object.assign(host, { session: {}, entryPhase: 'ready', manualCropTarget: null,
+    securitySettings: { locked: false, authenticating: false }, safeMode: { restricted: () => false },
+    readMode: { volumeKeyTurnReady: true, volumeKeyTurn: true, smartKeyPageTurnEnabled: true,
+      restoreResult: 'applied', eyeGazePageTurnEnabled: true } })
+  const moves = []
+  host.input.connect(intent => moves.push(intent) > 0)
+  assert.equal(host.volumeInput.move('next'), true)
+  assert.equal(host.smartKeyAdmitted(), true)
+  assert.equal(host.gazeAdmitted(), true)
+  for (const state of [{ readerSettingsSheetShown: true }, { bookmarkSheetShown: true }, { manualCropTarget: {} },
+    { securitySettings: { authenticating: true } }, { securitySettings: { locked: true } },
+    { safeMode: { restricted: () => true } }]) {
+    const key = Object.keys(state)[0], previous = host[key]
+    Object.assign(host, state)
+    assert.equal(host.volumeInput.move('next'), false)
+    assert.equal(host.smartKeyAdmitted(), false)
+    assert.equal(host.gazeAdmitted(), false)
+    host[key] = previous
+  }
+  host.turnAssistMenuShown = true
+  assert.equal(host.volumeInput.move('previous'), false)
+  assert.equal(host.smartKeyAdmitted(), false)
+  assert.deepEqual(moves, ['next'])
 }
 {
   const f = observationHost()

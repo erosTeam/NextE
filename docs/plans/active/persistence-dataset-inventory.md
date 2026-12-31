@@ -42,7 +42,7 @@ Allowed `Sync` values:
 | shared/src/main/ets/state/ReaderDisplayState.ets#KEY_DISPLAY_SETTINGS | setting | plaintext | excluded | Reader display filters and brightness; transient previews are not stored |
 | reader.layoutPresets.v1[.<id>] | setting | plaintext | excluded | Ordered named layout snapshots. Count zero explicitly clears the list, missing in older backups preserves local presets |
 | reader.favoriteSettings.v1 | setting | plaintext | excluded | Shared list of favorite reader settings |
-| reader.gallery.v1.<gid>.* | setting | plaintext | excluded | Explicit reading-mode and display overrides for one gallery; absent fields inherit the global defaults |
+| reader.gallery.v1.<gid>.* | setting | plaintext | excluded | Explicit reading and display overrides inherit global values when absent. Manual crop templates and page overrides are gallery-only geometry, without media |
 | StorageKeys.LIST_ITEM_FIXED_HEIGHT | setting | plaintext | excluded | List-row height mode |
 | StorageKeys.GRID_COLUMN_WIDTH | setting | plaintext | excluded | User layout override |
 | StorageKeys.WATERFALL_COLUMN_WIDTH | setting | plaintext | excluded | User layout override |
@@ -75,6 +75,15 @@ Allowed `Sync` values:
 | StorageKeys.READING_PROGRESS | legacy-local-data | excluded | excluded | RDB source is `gallery_read_progress` |
 | StorageKeys.READING_DOUBLE_PAGE | setting | plaintext | excluded | Reader spread mode |
 | StorageKeys.READING_SPREAD_LAYOUT | setting | plaintext | excluded | Reader spread layout preference |
+| StorageKeys.READING_IMAGE_SCALE_TYPE | setting | plaintext | excluded | Initial paged image scale |
+| StorageKeys.READING_ZOOM_START | setting | plaintext | excluded | Initial paged zoom anchor |
+| StorageKeys.READING_DOUBLE_TAP_ZOOM_ENABLED | setting | plaintext | excluded | Double tap zoom |
+| StorageKeys.READING_DOUBLE_TAP_INTERVAL_MS | setting | plaintext | excluded | Double tap interval (ms) |
+| StorageKeys.READING_VOLUME_KEY_REVERSE | setting | plaintext | excluded | Reverse volume key mapping |
+| StorageKeys.READING_SMART_KEY_PAGE_TURN_ENABLED | setting | plaintext | excluded | Smart key page turning |
+| StorageKeys.READING_EYE_GAZE_PAGE_TURN_ENABLED | setting | plaintext | excluded | Gaze page turning preference only, never camera permission or frames |
+| StorageKeys.READING_PRELOAD_WIFI_ONLY | setting | plaintext | excluded | Limit remote reader preloads to Wi-Fi |
+| StorageKeys.READING_CONTROL_BLUR | setting | plaintext | excluded | Reader control blur |
 | StorageKeys.READING_VOLUME_KEY | setting | plaintext | excluded | Reader volume-key control |
 | StorageKeys.READING_AUTO_PAGE_SEC | setting | plaintext | excluded | Reader auto page interval |
 | StorageKeys.READING_PRELOAD_PAGES | setting | plaintext | excluded | Reader preload preference |

@@ -15,7 +15,7 @@ import {
   ReaderImageInformation, ReaderOriginalAssetPlan,
 } from '@reader-kit/core'
 import { ReaderViewModel } from '../viewmodel/ReaderViewModel'
-import { NextEReaderCropSource } from './NextEReaderCropSource'
+import { NextEReaderCropPolicy, NextEReaderCropSource } from './NextEReaderCropSource'
 import { NextEReaderFailure } from './NextEReaderFailure'
 
 class NextEOriginalAssetPlan implements ReaderOriginalAssetPlan {
@@ -24,16 +24,16 @@ class NextEOriginalAssetPlan implements ReaderOriginalAssetPlan {
   private source: EhGalleryImage
   private url: string
   private cacheKey: string
-  private cropStrength: () => string
+  private cropConfig: NextEReaderCropPolicy
 
   constructor(page: ReaderPage, context: common.UIAbilityContext, source: EhGalleryImage, url: string, cacheKey: string,
-    cropStrength: () => string = (): string => '') {
+    cropConfig: NextEReaderCropPolicy = new NextEReaderCropPolicy()) {
     this.page = page.copy()
     this.context = context
     this.source = source.copy()
     this.url = url
     this.cacheKey = cacheKey
-    this.cropStrength = cropStrength
+    this.cropConfig = cropConfig
   }
 
   async load(request: ReaderCancellation, forceReload: boolean,
@@ -61,7 +61,7 @@ class NextEOriginalAssetPlan implements ReaderOriginalAssetPlan {
     asset.saveUri = this.url
     asset.originalAvailable = true
     if (result.filePath.length > 0) {
-      asset.crop = new NextEReaderCropSource(result.filePath, 'reader-lab-original', this.cropStrength)
+      asset.crop = new NextEReaderCropSource(result.filePath, 'reader-lab-original', this.cropConfig, this.page)
     }
     return asset
   }
@@ -77,11 +77,19 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
   private pages: Map<string, EhGalleryImage> = new Map()
   private localUnits: Map<string, ReaderParams> = new Map()
   private entryUnits: Map<string, ReaderParams> = new Map()
+  onLocalSource: () => void = (): void => {}
+
+  // The kit owns the lookahead window. A catalog VM per requested page must never
+  // start another full preload window at each of those pages.
+  private readerViewModel(): ReaderViewModel {
+    return new ReaderViewModel(false)
+  }
+
   private gallerySourceLanguage: string = 'auto'
   private entryParams: ReaderParams | null
   private sourceSelected: ((kind: string, index: number, fileCount: number, seedCount: number,
     exactImagePage: boolean) => void) | null
-  private cropStrength: () => string
+  private cropConfig: NextEReaderCropPolicy
 
   classify(error: Error): ReaderAssetFailure {
     return NextEReaderFailure.from(error)
@@ -90,13 +98,13 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
   constructor(context: common.UIAbilityContext, token: string, isEx: boolean, entryParams: ReaderParams | null = null,
     sourceSelected: ((kind: string, index: number, fileCount: number, seedCount: number,
       exactImagePage: boolean) => void) | null = null,
-    cropStrength: () => string = (): string => '') {
+    cropConfig: NextEReaderCropPolicy = new NextEReaderCropPolicy()) {
     this.context = context
     this.token = token
     this.isEx = isEx
     this.entryParams = entryParams
     this.sourceSelected = sourceSelected
-    this.cropStrength = cropStrength
+    this.cropConfig = cropConfig
   }
 
   transitionImage(pageKey: string | null): EhGalleryImage | null {
@@ -111,6 +119,27 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
     if (source.imageUrl.length > 0) return source.imageUrl
     const key = ImagePipelineService.readerFileCacheKey(page.unit.work, this.token, source.page, false)
     return ImagePipelineService.cachedReaderFile(this.context, key)?.displayUri ?? ''
+  }
+
+  /** Copy the same export as Save. Never substitute a translated or enhanced display frame. */
+  async openCopySource(work: string, uri: string): Promise<fileIo.File> {
+    if (uri.startsWith('file://') || uri.startsWith('/')) {
+      const path = uri.startsWith('file://') ? new fileUri.FileUri(uri).path : uri
+      return fileIo.openSync(path, fileIo.OpenMode.READ_ONLY)
+    }
+    if (!uri.startsWith('https://') && !uri.startsWith('http://')) throw new Error('reader_copy_invalid_source')
+    const directory = fileIo.mkdtempSync(this.context.cacheDir + '/reader-copy-XXXXXX')
+    const path = directory + '/image'
+    try {
+      await this.saveImageFile(work, uri, path)
+      // The decoder owns the descriptor until release. Only unlink our private copy.
+      return fileIo.openSync(path, fileIo.OpenMode.READ_ONLY)
+    } finally {
+      try { fileIo.unlinkSync(path) } catch (_) {}
+      try { fileIo.rmdirSync(directory) } catch (_) {
+        DiagnosticLogger.warn('reader', 'copy_cleanup_failed', 'temporary image cleanup failed')
+      }
+    }
   }
 
   /** Preserve the selected source URI while avoiding a second download of its readable cache. */
@@ -153,6 +182,7 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
       const local = await ReaderLocalSourceService.preferLocal(this.context, localProbe)
       cancellation.check()
       if (local.source.isLocal() && local.seedImages.length > 0 && local.fileCount === local.seedImages.length) {
+        this.onLocalSource()
         this.localUnits.set(key.unit, local)
         const language = local.sourceLanguage.trim()
         this.gallerySourceLanguage = language.length > 0 ? language : 'auto'
@@ -161,7 +191,7 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
         return new ReaderUnit(key, local.title, local.fileCount)
       }
       if (entry !== null && local.fileCount > 0) {
-        const vm = new ReaderViewModel()
+        const vm = this.readerViewModel()
         await vm.init(key.work, this.token, this.isEx, local.fileCount, local.index,
           local.seedImages, local.seedLoadedPages, local.seedPerPage, local.seedPreviewPages,
           local.seedImagePageUrl, local.source.kind, local.source.sourceKey)
@@ -185,7 +215,7 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
     const sourceLanguage = result.gallery.contentLanguage().trim()
     this.gallerySourceLanguage = sourceLanguage.length > 0 ? sourceLanguage : 'auto'
     // Each prepare owns its VM. A superseded open cannot reset the current catalog.
-    const vm = new ReaderViewModel()
+    const vm = this.readerViewModel()
     await vm.init(key.work, this.token, this.isEx, result.gallery.fileCountNumber(), 0, result.images, 1)
     cancellation.check()
     this.sourceSelected?.('remoteDetail', 0, result.gallery.fileCountNumber(), result.images.length, false)
@@ -212,7 +242,7 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
     }
     // A VM's jumpTo ignores overlapping requests. Give each page request its own
     // preparation owner; the VM's bounded metadata cache still avoids repeat fetches.
-    const vm = new ReaderViewModel()
+    const vm = this.readerViewModel()
     const entry = this.entryUnits.get(unit.key.unit)
     await vm.init(unit.key.work, this.token, this.isEx, unit.pageCount, index,
       entry?.seedImages ?? [], entry?.seedLoadedPages ?? 0, entry?.seedPerPage ?? 0,
@@ -321,11 +351,11 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
     if (cached !== null) {
       ImageResolveService.getInstance().restoreCachedMetadata(source)
       const uri = source.originImageUrl.length > 0 ? source.originImageUrl : cached.displayUri
-      return new NextEOriginalAssetPlan(page, this.context, source, uri, key, this.cropStrength)
+      return new NextEOriginalAssetPlan(page, this.context, source, uri, key, this.cropConfig)
     }
     const url = await ImageResolveService.getInstance().resolveOriginal(source)
     cancellation.check()
-    return new NextEOriginalAssetPlan(page, this.context, source, url, key, this.cropStrength)
+    return new NextEOriginalAssetPlan(page, this.context, source, url, key, this.cropConfig)
   }
 
   async prepare(target: ReaderImageShareTarget, cancellation: ReaderCancellation): Promise<ReaderImageSharePresentation> {
@@ -389,7 +419,7 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
       facts.variant = local.source.variant === 'original' ? 'original' : 'resampled'
       const asset = new ReaderAsset(source.imageUrl, () => {}, new ReaderFileInformation(path, facts))
       asset.saveUri = source.imageUrl
-      if (path.length > 0) asset.crop = new NextEReaderCropSource(path, 'reader-lab-local', this.cropStrength)
+      if (path.length > 0) asset.crop = new NextEReaderCropSource(path, 'reader-lab-local', this.cropConfig, page)
       return asset
     }
     if (kind === 'thumbnail') return new ReaderAsset(source.thumbUrl)
@@ -429,7 +459,7 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
     asset.saveUri = source.imageUrl.length > 0 ? source.imageUrl : result.displayUri
     asset.originalAvailable = facts.originalAvailable
     if (result.filePath.length > 0) {
-      asset.crop = new NextEReaderCropSource(result.filePath, 'reader-lab-asset', this.cropStrength)
+      asset.crop = new NextEReaderCropSource(result.filePath, 'reader-lab-asset', this.cropConfig, page)
     }
     return asset
   }

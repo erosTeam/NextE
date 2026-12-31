@@ -113,6 +113,15 @@ export class ReadModeState implements ReaderIndicatorValues {
   @Trace columnMode: string = ReadColumnMode.SINGLE
   @Trace spreadLayoutMode: string = ReadSpreadLayout.JOINED
   @Trace autoPageSeconds: number = 3
+  @Trace imageScaleType: number = 1
+  @Trace zoomStart: number = 1
+  @Trace doubleTapZoomEnabled: boolean = true
+  @Trace doubleTapIntervalMs: number = 300
+  @Trace volumeKeyReverse: boolean = false
+  @Trace smartKeyPageTurnEnabled: boolean = true
+  @Trace eyeGazePageTurnEnabled: boolean = false
+  @Trace preloadWifiOnly: boolean = false
+  @Trace controlBlur: boolean = true
   @Trace preloadPages: number = 2
   @Trace volumeKeyTurn: boolean = false
   @Trace volumeKeyTurnReady: boolean = false

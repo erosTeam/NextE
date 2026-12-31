@@ -2,6 +2,7 @@ import { ReaderLayoutPresets, commitReaderValues } from './ReaderLayoutPresets'
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import {
+  ReadModeState,
   connectReadMode,
   normalizePageGap,
   ReadColumnMode,
@@ -52,6 +53,18 @@ export class ReadModeSettings {
     return Math.round(value)
   }
 
+  private static normalizeImageScaleType(value: number): number {
+    return [1, 2, 3, 4, 5, 6].includes(value) ? value : 1
+  }
+
+  private static normalizeZoomStart(value: number): number {
+    return [1, 2, 3, 4].includes(value) ? value : 1
+  }
+
+  private static normalizeDoubleTapIntervalMs(value: number): number {
+    return [150, 200, 250, 300, 400, 500].includes(value) ? value : 300
+  }
+
   private static normalizePreloadPages(value: number): number {
     if (!Number.isFinite(value)) {
       return 2
@@ -59,8 +72,8 @@ export class ReadModeSettings {
     if (value < 0) {
       return 0
     }
-    if (value > 5) {
-      return 5
+    if (value > 10) {
+      return 10
     }
     return Math.round(value)
   }
@@ -119,6 +132,8 @@ export class ReadModeSettings {
       values[scope.prefix + StorageKeys.READING_DIRECTION] = layout.mode
       values[scope.prefix + StorageKeys.READING_DOUBLE_PAGE] = layout.doublePageEnabled
       values[scope.prefix + StorageKeys.READING_SPREAD_LAYOUT] = layout.spreadLayoutMode
+      if (layout.imageScaleType !== undefined) values[scope.prefix + StorageKeys.READING_IMAGE_SCALE_TYPE] = layout.imageScaleType
+      if (layout.zoomStart !== undefined) values[scope.prefix + StorageKeys.READING_ZOOM_START] = layout.zoomStart
       values[scope.prefix + StorageKeys.READING_PAGE_GAP_PAGED] = layout.pageGapPaged
       values[scope.prefix + StorageKeys.READING_PAGE_GAP_CONTINUOUS] = layout.pageGapContinuous
       values[scope.prefix + StorageKeys.READING_WEBTOON_WIDTH] = layout.webtoonWidth
@@ -130,6 +145,8 @@ export class ReadModeSettings {
       scope.mode.mode = layout.mode
       scope.mode.doublePageEnabled = layout.doublePageEnabled
       scope.mode.spreadLayoutMode = layout.spreadLayoutMode
+      if (layout.imageScaleType !== undefined) scope.mode.imageScaleType = layout.imageScaleType
+      if (layout.zoomStart !== undefined) scope.mode.zoomStart = layout.zoomStart
       scope.mode.pageGapPaged = layout.pageGapPaged
       scope.mode.pageGapContinuous = layout.pageGapContinuous
       scope.mode.webtoonWidth = layout.webtoonWidth
@@ -272,6 +289,15 @@ export class ReadModeSettings {
       if (scope === null) state.columnMode = ReadColumnMode.ODD_LEFT
       state.spreadLayoutMode = spreadLayoutMode
       state.autoPageSeconds = ReadModeSettings.normalizeAutoPageSeconds(autoPageSeconds)
+      state.imageScaleType = ReadModeSettings.normalizeImageScaleType(read(StorageKeys.READING_IMAGE_SCALE_TYPE, 1) as number)
+      state.zoomStart = ReadModeSettings.normalizeZoomStart(read(StorageKeys.READING_ZOOM_START, 1) as number)
+      state.doubleTapZoomEnabled = read(StorageKeys.READING_DOUBLE_TAP_ZOOM_ENABLED, true) !== false
+      state.doubleTapIntervalMs = ReadModeSettings.normalizeDoubleTapIntervalMs(read(StorageKeys.READING_DOUBLE_TAP_INTERVAL_MS, 300) as number)
+      state.volumeKeyReverse = read(StorageKeys.READING_VOLUME_KEY_REVERSE, false) === true
+      state.smartKeyPageTurnEnabled = read(StorageKeys.READING_SMART_KEY_PAGE_TURN_ENABLED, true) !== false
+      state.eyeGazePageTurnEnabled = read(StorageKeys.READING_EYE_GAZE_PAGE_TURN_ENABLED, false) === true
+      state.preloadWifiOnly = read(StorageKeys.READING_PRELOAD_WIFI_ONLY, false) === true
+      state.controlBlur = read(StorageKeys.READING_CONTROL_BLUR, true) !== false
       state.preloadPages = ReadModeSettings.normalizePreloadPages(preloadPages)
       state.volumeKeyTurn = volumeKeyTurn
       state.volumeKeyTurnReady = true
@@ -308,6 +334,7 @@ export class ReadModeSettings {
       state.pageTurnAnimation = pageTurnAnimation
       state.hadSuccessfulRestore = true
       state.restoreResult = 'applied'
+      scope?.loadManualCrop(store)
       scope?.inspectOverrides(store)
     } catch (error) {
       state.restoreResult = 'failed'
@@ -448,6 +475,81 @@ export class ReadModeSettings {
     } catch (error) {
       DiagnosticLogger.warn('settings', 'read_preload_pages_save_failed', (error as Error).message)
     }
+  }
+
+  private static async writeReaderOption(context: common.UIAbilityContext, scope: ReaderGallerySettings | null,
+    key: string, value: number | boolean): Promise<ReadModeState> {
+    if (scope !== null) {
+      await scope.write(context, key, value)
+      return scope.mode
+    }
+    const store = await preferences.getPreferences(context, StorageKeys.STORE_SETTINGS)
+    store.putSync(key, value)
+    store.flushSync()
+    return connectReadMode()
+  }
+
+  static async setImageScaleType(context: common.UIAbilityContext, value: number,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const next = ReadModeSettings.normalizeImageScaleType(value)
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_IMAGE_SCALE_TYPE, next)
+    state.imageScaleType = next
+  }
+
+  static async setZoomStart(context: common.UIAbilityContext, value: number,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const next = ReadModeSettings.normalizeZoomStart(value)
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_ZOOM_START, next)
+    state.zoomStart = next
+  }
+
+  static async setDoubleTapZoomEnabled(context: common.UIAbilityContext, value: boolean,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const next = value
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_DOUBLE_TAP_ZOOM_ENABLED, next)
+    state.doubleTapZoomEnabled = next
+  }
+
+  static async setDoubleTapIntervalMs(context: common.UIAbilityContext, value: number,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const next = ReadModeSettings.normalizeDoubleTapIntervalMs(value)
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_DOUBLE_TAP_INTERVAL_MS, next)
+    state.doubleTapIntervalMs = next
+  }
+
+  static async setVolumeKeyReverse(context: common.UIAbilityContext, value: boolean,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const next = value
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_VOLUME_KEY_REVERSE, next)
+    state.volumeKeyReverse = next
+  }
+
+  static async setSmartKeyPageTurnEnabled(context: common.UIAbilityContext, value: boolean,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const next = value
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_SMART_KEY_PAGE_TURN_ENABLED, next)
+    state.smartKeyPageTurnEnabled = next
+  }
+
+  static async setEyeGazePageTurnEnabled(context: common.UIAbilityContext, value: boolean,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const next = value
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_EYE_GAZE_PAGE_TURN_ENABLED, next)
+    state.eyeGazePageTurnEnabled = next
+  }
+
+  static async setPreloadWifiOnly(context: common.UIAbilityContext, value: boolean,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const next = value
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_PRELOAD_WIFI_ONLY, next)
+    state.preloadWifiOnly = next
+  }
+
+  static async setControlBlur(context: common.UIAbilityContext, value: boolean,
+    scope: ReaderGallerySettings | null = null): Promise<void> {
+    const next = value
+    const state = await ReadModeSettings.writeReaderOption(context, scope, StorageKeys.READING_CONTROL_BLUR, next)
+    state.controlBlur = next
   }
 
   static async setPageGap(context: common.UIAbilityContext, continuous: boolean, value: string,

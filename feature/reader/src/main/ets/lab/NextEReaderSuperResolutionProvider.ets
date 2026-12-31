@@ -7,7 +7,7 @@ import {
 import { ReaderFileInformation } from '@reader-kit/ui'
 import { ReaderSuperResolutionResult, ReaderSuperResolutionTaskPriority,
   readerSuperResolutionProcess, readerSuperResolutionReleaseOwner, readerSuperResolutionPromoteOwner } from 'shared'
-import { NextEReaderCropSource } from './NextEReaderCropSource'
+import { NextEReaderCropPolicy, NextEReaderCropSource } from './NextEReaderCropSource'
 
 export class NextEReaderSuperResolutionInformation {
   identity: string
@@ -57,17 +57,17 @@ class NextEReaderSuperResolutionPlan implements ReaderVariantAssetPlan {
   private path: string
   private ownerKey: string
   private originalAvailable: boolean
-  private cropStrength: () => string
+  private cropConfig: NextEReaderCropPolicy
   private saveUri: string
 
   constructor(page: ReaderPage, identity: string, path: string, ownerKey: string, originalAvailable: boolean,
-    cropStrength: () => string = (): string => '', saveUri: string = '') {
+    cropConfig: NextEReaderCropPolicy = new NextEReaderCropPolicy(), saveUri: string = '') {
     this.page = page.copy()
     this.identity = identity
     this.path = path
     this.ownerKey = ownerKey
     this.originalAvailable = originalAvailable
-    this.cropStrength = cropStrength
+    this.cropConfig = cropConfig
     this.saveUri = saveUri
   }
 
@@ -82,7 +82,7 @@ class NextEReaderSuperResolutionPlan implements ReaderVariantAssetPlan {
       (): void => { readerSuperResolutionReleaseOwner(this.ownerKey) },
       new ReaderFileInformation(this.path, facts))
     asset.saveUri = this.saveUri
-    asset.crop = new NextEReaderCropSource(this.path, 'reader-shared-variant', this.cropStrength)
+    asset.crop = new NextEReaderCropSource(this.path, 'reader-shared-variant', this.cropConfig, this.page)
     asset.originalAvailable = this.originalAvailable
     return asset
   }
@@ -106,13 +106,13 @@ export class NextEReaderSuperResolutionProvider implements ReaderAssetProvider {
     new Map<string, NextEReaderSuperResolutionInformation>()
   private ownerPrefix: string
   private preparationSequence: number = 0
-  private cropStrength: () => string
+  private cropConfig: NextEReaderCropPolicy
   private saveUriForPage: (page: ReaderPage) => string
   private preloadSource: ((page: ReaderPage, cancellation: ReaderCancellation) => Promise<ReaderAsset>) | null
 
   constructor(context: common.UIAbilityContext, provider: ReaderAssetProvider,
     configuration: () => NextEReaderSuperResolutionConfiguration,
-    cropStrength: () => string = (): string => '',
+    cropConfig: NextEReaderCropPolicy = new NextEReaderCropPolicy(),
     saveUriForPage: (page: ReaderPage) => string = (_page: ReaderPage): string => '',
     preloadSource: ((page: ReaderPage, cancellation: ReaderCancellation) => Promise<ReaderAsset>) | null = null,
     targetWidth: (page: ReaderPage) => number = (_page: ReaderPage): number => 0) {
@@ -120,7 +120,7 @@ export class NextEReaderSuperResolutionProvider implements ReaderAssetProvider {
     this.provider = provider
     this.targetWidth = targetWidth
     this.configuration = configuration
-    this.cropStrength = cropStrength
+    this.cropConfig = cropConfig
     this.saveUriForPage = saveUriForPage
     this.preloadSource = preloadSource
     this.cancellationMode = provider.cancellationMode
@@ -202,7 +202,7 @@ export class NextEReaderSuperResolutionProvider implements ReaderAssetProvider {
       if (saveUri.length === 0) throw new Error('reader_variant_save_source_unavailable')
       retained = true
       return new NextEReaderSuperResolutionPlan(page, identity, path, ownerKey,
-        this.provider.prepareOriginal !== undefined, this.cropStrength, saveUri)
+        this.provider.prepareOriginal !== undefined, this.cropConfig, saveUri)
     } catch (error) {
       const current = this.informationByPage.get(this.pageIdentity(page))
       if (current !== undefined && current.identity === identity && !current.applied &&

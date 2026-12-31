@@ -6531,6 +6531,194 @@
     {
       "name": "llm_pick_connection_first",
       "value": "请先选择连接"
+    },
+    {
+      "name": "common_reset",
+      "value": "重置"
+    },
+    {
+      "name": "reader_auto_scroll_fast",
+      "value": "快速"
+    },
+    {
+      "name": "reader_auto_scroll_normal",
+      "value": "标准"
+    },
+    {
+      "name": "reader_auto_scroll_pause",
+      "value": "暂停自动滚动"
+    },
+    {
+      "name": "reader_auto_scroll_slow",
+      "value": "慢速"
+    },
+    {
+      "name": "reader_auto_scroll_speed",
+      "value": "自动滚动速度"
+    },
+    {
+      "name": "reader_auto_scroll_start",
+      "value": "开始自动滚动"
+    },
+    {
+      "name": "reader_copy_page_image",
+      "value": "复制当前页图片"
+    },
+    {
+      "name": "reader_double_tap_interval_title",
+      "value": "双击检测间隔"
+    },
+    {
+      "name": "reader_double_tap_zoom_title",
+      "value": "双击缩放"
+    },
+    {
+      "name": "reader_eye_gaze_armed_hint",
+      "value": "抬眼翻页"
+    },
+    {
+      "name": "reader_eye_gaze_calibrating",
+      "value": "请保持正常阅读姿势"
+    },
+    {
+      "name": "reader_eye_gaze_camera_unavailable",
+      "value": "眼动翻页不可用：摄像头被占用或未授权"
+    },
+    {
+      "name": "reader_image_scale_type",
+      "value": "图像缩放类型"
+    },
+    {
+      "name": "reader_manual_crop",
+      "value": "自定义裁边"
+    },
+    {
+      "name": "reader_manual_crop_discard",
+      "value": "放弃"
+    },
+    {
+      "name": "reader_manual_crop_discard_title",
+      "value": "放弃未保存的裁边修改？"
+    },
+    {
+      "name": "reader_manual_crop_next",
+      "value": "下一页"
+    },
+    {
+      "name": "reader_manual_crop_previous",
+      "value": "上一页"
+    },
+    {
+      "name": "reader_manual_crop_show_frame",
+      "value": "显示裁框"
+    },
+    {
+      "name": "reader_manual_crop_show_original",
+      "value": "查看原图"
+    },
+    {
+      "name": "reader_manual_crop_unavailable",
+      "value": "请在单页模式打开一张完整的页面后再裁边"
+    },
+    {
+      "name": "reader_page_image_action_failed",
+      "value": "无法使用当前页图片"
+    },
+    {
+      "name": "reader_page_image_copied",
+      "value": "已复制当前页图片"
+    },
+    {
+      "name": "reader_page_load_failed",
+      "value": "无法加载页面"
+    },
+    {
+      "name": "reader_preload_wifi_title",
+      "value": "仅 Wi-Fi 预载"
+    },
+    {
+      "name": "reader_scale_fill",
+      "value": "拉伸"
+    },
+    {
+      "name": "reader_scale_fit",
+      "value": "适应屏幕"
+    },
+    {
+      "name": "reader_scale_height",
+      "value": "适应高度"
+    },
+    {
+      "name": "reader_scale_original",
+      "value": "原始大小"
+    },
+    {
+      "name": "reader_scale_smart",
+      "value": "智能适应"
+    },
+    {
+      "name": "reader_scale_width",
+      "value": "适应宽度"
+    },
+    {
+      "name": "reader_turn_assist",
+      "value": "翻页辅助"
+    },
+    {
+      "name": "reader_turn_assist_auto",
+      "value": "自动翻页"
+    },
+    {
+      "name": "reader_zoom_auto",
+      "value": "自动"
+    },
+    {
+      "name": "reader_zoom_center",
+      "value": "居中"
+    },
+    {
+      "name": "reader_zoom_left",
+      "value": "左侧"
+    },
+    {
+      "name": "reader_zoom_right",
+      "value": "右侧"
+    },
+    {
+      "name": "reader_zoom_start",
+      "value": "缩放起始位置"
+    },
+    {
+      "name": "settings_row_reader_eye_gaze_page_turn_title",
+      "value": "眼动翻页"
+    },
+    {
+      "name": "settings_row_reader_smart_key_title",
+      "value": "智控键翻页"
+    },
+    {
+      "name": "settings_row_reader_volume_key_behavior_title",
+      "value": "反转音量键"
+    },
+    {
+      "name": "reader_control_blur",
+      "value": "阅读控件模糊"
+    },
+    {
+      "name": "reader_gaze_camera_reason",
+      "value": "仅在启用眼动翻页时使用前置摄像头识别视线。"
+    },
+    {
+      "name": "reader_manual_crop_gallery_staged",
+      "value": "已暂存画廊裁边，保存后生效"
+    },
+    {
+      "name": "reader_manual_crop_stage_gallery",
+      "value": "应用到画廊"
+    },
+    {
+      "name": "reader_manual_crop_save_failed",
+      "value": "裁边保存失败"
     }
   ]
 }
