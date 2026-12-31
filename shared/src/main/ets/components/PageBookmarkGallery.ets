@@ -7,6 +7,14 @@ import { PageBookmark, bookmarkImage } from '../storage/PageBookmarkFiles'
 import { PageBookmarkRepository, pageBookmarkChanges } from '../storage/PageBookmarkRepository'
 import { AppModalScaffold } from './AppModalScaffold'
 
+const BOOKMARK_ACTION_LABEL: LabelStyle = {
+  maxLines: 2,
+  minFontSize: ThemeConstants.FONT_SIZE_TINY,
+  maxFontSize: ThemeConstants.FONT_SIZE_META,
+  heightAdaptivePolicy: TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST,
+  textAlign: TextAlign.Center,
+}
+
 class BookmarkBarMaterial implements AttributeModifier<CommonAttribute> {
   applyNormalAttribute(control: CommonAttribute): void {
     if (deviceInfo.apiAvailable('26.0.0')) {
@@ -145,25 +153,27 @@ export struct PageBookmarkGallery {
   private SelectionBar() {
     Row() {
       Text(AppStrings.format('page_bookmark_selected', this.selected.length))
-        .fontSize(ThemeConstants.FONT_SIZE_META).fontColor(ThemeConstants.TEXT_PRIMARY)
-        .maxLines(1).minFontSize(ThemeConstants.FONT_SIZE_TINY).layoutWeight(1).textAlign(TextAlign.Center)
+        .width(ThemeConstants.READER_TOOLBAR_COUNT_WIDTH).fontColor(ThemeConstants.TEXT_PRIMARY)
+        .maxLines(2).minFontSize(ThemeConstants.FONT_SIZE_TINY).maxFontSize(ThemeConstants.FONT_SIZE_META)
+        .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST).textAlign(TextAlign.Center)
       Button(AppStrings.get(this.selected.length === this.marks.length ? 'download_deselect_all' : 'download_select_all'))
-        .buttonStyle(ButtonStyleMode.TEXTUAL).fontSize(ThemeConstants.FONT_SIZE_META).layoutWeight(1.3)
+        .buttonStyle(ButtonStyleMode.TEXTUAL).labelStyle(BOOKMARK_ACTION_LABEL).layoutWeight(1)
         .padding(0).onClick((): void => {
           this.selected = this.selected.length === this.marks.length ? [] :
             this.marks.map((mark: PageBookmark): number => mark.pageIndex)
         })
       Button(AppStrings.get('common_delete'))
-        .buttonStyle(ButtonStyleMode.TEXTUAL).fontSize(ThemeConstants.FONT_SIZE_META).layoutWeight(1)
+        .buttonStyle(ButtonStyleMode.TEXTUAL).labelStyle(BOOKMARK_ACTION_LABEL).layoutWeight(1)
         .padding(0).fontColor(Color.Red)
         .enabled(this.selected.length > 0).onClick((): void => {
           void this.remove(this.marks.filter((mark: PageBookmark): boolean => this.selected.includes(mark.pageIndex)))
         })
       Button(AppStrings.get('page_bookmark_done'))
-        .buttonStyle(ButtonStyleMode.TEXTUAL).fontSize(ThemeConstants.FONT_SIZE_META).layoutWeight(1)
+        .buttonStyle(ButtonStyleMode.TEXTUAL).labelStyle(BOOKMARK_ACTION_LABEL).layoutWeight(1)
         .padding(0).onClick((): void => { this.finish() })
-    }.width('100%').constraintSize({ maxWidth: 440 }).height(ThemeConstants.TITLE_BAR_HEIGHT)
-      .padding({ left: ThemeConstants.SPACE_SM, right: ThemeConstants.SPACE_SM })
+    }.width(ThemeConstants.readerToolbarWidth(3, ThemeConstants.READER_TOOLBAR_COUNT_WIDTH))
+      .constraintSize({ maxWidth: '100%' }).height(ThemeConstants.TITLE_BAR_HEIGHT)
+      .padding({ left: ThemeConstants.READER_TOOLBAR_INSET, right: ThemeConstants.READER_TOOLBAR_INSET })
       .borderRadius(ThemeConstants.RADIUS_ROUND).attributeModifier(new BookmarkBarMaterial())
       .margin({ bottom: ThemeConstants.SPACE_SM }).enabled(!this.busy)
   }

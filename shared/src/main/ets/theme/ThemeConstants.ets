@@ -160,6 +160,16 @@ export class ThemeConstants {
   // Dimensions
   static readonly TITLE_BAR_HEIGHT: number = 56
   static readonly FLOAT_BAR_HEIGHT: number = 56
+  // Keep crop and bookmark actions together instead of spreading them across the window.
+  // Reserve the count separately so only the equal action slots shrink in a narrow parent.
+  static readonly READER_TOOLBAR_INSET: number = ThemeConstants.SPACE_SM
+  static readonly READER_TOOLBAR_ACTION_WIDTH: number = 58
+  static readonly READER_TOOLBAR_COUNT_WIDTH: number = 68
+
+  static readerToolbarWidth(actions: number, countWidth: number = 0): number {
+    return 2 * ThemeConstants.READER_TOOLBAR_INSET + actions * ThemeConstants.READER_TOOLBAR_ACTION_WIDTH + countWidth
+  }
+
   static readonly FOOTER_HEIGHT: number = 48
   static readonly BUTTON_HEIGHT: number = 46 // primary action buttons (reader/detail Read, etc.)
   // Compact form fields in the ported provider and translation settings (KomaFormTextField).

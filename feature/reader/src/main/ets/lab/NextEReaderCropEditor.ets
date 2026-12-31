@@ -293,7 +293,9 @@ export struct NextEReaderCropEditor {
     Button({ type: ButtonType.Normal }) {
       Column({ space: ThemeConstants.SPACE_XS }) {
         SymbolGlyph(icon()).fontSize(21).fontColor([Color.White])
-        Text(label()).fontSize(12).fontColor(Color.White).maxLines(1).minFontSize(9)
+        Text(label()).fontColor(Color.White).textAlign(TextAlign.Center)
+          .maxLines(2).minFontSize(9).maxFontSize(ThemeConstants.FONT_SIZE_CAPTION)
+          .heightAdaptivePolicy(TextHeightAdaptivePolicy.MIN_FONT_SIZE_FIRST)
       }
     }.layoutWeight(1).height(56).backgroundColor(Color.Transparent).borderRadius(24)
       .accessibilityText(label()).enabled(enabled()).onClick((): void => { if (enabled()) action() }).id(id)
@@ -313,7 +315,10 @@ export struct NextEReaderCropEditor {
       this.ToolbarAction((): string => AppStrings.get('common_save'), (): Resource => $r('sys.symbol.checkmark'),
         (): boolean => this.dirty && !this.saving && !this.loading,
         (): void => { this.onSave(this.edits.copy()) }, 'reader-crop-save')
-    }.width('92%').constraintSize({ maxWidth: 440 }).borderRadius(28)
+    }.width(ThemeConstants.readerToolbarWidth(this.pageCount > 1 ? 3 : 2))
+      .constraintSize({ maxWidth: '100%' })
+      .padding({ left: ThemeConstants.READER_TOOLBAR_INSET, right: ThemeConstants.READER_TOOLBAR_INSET })
+      .borderRadius(28)
       .backgroundColor(ThemeConstants.READER_BACKGROUND_GRAY)
       .margin({ bottom: this.bottomInset + ThemeConstants.SPACE_SM })
   }
