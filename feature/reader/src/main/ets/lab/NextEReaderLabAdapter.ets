@@ -107,6 +107,16 @@ export class NextEReaderLabAdapter implements ReaderCatalog, ReaderAssetProvider
     this.cropConfig = cropConfig
   }
 
+  // Retry a missing bookmark tile from the same local source only. Never
+  // schedule a network fetch, a variant or a new archive extraction here.
+  bookmarkFile(unit: ReaderUnitKey, index: number, pageKey: string): string {
+    const local = this.localUnits.get(unit.unit)
+    const page = local?.seedImages[index]
+    if (!local || !page || pageKey !== unit.work + ':' + page.page) return ''
+    const uri = local.archiveSource === null ? page.imageUrl : this.pages.get(pageKey)?.imageUrl ?? ''
+    return uri.startsWith('file://') ? uri : ''
+  }
+
   transitionImage(pageKey: string | null): EhGalleryImage | null {
     if (pageKey === null) return null
     return this.pages.get(pageKey)?.copy() ?? null

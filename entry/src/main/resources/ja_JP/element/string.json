@@ -1489,6 +1489,10 @@
       "value": "%s 件選択中"
     },
     {
+      "name": "page_bookmark_selected_caption",
+      "value": "選択中"
+    },
+    {
       "name": "page_bookmark_done",
       "value": "完了"
     },

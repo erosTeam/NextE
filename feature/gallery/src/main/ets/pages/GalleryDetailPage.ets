@@ -733,10 +733,10 @@ export struct GalleryDetailPage {
   private async refreshPageBookmarks(): Promise<void> {
     if (this.detailDisposed || this.bookmarkChanges.restoring) return
     const gid = this.params.gid
-    const revision = this.bookmarkChanges.revision
+    const restore = PageBookmarkRepository.restoreRevision
     try {
       const rows = await PageBookmarkRepository.list(this.ctx(), gid)
-      if (!this.detailDisposed && gid === this.params.gid && revision === this.bookmarkChanges.revision &&
+      if (!this.detailDisposed && gid === this.params.gid && restore === PageBookmarkRepository.restoreRevision &&
         !this.bookmarkChanges.restoring) this.pageBookmarks = rows
     } catch (_) {
       DiagnosticLogger.warn('gallery', 'page_bookmarks_unavailable', 'local read failed')
@@ -3709,7 +3709,10 @@ export struct GalleryDetailPage {
         SymbolGlyph(icon)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontColor([enabled ? ThemeConstants.BRAND_PRIMARY : $r('sys.color.font_secondary')])
-        Text(label)
+        // The sheet anchor survives a 1 → 2 change. Read the live count here
+        // instead of retaining the by-value builder label from its first mount.
+        Text(kind === DETAIL_SHEET_BOOKMARKS ?
+          AppStrings.get('page_bookmarks') + ' (' + this.pageBookmarks.length + ')' : label)
           .fontSize(ThemeConstants.FONT_SIZE_CAPTION)
           .fontWeight(FontWeight.Medium)
           .fontColor(enabled ? ThemeConstants.BRAND_PRIMARY : $r('sys.color.font_secondary'))
@@ -3787,7 +3790,7 @@ export struct GalleryDetailPage {
         // Keep the native sheet anchor alive until the empty state has been dismissed.
         if (this.pageBookmarks.length > 0 || this.isDetailSheetActive(DETAIL_SHEET_BOOKMARKS)) {
           this.DetailSheetActionChip($r('sys.symbol.bookmark'),
-            AppStrings.get('page_bookmarks') + ' (' + this.pageBookmarks.length + ')', true,
+            $r('app.string.page_bookmarks'), true,
             DETAIL_SHEET_BOOKMARKS, (): void => { this.openDetailSheet(DETAIL_SHEET_BOOKMARKS) })
         }
         this.DetailActionChip($r('sys.symbol.magnifyingglass'), $r('app.string.detail_similar'), true, () => {

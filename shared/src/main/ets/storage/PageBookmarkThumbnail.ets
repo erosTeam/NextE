@@ -59,13 +59,14 @@ async function encodeBookmarkImage(uri: string): Promise<ArrayBuffer> {
 }
 
 export class PageBookmarkThumbnail {
-  static async fill(context: common.UIAbilityContext, mark: PageBookmark, uri: string): Promise<void> {
+  static async fill(context: common.UIAbilityContext, mark: PageBookmark, uri: string,
+    stillRequested: () => boolean = (): boolean => true): Promise<void> {
     const name = bookmarkImageName(mark.gid, mark.pageIndex)
     const revision = PageBookmarkRepository.restoreRevision
     // The host accepted an actual displayed original. Leaving the page is not a revocation.
     // A restore, deletion or replacement still invalidates the exact row before publication.
     const current = (): boolean => !pageBookmarkChanges.restoring &&
-      revision === PageBookmarkRepository.restoreRevision
+      revision === PageBookmarkRepository.restoreRevision && stillRequested()
     const job = name + ':' + mark.updatedAt + ':' + revision
     if (!name || !current() || pending.has(job) || bookmarkImage(context.filesDir, mark) ||
       (!uri.startsWith('/') && !uri.startsWith('file://'))) return

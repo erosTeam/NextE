@@ -1,5 +1,6 @@
 {
   "color": [
+    { "name": "page_bookmark_danger", "value": "#B3261E" },
     {
       "name": "start_window_background",
       "value": "#303A44"

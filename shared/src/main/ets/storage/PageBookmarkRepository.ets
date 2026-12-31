@@ -23,7 +23,7 @@ function validPageKey(gid: string, key: string): boolean {
 }
 
 export class PageBookmarkRepository {
-  private static writes: Promise<void> = Promise.resolve()
+  private static operations: Promise<void> = Promise.resolve()
   private static obsolete: PageBookmark[] = []
   static restoreRevision: number = 0
 
@@ -32,7 +32,7 @@ export class PageBookmarkRepository {
     if (pageBookmarkChanges.restoring) return false
     pageBookmarkChanges.restoring = true
     PageBookmarkRepository.restoreRevision++
-    await PageBookmarkRepository.writes
+    await PageBookmarkRepository.operations
     return true
   }
 
@@ -47,7 +47,13 @@ export class PageBookmarkRepository {
 
   static async list(context: common.UIAbilityContext, gid: string): Promise<PageBookmark[]> {
     if (!validBookmarkPage(gid, 0)) return []
-    return PageBookmarkRepository.read(await LocalDataStore.open(context), gid)
+    return PageBookmarkRepository.snapshot(context, gid)
+  }
+
+  private static snapshot(context: common.UIAbilityContext, gid: string = ''): Promise<PageBookmark[]> {
+    return PageBookmarkRepository.ordered(async (): Promise<PageBookmark[]> => {
+      return PageBookmarkRepository.read(await LocalDataStore.open(context), gid)
+    })
   }
 
   private static async read(store: relationalStore.RdbStore, gid: string = ''): Promise<PageBookmark[]> {
@@ -65,7 +71,7 @@ export class PageBookmarkRepository {
   }
 
   static async exportActive(context: common.UIAbilityContext): Promise<BackupPageBookmark[]> {
-    const rows = await PageBookmarkRepository.read(await LocalDataStore.open(context))
+    const rows = await PageBookmarkRepository.snapshot(context)
     return rows.map((row: PageBookmark): BackupPageBookmark => {
       return { gid: row.gid, pageIndex: row.pageIndex, pageKey: row.pageKey, updatedAt: row.updatedAt }
     })
@@ -97,6 +103,10 @@ export class PageBookmarkRepository {
     if (!pageBookmarkChanges.restoring || !PageBookmarkRepository.validBackup(entries)) {
       throw new Error('Invalid bookmark restore')
     }
+    await PageBookmarkRepository.ordered((): Promise<void> => PageBookmarkRepository.replaceRows(context, entries))
+  }
+
+  private static async replaceRows(context: common.UIAbilityContext, entries: BackupPageBookmark[]): Promise<void> {
     const store = await LocalDataStore.open(context)
     store.beginTransaction()
     try {
@@ -127,8 +137,14 @@ export class PageBookmarkRepository {
   // A late encode must not join an in-flight edit transaction on the same RDB handle.
   static enqueue(work: () => Promise<void>): Promise<void> {
     if (pageBookmarkChanges.restoring) return Promise.reject(new Error('Restore in progress'))
-    const next = PageBookmarkRepository.writes.then(work)
-    PageBookmarkRepository.writes = next.catch((): void => {})
+    return PageBookmarkRepository.ordered(work)
+  }
+
+  // Restore rejects new edits, not snapshots. Keep all reads outside a
+  // transaction on the same handle and let a failed operation release the queue.
+  private static ordered<T>(work: () => Promise<T>): Promise<T> {
+    const next = PageBookmarkRepository.operations.then(work)
+    PageBookmarkRepository.operations = next.then((): void => {}, (): void => {})
     return next
   }
 
