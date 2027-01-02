@@ -1,7 +1,7 @@
 import { common } from '@kit.AbilityKit'
 import { preferences } from '@kit.ArkData'
 import { AppStorageV2 } from '@kit.ArkUI'
-import { ReaderImageEffects } from '@reader-kit/ui'
+import { applyReaderPaperTone, ReaderImageEffects } from '@reader-kit/ui'
 import { ReaderDisplaySettings, normalizeReaderDisplaySettings, parseReaderDisplaySettings,
   ReaderFilterBlendMode, readerDisplayDimOpacity, ReaderPaperTexturePreset,
   READER_PAPER_TEXTURE_MAX_STRENGTH } from '../model/ReaderDisplaySettings'
@@ -179,17 +179,6 @@ export function readerImageEffects(settings: ReaderDisplaySettings): ReaderImage
   const strength: number = settings.paperTextureStrength / READER_PAPER_TEXTURE_MAX_STRENGTH
   effects.paperTexture = paper?.texture
   effects.paperTextureOpacity = strength
-  if (paper?.tone !== undefined && strength > 0) {
-    // Multiplying each channel makes white read as paper without adding light to ink.
-    const red: number = 1 - strength * (1 - paper.tone[0] / 255)
-    const green: number = 1 - strength * (1 - paper.tone[1] / 255)
-    const blue: number = 1 - strength * (1 - paper.tone[2] / 255)
-    effects.paperColorFilter = new ColorFilter([
-      red, 0, 0, 0, 0,
-      0, green, 0, 0, 0,
-      0, 0, blue, 0, 0,
-      0, 0, 0, 1, 0,
-    ])
-  }
+  applyReaderPaperTone(effects, paper?.tone, strength)
   return effects
 }

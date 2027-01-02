@@ -44,6 +44,17 @@ export struct ReaderDisplaySettingsContent {
     }
   }
 
+  // Read the preview at the child binding. A multi-argument @Builder captures a numeric argument by value.
+  private sliderValue(field: string): number {
+    const settings = this.display.effective()
+    if (field === 'brightness') return settings.brightness
+    if (field === 'red') return settings.red
+    if (field === 'green') return settings.green
+    if (field === 'blue') return settings.blue
+    if (field === 'paper_strength') return settings.paperTextureStrength
+    return settings.alpha
+  }
+
   private setSlider(field: string, value: number, mode: SliderChangeMode): void {
     this.change((next: ReaderDisplaySettings): void => {
       if (field === 'brightness') next.brightness = value
@@ -137,19 +148,18 @@ export struct ReaderDisplaySettingsContent {
             bottom: ThemeConstants.SPACE_SM })
         }
         if (this.display.effective().paperTexture !== ReaderPaperTexturePreset.Off) {
-          this.SliderOption('paper_strength', this.display.effective().paperTextureStrength, 0,
-            READER_PAPER_TEXTURE_MAX_STRENGTH)
+          this.SliderOption('paper_strength', 0, READER_PAPER_TEXTURE_MAX_STRENGTH)
         }
       }
     }
   }
 
   @Builder
-  private SliderOption(field: string, value: number, min: number, max: number) {
+  private SliderOption(field: string, min: number, max: number) {
     if (this.shown(field)) {
       ReaderSettingOption({ settingKey: 'filter-' + field, favoriteList: this.favoriteKeys !== null,
         longPressEnabled: this.favoritesEnabled, onFavorite: this.onFavorite }) {
-        ReaderDisplayValueSlider({ field: field, value: value, min: min, max: max,
+        ReaderDisplayValueSlider({ field: field, value: this.sliderValue(field), min: min, max: max,
           onChange: (amount: number, mode: SliderChangeMode): void => { this.setSlider(field, amount, mode) } })
       }
     }
@@ -170,7 +180,7 @@ export struct ReaderDisplaySettingsContent {
               }
             }
             if (this.display.effective().brightnessEnabled) {
-              this.SliderOption('brightness', this.display.effective().brightness, -75, 100)
+              this.SliderOption('brightness', -75, 100)
             }
           }
         }
@@ -187,10 +197,10 @@ export struct ReaderDisplaySettingsContent {
               }
             }
             if (this.display.effective().filterEnabled) {
-              this.SliderOption('red', this.display.effective().red, 0, 255)
-              this.SliderOption('green', this.display.effective().green, 0, 255)
-              this.SliderOption('blue', this.display.effective().blue, 0, 255)
-              this.SliderOption('alpha', this.display.effective().alpha, 0, 255)
+              this.SliderOption('red', 0, 255)
+              this.SliderOption('green', 0, 255)
+              this.SliderOption('blue', 0, 255)
+              this.SliderOption('alpha', 0, 255)
               if (this.shown('blendMode')) {
                 ReaderSettingOption({ settingKey: 'filter-blendMode', favoriteList: this.favoriteKeys !== null,
                   longPressEnabled: this.favoritesEnabled, onFavorite: this.onFavorite }) {
